@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The bookshelf that couldn't fit</title>
+<style>
+  :root {
+    --bg: #f6f6f4; --card: #ffffff; --text: #1c1c1a; --muted: #6b6b66; --line: #e3e3de;
+    --accent: #2f6fde; --track: #e9e9e4;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #151614; --card: #1f201d; --text: #ecece8; --muted: #9a9a93; --line: #32332f;
+      --accent: #6ea2ff; --track: #2c2d29;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 24px 16px 64px; }
+  header { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 28px; }
+  header .home { font-size: 22px; font-weight: 700; color: var(--text); text-decoration: none; }
+  header nav a { color: var(--muted); text-decoration: none; font-weight: 500; margin-right: 12px; }
+  h1 { font-size: 28px; line-height: 1.25; margin: 0 0 6px; }
+  h2 { font-size: 19px; margin: 36px 0 8px; }
+  .meta { color: var(--muted); font-size: 14px; }
+  a { color: var(--accent); }
+  figure { margin: 20px 0; }
+  figure img { width: 100%; height: auto; display: block; border-radius: 8px; background: var(--track); }
+  figcaption { color: var(--muted); font-size: 14px; margin-top: 6px; }
+  .table-wrap { overflow-x: auto; margin: 16px 0; }
+  table { border-collapse: collapse; width: 100%; font-size: 15px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-weight: 600; }
+  td.n, th.n { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  tr:last-child td { border-bottom: 0; }
+  tr.best td { font-weight: 600; }
+  li { margin: 6px 0; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <a class="home" href="../index.html">AommA</a>
+    <nav><a href="../index.html">Rooms</a><a href="index.html">Write-ups</a></nav>
+  </header>
+
+  <h1>The bookshelf that couldn't fit: measuring the metric before fixing the model</h1>
+  <div class="meta">18 November 2026 · one photo, five versions on identical inputs · fit 0.40 → 0.79</div>
+
+  <h2>The problem</h2>
+  <p>AommA judges each placed 3D model by its <strong>outline fit</strong>: the overlap (intersection over union)
+  between the model's silhouette, rendered through the estimated camera, and the item's mask in the photo. A fit of
+  1.0 means the model covers exactly the pixels the item covers.</p>
+  <p>After the pipeline was rebuilt in stages (room shell first, then large items, then small items), a low
+  bookshelf full of books scored 0.38–0.42 in every round. The earlier single-pass pipeline had scored the same
+  bookshelf 0.70. The automatic review kept regenerating the model and kept getting the same score.</p>
+  <p>The obvious reading was that the 3D generator was making bad bookshelves. I checked the measure before
+  accepting that.</p>
+
+  <h2>Finding the cause</h2>
+  <p><strong>The masks were not the cause.</strong> The old and new masks for the bookshelf agreed at IoU 0.97.</p>
+  <p><strong>What the fit ignores was.</strong> The old pipeline had listed 14 books, frames and ornaments as
+  standing in front of the bookshelf, and the fit left their pixels out. The staged pipeline places small things in
+  its third stage, so at stage 2 nothing stood in front of the shelf. Where the books were, the bookshelf's mask
+  simply had holes: 65,705 pixels enclosed by its outline, <strong>48% of it</strong>.</p>
+  <p>Any model with a back panel covers those holes, and every covered hole pixel counts against it. I filled the
+  outline and measured the best case: <strong>a perfect, solid bookshelf could reach only about 0.52.</strong> No
+  better model could have fixed this, because the measure itself capped the score.</p>
+  <p>The cropped picture the generator was given had the same problem. The books were cut out to black, and the
+  generator faithfully turned the black cut-outs into torn holes in the back panel and shelves.</p>
+
+  <figure>
+    <img src="bookshelf-holes/models.jpg" alt="Two 3D bookshelf models: on the left, one with torn holes in its back panel and shelves; on the right, a whole one with two empty bays." loading="lazy">
+    <figcaption>Left: a model generated from the crop with the books cut out; the cut-outs became torn holes.
+    Right: the model generated after the holes were filled.</figcaption>
+  </figure>
+
+  <h2>The test</h2>
+  <p>I ran copies of one run, with the same photo, masks and camera, differing only in how the holes were handled.
+  In every version but the control, the enclosed holes were written as a mask of their own and listed as standing in
+  front of the bookshelf, so posing and scoring both ignored them.</p>
+
+  <div class="table-wrap"><table>
+    <thead><tr><th>Version</th><th>Model</th><th>Holes in the fit</th><th class="n">Fit</th><th class="n">After the pose fix</th></tr></thead>
+    <tbody>
+      <tr><td>Control</td><td>the review's latest (generated from the holed crop)</td><td>counted</td><td class="n">0.40</td><td class="n">–</td></tr>
+      <tr><td>Holes ignored</td><td>the same model</td><td>ignored</td><td class="n">0.68</td><td class="n">0.71</td></tr>
+      <tr><td>Holes ignored, first model</td><td>the first model generated (holed crop)</td><td>ignored</td><td class="n">0.67</td><td class="n">0.67</td></tr>
+      <tr><td>Holes ignored, repaired model</td><td>generated from the review's whole-item redraw</td><td>ignored</td><td class="n">0.76</td><td class="n">0.76</td></tr>
+      <tr class="best"><td>Fill, then generate</td><td>generated from a crop whose holes an image editor filled</td><td>ignored</td><td class="n">0.69</td><td class="n">0.79</td></tr>
+    </tbody>
+  </table></div>
+  <p class="meta">The pose fix is described below. The control counts the holes, so it was not re-posed.</p>
+
+  <p>For the last version, the holes in the cut-out crop were painted magenta, and an image editor was asked to
+  fill only those with the item's own empty interior and to straighten the top edge where things had stood. The
+  editor's reach was kept inside the item's outline. The fill was faithful: both bays were emptied, the one shelf
+  was kept, and the slab legs matched the photo. The model generated from it also looked right by eye.</p>
+
+  <figure>
+    <img src="bookshelf-holes/fill.jpg" alt="The bookshelf cut out of the photo: on the left with the books' places painted magenta, on the right with those areas filled in as empty shelves." loading="lazy">
+    <figcaption>Left: the bookshelf's cut-out, with the holes the books left painted magenta. Right: the image
+    editor's fill, which became the generator's input.</figcaption>
+  </figure>
+
+  <h2>A second fault, found on the way</h2>
+  <p>The filled model first scored only 0.69, below the repaired model. Shifting it toward the camera showed
+  why:</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Moved toward the camera</th><th class="n">Filled model</th><th class="n">Repaired model</th></tr></thead>
+    <tbody>
+      <tr><td>0 (as posed)</td><td class="n">0.69</td><td class="n">0.76</td></tr>
+      <tr><td>4 cm</td><td class="n">0.78</td><td class="n">0.81</td></tr>
+      <tr><td>8 cm</td><td class="n">0.78</td><td class="n">0.75</td></tr>
+    </tbody>
+  </table></div>
+  <p>A placement rule pushed every model back flat against the wall behind it. This bookshelf stands a few
+  centimetres off its wall (a baseboard, or a wall estimated slightly off), so the rule trusted the wall over the
+  depth map. The fix was to judge the move rather than always make it: each model is finished both with and without
+  the push to the wall, and whichever has the better final fit is kept, as was already done for the stretch onto
+  the item's measured box. I first tried a version that judged the push before the stretch. It was wrong for the
+  repaired model, which only fitted well once pushed back and then stretched.</p>
+  <p>I then re-checked the push on every large item across five other photos. One item changed (a nightstand,
+  0.80 → 0.84), and nothing ended up behind a wall or off its support.</p>
+
+  <h2>What was built</h2>
+  <p>Both findings went into the large-items stage:</p>
+  <ul>
+    <li><strong>Contents are not absence.</strong> When a piece of furniture that holds things has a mask enclosing
+    holes covering at least 20% of its outline, the holes become a contents mask, treated like anything standing in
+    front of it: posing, scoring and the review all ignore those pixels. A real opening, like a chair's back or a
+    stool's handle, is not affected. Where the photo's edge cuts the item, the edge closes its holes too (a utility
+    sink at the frame's edge, holding a bin on its shelf, needed this).</li>
+    <li><strong>Fill before generating.</strong> Such an item is modelled from its cut-out with the holes filled by
+    the image editor, never from the holed crop.</li>
+  </ul>
+  <p>On a fresh rerun of all five test photos, the bookshelf fitted <strong>0.79</strong>, past the old pipeline's
+  0.70 for the first time, and the visual critic raised no complaint. Across all the staged runs, only this
+  bookshelf qualified for the new rule; every other item's enclosed holes covered 14% of its outline or less.</p>
+
+  <h2>What it cost</h2>
+  <p>Ignoring the holes means the outline fit can no longer see a torn back panel: the torn model scores 0.71 with
+  the holes ignored. That judgement was left to the visual critic, and it is why the fill matters: the fit alone
+  would no longer prefer a whole model to a torn one.</p>
+
+  <h2>What I'd do differently</h2>
+  <p>The rule names the kinds of furniture that hold things (shelving, cabinets, dressers, nightstands). Later in
+  the project I adopted a stricter principle: decisions should come from what the scene shows, not from rules per
+  object kind, because a vision model's kind label for the same object varies between runs. This rule is still on
+  the list to replace, for example by deciding from the holes themselves whether they hold things.</p>
+  <p>I generated one model per version from a single seed, and the test covers a single bookshelf. The finding rests
+  more on the measured cap (about 0.52 before the fix), which does not depend on the model, than on the 0.79
+  itself.</p>
+
+  <h2>Lessons</h2>
+  <ul>
+    <li><strong>Measure the ceiling before improving the model.</strong> Computing the best score a perfect model
+    could get took minutes and redirected the whole fix.</li>
+    <li><strong>Change one thing per version.</strong> Running every version from copies of one run, with the same
+    photo, masks and camera, separated the measure's fault from the generator's.</li>
+    <li><strong>The review loop was choosing on a broken measure.</strong> It had swapped a better repaired model
+    (0.42) for a torn one (0.40) on the critic's word; with the holes ignored, the two were 0.76 and 0.68.</li>
+  </ul>
+</main>
+</body>
+</html>

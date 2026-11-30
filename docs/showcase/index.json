@@ -1,0 +1,148 @@
+[
+  {
+    "slug": "kitchen",
+    "title": "Kitchen",
+    "date": "2026-11-29",
+    "commit": "c05cd82-dirty",
+    "run": "20261128-214554-KitchenScan-010-photo-photo",
+    "stages": [
+      {
+        "title": "Photo",
+        "caption": "The input, scaled down. Its lens angle is read from the photo's metadata.",
+        "pictures": [
+          "stage00-0.jpg"
+        ]
+      },
+      {
+        "title": "Shell Inventory",
+        "caption": "A vision-language model lists the room's shell: walls, floor, ceiling, doors and windows, and built-ins, each with a box.",
+        "pictures": [
+          "stage01-0.jpg"
+        ]
+      },
+      {
+        "title": "Shell Mask",
+        "caption": "Each shell piece is segmented into an outline: built-ins, openings, floor, ceiling and walls.",
+        "pictures": [
+          "stage02-0.jpg"
+        ]
+      },
+      {
+        "title": "Large Inventory",
+        "caption": "A vision-language model lists the furniture and appliances, each with what it stands on.",
+        "pictures": [
+          "stage03-0.jpg"
+        ]
+      },
+      {
+        "title": "Large Mask",
+        "caption": "Each large item's box becomes an outline of it.",
+        "pictures": [
+          "stage04-0.jpg"
+        ]
+      },
+      {
+        "title": "Small Inventory",
+        "caption": "A close-up of each support (a worktop, a desk, a shelf) and one look at the floor and walls list what stands on or in them.",
+        "pictures": [
+          "stage05-0.jpg"
+        ]
+      },
+      {
+        "title": "Small Mask",
+        "caption": "Each small item is segmented in its close-up and carried back to the photo.",
+        "pictures": [
+          "stage06-0.jpg"
+        ]
+      },
+      {
+        "title": "Depth",
+        "caption": "A depth model gives every pixel a distance (near is bright). Finding the floor in it fixes the camera's height and tilt.",
+        "pictures": [
+          "stage07-0.jpg"
+        ]
+      },
+      {
+        "title": "Layout",
+        "caption": "Each object becomes a box in the room, walls and floor fitted from the photo. Left: the boxes' edges over the photo, built-ins green, large items blue, small items yellow (sheets outlined in violet). Right: the boxes rendered from the photo's camera. Built-ins only until gate 4 has run.",
+        "pictures": [
+          "stage08-0.jpg",
+          "stage08-1.jpg"
+        ]
+      }
+    ]
+  },
+  {
+    "slug": "office",
+    "title": "Office",
+    "date": "2026-11-29",
+    "commit": "c05cd82-dirty",
+    "run": "20261128-214554-OfficeScan-006-photo-photo",
+    "stages": [
+      {
+        "title": "Photo",
+        "caption": "The input, scaled down. Its lens angle is read from the photo's metadata.",
+        "pictures": [
+          "stage00-0.jpg"
+        ]
+      },
+      {
+        "title": "Shell Inventory",
+        "caption": "A vision-language model lists the room's shell: walls, floor, ceiling, doors and windows, and built-ins, each with a box.",
+        "pictures": [
+          "stage01-0.jpg"
+        ]
+      },
+      {
+        "title": "Shell Mask",
+        "caption": "Each shell piece is segmented into an outline: built-ins, openings, floor, ceiling and walls.",
+        "pictures": [
+          "stage02-0.jpg"
+        ]
+      },
+      {
+        "title": "Large Inventory",
+        "caption": "A vision-language model lists the furniture and appliances, each with what it stands on.",
+        "pictures": [
+          "stage03-0.jpg"
+        ]
+      },
+      {
+        "title": "Large Mask",
+        "caption": "Each large item's box becomes an outline of it.",
+        "pictures": [
+          "stage04-0.jpg"
+        ]
+      },
+      {
+        "title": "Small Inventory",
+        "caption": "A close-up of each support (a worktop, a desk, a shelf) and one look at the floor and walls list what stands on or in them.",
+        "pictures": [
+          "stage05-0.jpg"
+        ]
+      },
+      {
+        "title": "Small Mask",
+        "caption": "Each small item is segmented in its close-up and carried back to the photo.",
+        "pictures": [
+          "stage06-0.jpg"
+        ]
+      },
+      {
+        "title": "Depth",
+        "caption": "A depth model gives every pixel a distance (near is bright). Finding the floor in it fixes the camera's height and tilt.",
+        "pictures": [
+          "stage07-0.jpg"
+        ]
+      },
+      {
+        "title": "Layout",
+        "caption": "Each object becomes a box in the room, walls and floor fitted from the photo. Left: the boxes' edges over the photo, built-ins green, large items blue, small items yellow (sheets outlined in violet). Right: the boxes rendered from the photo's camera. Built-ins only until gate 4 has run.",
+        "pictures": [
+          "stage08-0.jpg",
+          "stage08-1.jpg"
+        ]
+      }
+    ]
+  }
+]

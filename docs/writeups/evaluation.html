@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How AommA knows it's getting better</title>
+<style>
+  :root {
+    --bg: #f6f6f4; --card: #ffffff; --text: #1c1c1a; --muted: #6b6b66; --line: #e3e3de;
+    --accent: #2f6fde; --track: #e9e9e4; --before: #9a9a93; --after: #2a78d6;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #151614; --card: #1f201d; --text: #ecece8; --muted: #9a9a93; --line: #32332f;
+      --accent: #6ea2ff; --track: #2c2d29; --before: #77776f; --after: #3987e5;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 24px 16px 64px; }
+  header { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 28px; }
+  header .home { font-size: 22px; font-weight: 700; color: var(--text); text-decoration: none; }
+  header nav a { color: var(--muted); text-decoration: none; font-weight: 500; margin-right: 12px; }
+  h1 { font-size: 28px; line-height: 1.25; margin: 0 0 6px; }
+  h2 { font-size: 19px; margin: 36px 0 8px; }
+  .meta { color: var(--muted); font-size: 14px; }
+  a { color: var(--accent); }
+  figure { margin: 20px 0; }
+  figure img { width: 100%; height: auto; display: block; border-radius: 8px; background: var(--track); }
+  figcaption { color: var(--muted); font-size: 14px; margin-top: 6px; }
+  .table-wrap { overflow-x: auto; margin: 16px 0; }
+  table { border-collapse: collapse; width: 100%; font-size: 15px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-weight: 600; }
+  td.n, th.n { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  tr:last-child td { border-bottom: 0; }
+  tr.best td { font-weight: 600; }
+  li { margin: 6px 0; }
+  .summary { background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 8px; padding: 4px 18px; margin: 20px 0; }
+  .summary p { margin: 12px 0; }
+  .chart-wrap { position: relative; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
+  .chart-scroll { overflow-x: auto; }
+  svg.chart { width: 100%; min-width: 560px; height: auto; display: block; }
+  svg.diagram { width: 100%; height: auto; display: block; }
+  .chart .grid { stroke: var(--line); stroke-width: 1; }
+  .chart .tick, .chart .lab, .chart .legend text { fill: var(--muted); font: 12px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  .chart .lab { fill: var(--text); }
+  .chart .hit { fill: transparent; }
+  .chart .row:hover .hit, .chart .row:focus .hit { fill: var(--track); }
+  .chart .row:focus { outline: none; }
+  .chart .link { stroke: var(--muted); stroke-width: 2; opacity: .5; }
+  .chart .dot { stroke: var(--card); stroke-width: 2; }
+  .chart .before { fill: var(--before); }
+  .chart .after { fill: var(--after); }
+  .tip { position: absolute; left: 50%; transform: translateX(-50%); background: var(--text); color: var(--bg); font-size: 13px; padding: 4px 8px; border-radius: 6px; pointer-events: none; white-space: nowrap; }
+  details { margin-top: 8px; } summary { cursor: pointer; color: var(--accent); }
+  details table { margin-top: 8px; font-size: 14px; }
+  .diagram .box { fill: var(--card); stroke: var(--line); stroke-width: 1.5; }
+  .diagram .box.in { stroke: var(--after); }
+  .diagram .box.ref { stroke: var(--muted); stroke-dasharray: 5 4; }
+  .diagram .bt { fill: var(--text); font: 600 14px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  .diagram .bs { fill: var(--muted); font: 12px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  .diagram .flow { fill: none; stroke: var(--muted); stroke-width: 1.5; }
+  .diagram .arrowhead { fill: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <a class="home" href="../index.html">AommA</a>
+    <nav><a href="../index.html">Rooms</a><a href="index.html">Write-ups</a></nav>
+  </header>
+
+  <h1>How AommA knows it's getting better</h1>
+  <div class="meta">12–29 November 2026 · a one-person project, 85 numbered experiments and counting · on measuring a pipeline you can't judge by eye</div>
+
+  <div class="summary">
+    <p><strong>The problem.</strong> AommA turns one photo of a room into a 3D scene, through a vision-language model,
+    segmentation, monocular depth, image-to-3D generation and Blender. Every stage is noisy, and a scene that
+    "looks better" after a change often isn't.</p>
+    <p><strong>The approach.</strong> Each result is measured against references the run never sees (the phone's
+    LiDAR, Apple RoomPlan's scan of the room, and photos held back from the run), never by asking a model whether it
+    looks right. On top of that sit six habits, set out below.</p>
+    <p><strong>What it caught.</strong> A metric that capped a perfect model at 0.52. A noise check that measured
+    nothing. A self-review loop that helped 2 times in 12. Four ideas that sounded right and missed bars written
+    before they ran.</p>
+  </div>
+
+  <h2>Why not just look at it?</h2>
+  <p>Early on, AommA had a visual critic: a vision-language model that looked at each placed object and named what was
+  wrong. It called every item in two office scenes "severely distorted", in both review rounds and after its own
+  fixes. It complained most about objects that already fitted their photo well. Its opinion carried no information
+  about whether a change helped.</p>
+  <p>So the rule from the first week was that results are measured, and measured against something the run was not
+  given. A phone scan from the companion capture app provides it. Some of its shots are inputs, and the rest are kept
+  back only for judging:</p>
+
+  <figure>
+    <svg class="diagram" viewBox="0 0 720 230" role="img" aria-labelledby="d1t">
+      <title id="d1t">The scan is split: input shots go to the run; reference shots, LiDAR and RoomPlan's room go only to the judges</title>
+      <defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="arrowhead"/></marker></defs>
+      <rect class="box" x="10" y="85" width="140" height="60" rx="8"/>
+      <text class="bt" x="80" y="111" text-anchor="middle">Phone scan</text>
+      <text class="bs" x="80" y="129" text-anchor="middle">photos, LiDAR, pose</text>
+      <rect class="box in" x="200" y="20" width="160" height="60" rx="8"/>
+      <text class="bt" x="280" y="46" text-anchor="middle">Input shot</text>
+      <text class="bs" x="280" y="64" text-anchor="middle">all the run is given</text>
+      <rect class="box ref" x="200" y="150" width="160" height="60" rx="8"/>
+      <text class="bt" x="280" y="176" text-anchor="middle">References</text>
+      <text class="bs" x="280" y="194" text-anchor="middle">other shots, RoomPlan</text>
+      <rect class="box in" x="400" y="20" width="130" height="60" rx="8"/>
+      <text class="bt" x="465" y="46" text-anchor="middle">AommA run</text>
+      <text class="bs" x="465" y="64" text-anchor="middle">→ 3D scene</text>
+      <rect class="box ref" x="570" y="85" width="140" height="60" rx="8"/>
+      <text class="bt" x="640" y="111" text-anchor="middle">Judges</text>
+      <text class="bs" x="640" y="129" text-anchor="middle">rendered at views</text>
+      <text class="bs" x="640" y="141" text-anchor="middle">the run never saw</text>
+      <path class="flow" d="M150,105 C175,105 175,50 198,50" marker-end="url(#arr)"/>
+      <path class="flow" d="M150,125 C175,125 175,180 198,180" marker-end="url(#arr)"/>
+      <path class="flow" d="M360,50 L398,50" marker-end="url(#arr)"/>
+      <path class="flow" d="M530,50 C552,50 552,100 568,100" marker-end="url(#arr)"/>
+      <path class="flow" d="M360,180 C520,180 552,180 568,130" marker-end="url(#arr)"/>
+    </svg>
+    <figcaption>Nothing the run is given is used to judge it. Before anything else, the scan itself is checked: each
+    shot's LiDAR against the scan's mesh, and the LiDAR's scale against a printed board of known size.</figcaption>
+  </figure>
+
+  <p>Measurement alone isn't enough, though. Each habit below exists because I got something wrong without it.</p>
+
+  <h2>1. Check the measure before blaming the model</h2>
+  <p>A bookshelf full of books scored 0.40 on outline fit (how well the model's silhouette matches the photo), and
+  the review loop kept regenerating it. Before touching the generator, I computed the best score a <em>perfect</em>
+  model could get: about 0.52. The books left holes in the shelf's mask, covering 48% of its outline, and any solid
+  model was penalised for covering them. The measure was capping the score. Fixing the measure, then the generator's
+  input, took the fit to 0.79. <a href="bookshelf-holes.html">Full write-up →</a></p>
+
+  <h2>2. Change one thing, and include the ideal fix as a control</h2>
+  <p>Monocular depth gets a room's shape right but guesses its scale, here off by up to 7%. I fitted it to the
+  phone's LiDAR with just two numbers per photo, a scale and a shift. To isolate the depth, every shot was run twice
+  from copies of one run, with the same masks and 3D models and only the depth different. A third column scored the
+  photo-only result rescaled by the <em>true</em> scale. That is the best a perfect scale correction could do, and it
+  shows where any gain comes from.</p>
+
+  <figure>
+    <div class="chart-wrap">
+<div class="chart-scroll"><svg class="chart" viewBox="0 0 720 554" role="img" aria-labelledby="c1t">
+<title id="c1t">Centre error per item, photo-only against LiDAR-fitted depth</title>
+<line class="grid" x1="190.0" x2="190.0" y1="32" y2="524"/>
+<text class="tick" x="190.0" y="542" text-anchor="middle">0 m</text>
+<line class="grid" x1="316.5" x2="316.5" y1="32" y2="524"/>
+<text class="tick" x="316.5" y="542" text-anchor="middle">0.25 m</text>
+<line class="grid" x1="443.0" x2="443.0" y1="32" y2="524"/>
+<text class="tick" x="443.0" y="542" text-anchor="middle">0.5 m</text>
+<line class="grid" x1="569.5" x2="569.5" y1="32" y2="524"/>
+<text class="tick" x="569.5" y="542" text-anchor="middle">0.75 m</text>
+<line class="grid" x1="696.0" x2="696.0" y1="32" y2="524"/>
+<text class="tick" x="696.0" y="542" text-anchor="middle">1 m</text>
+<g class="row" tabindex="0" data-tip="Office 005 · cabinet: photo only 0.35 m, fitted 0.05 m"><rect class="hit" x="0" y="40.0" width="720" height="22"/><text class="lab" x="178" y="55.0" text-anchor="end">Office 005 · cabinet</text><line class="link" x1="367.1" x2="215.3" y1="51.0" y2="51.0"/><circle class="dot before" cx="367.1" cy="51.0" r="5"/><circle class="dot after" cx="215.3" cy="51.0" r="5"/></g>
+<g class="row" tabindex="0" data-tip="Office 005 · office chair: photo only 0.42 m, fitted 0.22 m"><rect class="hit" x="0" y="62.0" width="720" height="22"/><text class="lab" x="178" y="77.0" text-anchor="end">Office 005 · office chair</text><line class="link" x1="402.5" x2="301.3" y1="73.0" y2="73.0"/><circle class="dot before" cx="402.5" cy="73.0" r="5"/><circle class="dot after" cx="301.3" cy="73.0" r="5"/></g>
+<g class="row" tabindex="0" data-tip="Office 000 · office chair: photo only 0.26 m, fitted 0.12 m"><rect class="hit" x="0" y="84.0" width="720" height="22"/><text class="lab" x="178" y="99.0" text-anchor="end">Office 000 · office chair</text><line class="link" x1="321.6" x2="250.7" y1="95.0" y2="95.0"/><circle class="dot before" cx="321.6" cy="95.0" r="5"/><circle class="dot after" cx="250.7" cy="95.0" r="5"/></g>
+<g class="row" tabindex="0" data-tip="Office 002 · office chair: photo only 0.39 m, fitted 0.25 m"><rect class="hit" x="0" y="106.0" width="720" height="22"/><text class="lab" x="178" y="121.0" text-anchor="end">Office 002 · office chair</text><line class="link" x1="387.3" x2="316.5" y1="117.0" y2="117.0"/><circle class="dot before" cx="387.3" cy="117.0" r="5"/><circle class="dot after" cx="316.5" cy="117.0" r="5"/></g>
+<g class="row" tabindex="0" data-tip="Office 004 · sofa: photo only 0.21 m, fitted 0.08 m"><rect class="hit" x="0" y="128.0" width="720" height="22"/><text class="lab" x="178" y="143.0" text-anchor="end">Office 004 · sofa</text><line class="link" x1="296.3" x2="230.5" y1="139.0" y2="139.0"/><circle class="dot before" cx="296.3" cy="139.0" r="5"/><circle class="dot after" cx="230.5" cy="139.0" r="5"/></g>
+<g class="row" tabindex="0" data-tip="Office 002 · desk: photo only 0.18 m, fitted 0.06 m"><rect class="hit" x="0" y="150.0" width="720" height="22"/><text class="lab" x="178" y="165.0" text-anchor="end">Office 002 · desk</text><line class="link" x1="281.1" x2="220.4" y1="161.0" y2="161.0"/><circle class="dot before" cx="281.1" cy="161.0" r="5"/><circle class="dot after" cx="220.4" cy="161.0" r="5"/></g>
+<g class="row" tabindex="0" data-tip="Office 000 · cabinet: photo only 0.15 m, fitted 0.05 m"><rect class="hit" x="0" y="172.0" width="720" height="22"/><text class="lab" x="178" y="187.0" text-anchor="end">Office 000 · cabinet</text><line class="link" x1="265.9" x2="215.3" y1="183.0" y2="183.0"/><circle class="dot before" cx="265.9" cy="183.0" r="5"/><circle class="dot after" cx="215.3" cy="183.0" r="5"/></g>
+<g class="row" tabindex="0" data-tip="Office 004 · side table: photo only 0.30 m, fitted 0.23 m"><rect class="hit" x="0" y="194.0" width="720" height="22"/><text class="lab" x="178" y="209.0" text-anchor="end">Office 004 · side table</text><line class="link" x1="341.8" x2="306.4" y1="205.0" y2="205.0"/><circle class="dot before" cx="341.8" cy="205.0" r="5"/><circle class="dot after" cx="306.4" cy="205.0" r="5"/></g>
+<g class="row" tabindex="0" data-tip="Bedroom 003 · dresser: photo only 0.20 m, fitted 0.14 m"><rect class="hit" x="0" y="216.0" width="720" height="22"/><text class="lab" x="178" y="231.0" text-anchor="end">Bedroom 003 · dresser</text><line class="link" x1="291.2" x2="260.8" y1="227.0" y2="227.0"/><circle class="dot before" cx="291.2" cy="227.0" r="5"/><circle class="dot after" cx="260.8" cy="227.0" r="5"/></g>
+<g class="row" tabindex="0" data-tip="Office 002 · cabinet: photo only 0.16 m, fitted 0.11 m"><rect class="hit" x="0" y="238.0" width="720" height="22"/><text class="lab" x="178" y="253.0" text-anchor="end">Office 002 · cabinet</text><line class="link" x1="271.0" x2="245.7" y1="249.0" y2="249.0"/><circle class="dot before" cx="271.0" cy="249.0" r="5"/><circle class="dot after" cx="245.7" cy="249.0" r="5"/></g>
+<g class="row" tabindex="0" data-tip="Office 003 · side table: photo only 0.25 m, fitted 0.20 m"><rect class="hit" x="0" y="260.0" width="720" height="22"/><text class="lab" x="178" y="275.0" text-anchor="end">Office 003 · side table</text><line class="link" x1="316.5" x2="291.2" y1="271.0" y2="271.0"/><circle class="dot before" cx="316.5" cy="271.0" r="5"/><circle class="dot after" cx="291.2" cy="271.0" r="5"/></g>
+<g class="row" tabindex="0" data-tip="Bedroom 004 · bed: photo only 0.99 m, fitted 0.96 m"><rect class="hit" x="0" y="282.0" width="720" height="22"/><text class="lab" x="178" y="297.0" text-anchor="end">Bedroom 004 · bed</text><line class="link" x1="690.9" x2="675.8" y1="293.0" y2="293.0"/><circle class="dot before" cx="690.9" cy="293.0" r="5"/><circle class="dot after" cx="675.8" cy="293.0" r="5"/></g>
+<g class="row" tabindex="0" data-tip="Office 000 · desk: photo only 0.48 m, fitted 0.45 m"><rect class="hit" x="0" y="304.0" width="720" height="22"/><text class="lab" x="178" y="319.0" text-anchor="end">Office 000 · desk</text><line class="link" x1="432.9" x2="417.7" y1="315.0" y2="315.0"/><circle class="dot before" cx="432.9" cy="315.0" r="5"/><circle class="dot after" cx="417.7" cy="315.0" r="5"/></g>
+<g class="row" tabindex="0" data-tip="Kitchen 003 · refrigerator: photo only 0.31 m, fitted 0.29 m"><rect class="hit" x="0" y="326.0" width="720" height="22"/><text class="lab" x="178" y="341.0" text-anchor="end">Kitchen 003 · refrigerator</text><line class="link" x1="346.9" x2="336.7" y1="337.0" y2="337.0"/><circle class="dot before" cx="346.9" cy="337.0" r="5"/><circle class="dot after" cx="336.7" cy="337.0" r="5"/></g>
+<g class="row" tabindex="0" data-tip="Kitchen 000 · range: photo only 0.16 m, fitted 0.15 m"><rect class="hit" x="0" y="348.0" width="720" height="22"/><text class="lab" x="178" y="363.0" text-anchor="end">Kitchen 000 · range</text><line class="link" x1="271.0" x2="265.9" y1="359.0" y2="359.0"/><circle class="dot before" cx="271.0" cy="359.0" r="5"/><circle class="dot after" cx="265.9" cy="359.0" r="5"/></g>
+<g class="row" tabindex="0" data-tip="Office 001 · desk: photo only 0.15 m, fitted 0.15 m"><rect class="hit" x="0" y="370.0" width="720" height="22"/><text class="lab" x="178" y="385.0" text-anchor="end">Office 001 · desk</text><line class="link" x1="265.9" x2="265.9" y1="381.0" y2="381.0"/><circle class="dot before" cx="265.9" cy="381.0" r="5"/><circle class="dot after" cx="265.9" cy="381.0" r="5"/></g>
+<g class="row" tabindex="0" data-tip="Office 001 · office chair: photo only 0.11 m, fitted 0.11 m"><rect class="hit" x="0" y="392.0" width="720" height="22"/><text class="lab" x="178" y="407.0" text-anchor="end">Office 001 · office chair</text><line class="link" x1="245.7" x2="245.7" y1="403.0" y2="403.0"/><circle class="dot before" cx="245.7" cy="403.0" r="5"/><circle class="dot after" cx="245.7" cy="403.0" r="5"/></g>
+<g class="row" tabindex="0" data-tip="Kitchen 000 · refrigerator: photo only 0.19 m, fitted 0.19 m"><rect class="hit" x="0" y="414.0" width="720" height="22"/><text class="lab" x="178" y="429.0" text-anchor="end">Kitchen 000 · refrigerator</text><line class="link" x1="286.1" x2="286.1" y1="425.0" y2="425.0"/><circle class="dot before" cx="286.1" cy="425.0" r="5"/><circle class="dot after" cx="286.1" cy="425.0" r="5"/></g>
+<g class="row" tabindex="0" data-tip="Kitchen 004 · range: photo only 0.08 m, fitted 0.08 m"><rect class="hit" x="0" y="436.0" width="720" height="22"/><text class="lab" x="178" y="451.0" text-anchor="end">Kitchen 004 · range</text><line class="link" x1="230.5" x2="230.5" y1="447.0" y2="447.0"/><circle class="dot before" cx="230.5" cy="447.0" r="5"/><circle class="dot after" cx="230.5" cy="447.0" r="5"/></g>
+<g class="row" tabindex="0" data-tip="Office 001 · cabinet: photo only 0.39 m, fitted 0.40 m"><rect class="hit" x="0" y="458.0" width="720" height="22"/><text class="lab" x="178" y="473.0" text-anchor="end">Office 001 · cabinet</text><line class="link" x1="387.3" x2="392.4" y1="469.0" y2="469.0"/><circle class="dot before" cx="387.3" cy="469.0" r="5"/><circle class="dot after" cx="392.4" cy="469.0" r="5"/></g>
+<g class="row" tabindex="0" data-tip="Kitchen 001 · range: photo only 0.02 m, fitted 0.06 m"><rect class="hit" x="0" y="480.0" width="720" height="22"/><text class="lab" x="178" y="495.0" text-anchor="end">Kitchen 001 · range</text><line class="link" x1="200.1" x2="220.4" y1="491.0" y2="491.0"/><circle class="dot before" cx="200.1" cy="491.0" r="5"/><circle class="dot after" cx="220.4" cy="491.0" r="5"/></g>
+<g class="row" tabindex="0" data-tip="Bedroom 001 · bed: photo only 0.56 m, fitted 0.66 m"><rect class="hit" x="0" y="502.0" width="720" height="22"/><text class="lab" x="178" y="517.0" text-anchor="end">Bedroom 001 · bed</text><line class="link" x1="473.4" x2="524.0" y1="513.0" y2="513.0"/><circle class="dot before" cx="473.4" cy="513.0" r="5"/><circle class="dot after" cx="524.0" cy="513.0" r="5"/></g>
+<g class="legend"><circle class="dot before" cx="196" cy="16" r="5"/><text x="206" y="20">photo only, median 0.23 m</text><circle class="dot after" cx="426" cy="16" r="5"/><text x="436" y="20">fitted to LiDAR, median 0.15 m</text></g>
+</svg></div>
+      <div class="tip" id="tip" hidden></div>
+    </div>
+    <figcaption>Distance from each item's placed centre to RoomPlan's box for that object: 22 items over 16 shots of
+    three rooms, the same models in both conditions. Fitted to LiDAR, 15 items moved closer, 4 stayed within 5 mm, and
+    3 moved further. Rescaling the photo-only result by the true scale gives a median of 0.17 m, so most of the gain
+    is the scale.
+    <details><summary>The numbers</summary>
+<table><thead><tr><th>Shot</th><th>Item</th><th class="n">Photo only</th><th class="n">Fitted to LiDAR</th></tr></thead><tbody>
+<tr><td>Office 005</td><td>cabinet</td><td class="n">0.35 m</td><td class="n">0.05 m</td></tr>
+<tr><td>Office 005</td><td>office chair</td><td class="n">0.42 m</td><td class="n">0.22 m</td></tr>
+<tr><td>Office 000</td><td>office chair</td><td class="n">0.26 m</td><td class="n">0.12 m</td></tr>
+<tr><td>Office 002</td><td>office chair</td><td class="n">0.39 m</td><td class="n">0.25 m</td></tr>
+<tr><td>Office 004</td><td>sofa</td><td class="n">0.21 m</td><td class="n">0.08 m</td></tr>
+<tr><td>Office 002</td><td>desk</td><td class="n">0.18 m</td><td class="n">0.06 m</td></tr>
+<tr><td>Office 000</td><td>cabinet</td><td class="n">0.15 m</td><td class="n">0.05 m</td></tr>
+<tr><td>Office 004</td><td>side table</td><td class="n">0.30 m</td><td class="n">0.23 m</td></tr>
+<tr><td>Bedroom 003</td><td>dresser</td><td class="n">0.20 m</td><td class="n">0.14 m</td></tr>
+<tr><td>Office 002</td><td>cabinet</td><td class="n">0.16 m</td><td class="n">0.11 m</td></tr>
+<tr><td>Office 003</td><td>side table</td><td class="n">0.25 m</td><td class="n">0.20 m</td></tr>
+<tr><td>Bedroom 004</td><td>bed</td><td class="n">0.99 m</td><td class="n">0.96 m</td></tr>
+<tr><td>Office 000</td><td>desk</td><td class="n">0.48 m</td><td class="n">0.45 m</td></tr>
+<tr><td>Kitchen 003</td><td>refrigerator</td><td class="n">0.31 m</td><td class="n">0.29 m</td></tr>
+<tr><td>Kitchen 000</td><td>range</td><td class="n">0.16 m</td><td class="n">0.15 m</td></tr>
+<tr><td>Office 001</td><td>desk</td><td class="n">0.15 m</td><td class="n">0.15 m</td></tr>
+<tr><td>Office 001</td><td>office chair</td><td class="n">0.11 m</td><td class="n">0.11 m</td></tr>
+<tr><td>Kitchen 000</td><td>refrigerator</td><td class="n">0.19 m</td><td class="n">0.19 m</td></tr>
+<tr><td>Kitchen 004</td><td>range</td><td class="n">0.08 m</td><td class="n">0.08 m</td></tr>
+<tr><td>Office 001</td><td>cabinet</td><td class="n">0.39 m</td><td class="n">0.40 m</td></tr>
+<tr><td>Kitchen 001</td><td>range</td><td class="n">0.02 m</td><td class="n">0.06 m</td></tr>
+<tr><td>Bedroom 001</td><td>bed</td><td class="n">0.56 m</td><td class="n">0.66 m</td></tr>
+</tbody></table>
+    </details></figcaption>
+  </figure>
+
+  <p>Median error fell from 0.23 m to 0.15 m. The control mattered: it showed the gain was mostly scale, as
+  expected, and that the fitted depth lands at or slightly beyond a perfect rescale. It also helped on the floor. The
+  depth had the right scale, but the camera's height came within 3 cm on only 8 of 16 shots, because the floor plane
+  was still being fitted to the model's slightly tilted points. Taking "up" from the phone's own pose, which already
+  knows it, brought that to 15 of 16.</p>
+  <p>Of the 3 items that got worse, one was a real fault elsewhere: a kitchen wall fitted from a 20 cm sliver of
+  door frame swung across the room. The other two were the photo-only depth's wrong scale happening to land nearer.
+  The ideal-rescale control told those cases apart.</p>
+
+  <h2>3. Know the noise floor, and check that your noise actually varies</h2>
+  <p>A difference only counts if it is larger than the gap between two runs of the <em>same</em> setup. To measure
+  that gap, I imported each scan a second time and compared the two. On one scan the two draws agreed to the
+  millimetre. That looked like a very stable pipeline, but the second import had reused the same random seeds, so
+  the 3D generator made identical models, and I had measured nothing. It happened twice before every noise draw got
+  its own seed offset.</p>
+  <p>A related trap: the vision model answers at temperature 0, so a rerun repeats itself exactly and shows a floor of
+  zero. Noise draws now sample the model deliberately. Done properly, the floor changed what I could claim:</p>
+  <ul>
+    <li>The room-shell check flipped on <strong>3 of 16 shots</strong> between draws of the same code. The sampled
+    model listed a kitchen's built-in cabinets differently, and the wall took what was no longer named (wall overlap
+    0.94 → 0.46 on one shot). A gain of one or two shots on that check is inside the noise.</li>
+    <li>On the LiDAR depth's re-check, per-item gains of 4–6 cm on one scan could not be separated from the 3D
+    generator's own variation, so I don't claim them. Its depth gains of 8–20 cm against a 0.1 cm floor I do
+    claim.</li>
+    <li>The floor also decided a cost question. Generating 3D models at a lower resolution was 1.5–5 times faster on
+    eight objects (a desk went from 51 to 15 minutes). One bed's fit dropped 0.79 → 0.77, but three seeds of the same
+    bed at the same settings ranged 0.77–0.86, so that was no evidence of a loss, and the faster setting became the
+    default. The same spread is also the limit of that claim: a loss smaller than about 0.05 on a large object
+    would go unseen with one seed each.</li>
+  </ul>
+
+  <h2>4. Write the bar, and the prediction, before running</h2>
+  <p>Every experiment's plan states the bar it must clear and the decision it would change, agreed before the run,
+  so a result can't move its own goalposts. Most ideas that sounded right didn't clear theirs:</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Idea</th><th>Bar, set beforehand</th><th>Result</th></tr></thead>
+    <tbody>
+      <tr><td>A newer depth model (Depth Pro 2)</td><td>beat the current model on 12 of 16 shots, or halve its scale error</td><td>level on shape; put every room about 4% too far away. Dropped.</td></tr>
+      <tr><td>Segment the whole photo first, name the pieces later</td><td>a sound base on 12 of 16 shots</td><td>neither source passed. Counting near misses as passes would have meant reading the bar after the run.</td></tr>
+      <tr><td>3D models for small items</td><td>beat simple boxes by more than the noise floor</td><td>median error unchanged. Stopped: it was most of the GPU time.</td></tr>
+      <tr><td>RoomPlan's object boxes as placement guides</td><td>items placed closer, with better depth, on both noise draws beyond the floor; headings within 10°</td><td>1 of 18 items cleared it. RoomPlan's boxes are often larger than the item (a bed's 2.0 × 2.2 m against about 1.9 × 1.35), so models stood off-centre and beds got worse. Kept as a check, not a guide.</td></tr>
+    </tbody>
+  </table></div>
+  <p>Writing the prediction down also showed where I misunderstood the system. For small items, I predicted no
+  difference on any measure. On one measure, the share of depth that agrees, models beat boxes by up to 18 points
+  where the photo saw the item, because a box fills the air around a guitar or a lamp. The decision still followed
+  the rule as written, because that measure had no noise floor yet. The finding is recorded for when it does.</p>
+
+  <h2>5. Measure the fixer, too</h2>
+  <p>The automatic review loop (critic, then a table of fixes, with each fix re-measured and undone if it made things
+  worse) looked like the project's most "agentic" part. Measured over every review: 12 fixes, 2 of which improved the
+  fit, both on objects fitting below 0.6. None of the five fixes on objects already at 0.87 or better helped. The loop
+  now runs only at the end of the original pipeline, not in the current one.</p>
+
+  <h2>6. Keep rooms you never look at</h2>
+  <p>With only a few rooms, it is easy to tune a pipeline to them without meaning to. Two scanned rooms are held out:
+  they are run only to confirm a committed change and reported as pass counts, and I don't look at their pictures.
+  If a held-out room's failure ever leads to a fix, it becomes development data and is replaced. The same rule
+  applies to the measures: a change to how something is scored is judged on the old baseline first, so a looser
+  measure can't pass for progress.</p>
+
+  <h2>What it cost</h2>
+  <p>Speed, mostly. A single question became copies of runs, a second noise draw, and scoring at reference views:
+  usually an overnight round on the GPU servers instead of a quick look. To make that practical I built tooling
+  around it: rounds that run from a checked plan and a pinned commit, a record on every file of the code and inputs
+  that made it, and a dashboard to follow them.</p>
+  <p>The test set is also small: three rooms, 16 input shots, one home. These numbers describe this pipeline on
+  these rooms, not depth estimation or 3D generation in general.</p>
+
+  <h2>What I'd do differently</h2>
+  <p>I'd measure the noise floor first. The pipeline's checks ran for most of a week, read as one- or two-shot gains,
+  before the first proper noise draw showed that one of them flips three shots by chance. I'd also make noise draws
+  replayable from the start: the local model server ignores the sampling seed, so a draw can be named but not
+  repeated.</p>
+</main>
+<script>
+  const tip = document.getElementById("tip");
+  document.querySelectorAll(".chart .row").forEach((row) => {
+    const show = () => {
+      const r = row.getBoundingClientRect(), w = row.closest(".chart-wrap").getBoundingClientRect();
+      tip.textContent = row.dataset.tip; tip.hidden = false;
+      tip.style.top = (r.top - w.top - tip.offsetHeight - 4) + "px";
+    };
+    row.addEventListener("mouseenter", show); row.addEventListener("focus", show);
+    row.addEventListener("mouseleave", () => tip.hidden = true); row.addEventListener("blur", () => tip.hidden = true);
+  });
+</script>
+</body>
+</html>

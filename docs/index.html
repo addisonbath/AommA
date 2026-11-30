@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AommA</title>
+<style>
+  /* The dashboard's run page, read-only: the same colours, cards and numbered steps. */
+  :root {
+    --bg: #f6f6f4; --card: #ffffff; --text: #1c1c1a; --muted: #6b6b66; --line: #e3e3de;
+    --accent: #2f6fde; --track: #e9e9e4;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #151614; --card: #1f201d; --text: #ecece8; --muted: #9a9a93; --line: #32332f;
+      --accent: #6ea2ff; --track: #2c2d29;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  main { max-width: 1100px; margin: 0 auto; padding: 24px 16px 48px; }
+  header { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
+  h1 { font-size: 22px; margin: 0; }
+  nav { display: flex; flex-wrap: wrap; gap: 4px; }
+  nav a { padding: 5px 12px; border-radius: 7px; color: var(--muted); text-decoration: none; font-weight: 500; border: 1px solid transparent; }
+  nav a.on { background: var(--card); color: var(--text); border-color: var(--line); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+  .title { font-size: 17px; font-weight: 600; }
+  .meta { color: var(--muted); font-size: 13px; margin-top: 2px; }
+  .empty { color: var(--muted); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 16px; margin-top: 16px; }
+  .span-all { grid-column: 1 / -1; }
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: start; }
+  @media (max-width: 760px) { .pair { grid-template-columns: 1fr; } }
+  .step { font-weight: 600; font-size: 15px; display: flex; align-items: center; gap: 8px; }
+  .step .n { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%;
+             background: var(--accent); color: var(--card); font-size: 12px; flex: none; }
+  .caption { margin-bottom: 10px; }
+  img.shot { width: 100%; height: auto; display: block; border-radius: 6px; background: var(--track); }
+  iframe.viewer { width: 100%; height: min(70vh, 640px); border: 0; border-radius: 6px; display: block; background: var(--track); }
+  .wide { margin-top: 16px; }
+  a { color: var(--accent); }
+  a.writeups { margin-left: auto; color: var(--muted); text-decoration: none; font-weight: 500; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>AommA</h1>
+    <nav id="rooms-nav"></nav>
+    <a class="writeups" href="writeups/index.html">Write-ups</a>
+  </header>
+  <div id="room"><p class="empty">Loading…</p></div>
+</main>
+
+<script type="module">
+const box = document.getElementById("room");
+const nav = document.getElementById("rooms-nav");
+let entries = [];
+
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+
+function renderRoom(entry) {
+  const base = `showcase/${entry.slug}/`;
+  let number = 0;
+  const step = (title, caption) => [
+    el("div", {className: "step"}, el("span", {className: "n", textContent: String(++number)}), title),
+    el("div", {className: "meta caption", textContent: caption}),
+  ];
+  const picture = (file, title) => el("a", {href: base + file, target: "_blank"},
+    el("img", {className: "shot", src: base + file, alt: `${entry.title}: ${title}`, loading: "lazy"}));
+
+  const grid = el("div", {className: "grid"});
+  for (const stage of entry.stages || []) {
+    const many = stage.pictures.length > 1;
+    grid.append(el("div", {className: "card" + (many ? " span-all" : "")}, ...step(stage.title, stage.caption),
+      many ? el("div", {className: "pair"}, ...stage.pictures.map((file) => picture(file, stage.title)))
+        : picture(stage.pictures[0], stage.title)));
+  }
+
+  const viewer = `viewer.html?scene=${encodeURIComponent(base + "scene.glb")}`;
+  box.replaceChildren(
+    el("div", {className: "card"}, el("div", {className: "title", textContent: entry.title}),
+      el("div", {className: "meta", textContent: entry.date})),
+    grid,
+    el("div", {className: "card wide"},
+      ...step("Result", "The photo (left) beside a render of the USD scene from the same camera (right)."),
+      picture("result.jpg", "photo and render")),
+    el("div", {className: "card wide"},
+      ...step("3D scene", "The same scene to look around in. Drag to orbit, scroll or pinch to zoom, right-drag or two fingers to pan."),
+      el("iframe", {className: "viewer", src: viewer, title: `${entry.title} in 3D`, loading: "lazy"}),
+      el("div", {className: "meta", style: "margin-top:6px"}, el("a", {href: viewer, target: "_blank", textContent: "Open full screen"}))));
+}
+
+function route() {
+  const slug = location.hash.slice(1);
+  const entry = entries.find((e) => e.slug === slug) || entries[0];
+  for (const link of nav.children) link.className = link.dataset.slug === entry.slug ? "on" : "";
+  renderRoom(entry);
+}
+
+try {
+  entries = await (await fetch("showcase/index.json")).json();
+  if (!entries.length) throw new Error("no rooms");
+  nav.replaceChildren(...entries.map((e) => {
+    const link = el("a", {href: `#${e.slug}`, textContent: e.title});
+    link.dataset.slug = e.slug;
+    return link;
+  }));
+  addEventListener("hashchange", route);
+  route();
+} catch {
+  box.replaceChildren(el("p", {className: "empty", textContent: "Nothing here yet."}));
+}
+</script>
+</body>
+</html>
