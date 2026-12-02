@@ -619,3 +619,75 @@ def test_parse_small_takes_a_description_given_as_a_list():
     text = '{"objects": [{"id": "cushion", "bbox_2d": [1, 2, 3, 4], "description": ["Orange round", "floor cushion"], "size_m": [0.5, 0.5, 0.2]}]}'
     found = parse_small(text, None, set())
     assert found[0].description == "Orange round floor cushion"
+
+
+def test_an_opening_takes_its_top_line_from_the_wall_seen_above_it():
+    import numpy as np
+    from aomma.stages import room
+    from aomma.usd.assets import Span, _lintel
+
+    # A curved top 1 m wide, 1.6 m up at the sides and 2.0 m in the middle; seen through it below, wall above.
+    rng = np.random.default_rng(0)
+    along = rng.uniform(0, 1, 20000)
+    up = rng.uniform(0, 2.4, 20000)
+    curve = 1.6 + 0.4 * np.sqrt(np.clip(1 - ((along - 0.5) / 0.5) ** 2, 0, 1))
+    through, wall = up < curve, up >= curve
+    line = room.top_line(0.0, 1.0, 0.0, 2.0, along[through], up[through], along[wall], up[wall])
+    shares, heights = np.array(line).T
+    assert len(line) == room._TOP_STRIPS
+    assert heights[len(heights) // 2] > 1.95 and heights[0] < 1.8 and heights[-1] < 1.8
+    assert np.all(np.abs(heights - np.interp(shares, along[np.argsort(along)], curve[np.argsort(along)])) < 0.1)
+    # A sloped top, 2.0 m at one side to 1.5 m at the other: the same rule follows it.
+    slope = 2.0 - 0.5 * along
+    under = up < slope
+    sloped = np.array(room.top_line(0.0, 1.0, 0.0, 2.0, along[under], up[under], along[~under], up[~under])).T
+    assert np.all(np.abs(sloped[1] - (2.0 - 0.5 * sloped[0])) < 0.1)
+    # A flat doorway: the wall starts at one height across it, so its top stays flat.
+    flat_wall = up >= 2.0
+    assert room.top_line(0.0, 1.0, 0.0, 2.0, along[~flat_wall], up[~flat_wall], along[flat_wall], up[flat_wall]) == ()
+    # The lintel is built in strips that follow it, each up to the wall's top.
+    strips = _lintel(Span(-0.5, 0.5, 0.0, 2.0, top_line=tuple((s - 0.5, h) for s, h in line)), 2.4)
+    assert len(strips) == len(line) and strips[0][0] == -0.5 and strips[-1][1] == 0.5
+    assert _lintel(Span(-0.5, 0.5, 0.0, 2.0), 2.4) == [(-0.5, 0.5, 2.0)]
+
+
+def test_an_opening_at_the_wall_end_leaves_no_sliver_of_wall(tmp_path):
+    from pxr import Usd, UsdGeom
+
+    from aomma.usd.assets import write_wall
+
+    path = tmp_path / "wall.usda"
+    write_wall(path, (4.0, 0.05, 2.4), (0.5, 0.5, 0.5), None, 1.0, [(-2.0 + 1e-9, -1.0, 0.0, 2.0)])
+    stage = Usd.Stage.Open(str(path))
+    names = [p.GetName() for p in stage.Traverse() if p.GetName().startswith("Wall") and p.IsA(UsdGeom.Mesh)]
+    assert names == ["Wall"]  # only the stretch beside the opening, none at the end
+
+
+def test_a_smooth_lintel_follows_the_top_line_as_one_piece(tmp_path, monkeypatch):
+    from pxr import Usd, UsdGeom
+
+    import aomma.usd.assets as assets
+
+    monkeypatch.setattr(assets, "LINTEL", "smooth")
+    path = tmp_path / "wall.usda"
+    line = ((-0.4, 1.8), (0.0, 2.1), (0.4, 2.1))
+    assets.write_wall(path, (4.0, 0.12, 2.4), (0.5, 0.5, 0.5), None, 1.0, [assets.Span(-0.5, 0.5, 0.0, 2.1, top_line=line)])
+    stage = Usd.Stage.Open(str(path))
+    lintels = [p for p in stage.Traverse() if p.GetName().startswith("Lintel") and p.IsA(UsdGeom.Mesh)]
+    assert [p.GetName() for p in lintels] == ["Lintel"] or [p.GetName() for p in lintels] == ["Lintel0"]
+    points = np.array(UsdGeom.Mesh(lintels[0]).GetPointsAttr().Get())
+    underside = sorted({(round(x, 3), round(z, 3)) for x, y, z in points if z < 2.4})
+    assert underside == [(-0.5, 1.8), (-0.4, 1.8), (0.0, 2.1), (0.4, 2.1), (0.5, 2.1)]
+    assert np.allclose(sorted({round(y, 3) for _, y, _ in points}), [-0.06, 0.06])
+
+
+def test_a_thicker_wall_keeps_its_face_and_grows_away_from_the_room():
+    from aomma.stages import room
+
+    wall = Proxy(id="w", translate=(0.0, 2.0, 0.0), size=(4.0, 0.05, 2.4), yaw_deg=0.0, color=(0.5, 0.5, 0.5))
+    eye = np.array([0.0, 0.0, 1.5])
+    before = room.wall_face(wall, eye)[0]
+    thick = room.thicken(wall, 0.12, eye)
+    assert thick.size[1] == 0.12
+    assert np.allclose(room.wall_face(thick, eye)[0], before)
+    assert thick.translate[1] > wall.translate[1]  # grown away from the camera's side

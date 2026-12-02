@@ -106,7 +106,8 @@ def _judge(spec: dict, runs: list[Path], code: Path, folder: Path) -> dict[str, 
             found[run.name] = {"ok": None, "pose_off": False, "note": "the judge wrote nothing"}
             continue
         result = json.loads(written.read_text())
-        found[run.name] = {"ok": bool(result["verdict"]["ok"]), "pose_off": "pose_off" in result}
+        # A gate judged in another's file (gate 1b in judge_shell.json) names its own verdict there.
+        found[run.name] = {"ok": bool(result[spec.get("verdict", "verdict")]["ok"]), "pose_off": "pose_off" in result}
     return found
 
 

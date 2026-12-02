@@ -28,6 +28,9 @@ class Opening(BaseModel):
     frame_out: float = 0.0
     frame_width: float = 0.0
     frame: Vec3 | None = None
+    # Its top across its width where the photo shows it is not flat: (share of the way from its first end to its
+    # second, height) pairs, in order; empty for a flat top at `top`. `top` stays the highest point.
+    top_line: tuple[tuple[float, float], ...] = ()
 
 
 class Proxy(BaseModel):

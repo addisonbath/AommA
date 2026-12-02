@@ -31,3 +31,5 @@ reviews/
 cache/
 # This machine's server addresses, laid over config/default.yaml.
 config/local.yaml
+# The by-eye review queue (aomma eye-ask, the Review tab): copies of run pictures, kept local.
+eye/

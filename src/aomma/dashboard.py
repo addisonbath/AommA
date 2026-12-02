@@ -26,7 +26,7 @@ from PIL import Image, UnidentifiedImageError
 from pxr import Sdf, UsdUtils
 from websockets.sync.client import connect
 
-from aomma import background, rounds
+from aomma import background, eye, rounds
 from aomma.backends.comfy import CLIENT_ID, read_job_labels
 from aomma.batch import live_batches
 from aomma.config import Config
@@ -475,11 +475,12 @@ def _plan_notes(plan: Path) -> str:
 
 
 def _write_ups(notes: Path, folder: Path) -> list[dict]:
-    """The sections of the experiment notes that name the round's folder: its write-up, and any that cite it later."""
-    if not notes.is_file():
-        return []
+    """The sections of the experiment notes (EXPERIMENTS.md and the older ones moved to experiments/) that name the
+    round's folder: its write-up, and any that cite it later."""
+    files = [notes, *sorted((notes.parent / "experiments").glob("*.md"))]
+    lines = [line for f in files if f.is_file() for line in f.read_text().splitlines() + ["## end"]]
     found, heading, body = [], None, []
-    for line in notes.read_text().splitlines() + ["## end"]:
+    for line in lines:
         if line.startswith("## "):
             text = "\n".join(body).strip()
             if heading and (f"lab/{folder.name}" in text or folder.name in heading):
@@ -803,6 +804,8 @@ def serve(config: Config, job_log: Path, runs_dir: Path, hosts: list[str], port:
         threading.Thread(target=trackers[-1].run_forever, daemon=True).start()
     runs_root = runs_dir.resolve()
     lab_root = lab_dir.resolve() if lab_dir else None
+    # The by-eye review queue (eye.py), beside the runs folder.
+    eye_root = runs_root.parent / "eye"
     vlm = config.vlms[config.vlm]
 
     class Handler(BaseHTTPRequestHandler):
@@ -840,6 +843,13 @@ def serve(config: Config, job_log: Path, runs_dir: Path, hosts: list[str], port:
             elif path == "/experiments.json":
                 experiments = list_experiments(lab_root) if lab_root else []
                 body, content_type = json.dumps(experiments).encode(), "application/json"
+            elif path == "/eye.json":
+                if lab_root:
+                    eye.sync_rounds(eye_root, lab_root)
+                body, content_type = json.dumps(eye.items(eye_root)).encode(), "application/json"
+            elif path.startswith("/eye/"):
+                self._send_file_within(eye_root, path[len("/eye/"):])
+                return
             elif path == "/scans" or path.startswith("/scans/"):
                 self._scan_get(path)
                 return
@@ -909,9 +919,54 @@ def serve(config: Config, job_log: Path, runs_dir: Path, hosts: list[str], port:
             `POST /scans/<scan>/reviews` with a zipped review folder from the headset keeps it under
             `reviews/<scan>/` and answers {"review": <folder name>}.
 
+            `POST /eye/<item>/draft` with the same fields keeps what is typed so far (eye/<item>/draft.json).
+            `POST /eye/<item>/verdict` with {"verdict": "pass" | "fail" | "unsure", "note": <text>, "pictures":
+            {<picture file>: <note>}} saves the user's
+            verdict on a review item and appends it to eye/verdicts.jsonl.
+
             `POST /queue/move` with {"ticket": <number>, "by": <places>} moves a waiting job later (positive) or sooner (negative).
             """
             url = urllib.parse.urlsplit(self.path)
+            if (drafted := re.fullmatch(r"/eye/([^/]+)/draft", url.path)):
+                # What the user has typed so far on a review item, kept on disk so a reload or a restart loses nothing.
+                if not self.headers.get("Content-Type", "").startswith("application/json"):
+                    self.send_error(415, explain="send JSON with an application/json Content-Type")
+                    return
+                try:
+                    request = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 262144)))
+                    notes = request.get("pictures") or {}
+                    if not isinstance(notes, dict):
+                        raise ValueError("pictures must map a picture's file to its note")
+                    eye.save_draft(eye_root, drafted.group(1), str(request.get("verdict") or ""), str(request.get("note", "")),
+                                   {str(k): str(v) for k, v in notes.items()})
+                except KeyError:
+                    self.send_error(404)
+                    return
+                except (ValueError, TypeError):
+                    self.send_error(400)
+                    return
+                self._send_json({"saved": True})
+                return
+            if (judged := re.fullmatch(r"/eye/([^/]+)/verdict", url.path)):
+                # JSON only, which a page on another site cannot send us without our consent.
+                if not self.headers.get("Content-Type", "").startswith("application/json"):
+                    self.send_error(415, explain="send JSON with an application/json Content-Type")
+                    return
+                try:
+                    request = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 65536)))
+                    notes = request.get("pictures") or {}
+                    if not isinstance(notes, dict):
+                        raise ValueError("pictures must map a picture's file to its note")
+                    record = eye.judge(eye_root, judged.group(1), str(request["verdict"]), str(request.get("note", "")),
+                                       {str(k): str(v) for k, v in notes.items()})
+                except KeyError:
+                    self.send_error(404)
+                    return
+                except (ValueError, TypeError):
+                    self.send_error(400)
+                    return
+                self._send_json(record)
+                return
             if url.path == "/queue/move":
                 # Like the photo upload, a type a browser page cannot send to us without our consent.
                 if not self.headers.get("Content-Type", "").startswith("application/json"):

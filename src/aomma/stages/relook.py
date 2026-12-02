@@ -11,6 +11,13 @@ window sliver, as a built-in) is kept; it was found harmless at gates 1 and 2. W
 half of the smaller (`SAME_THING`) are one thing, the first kept. Kept entries go into the survey for their role
 (marked `"relook": true`), their masks into masks/, and the run is labelled again.
 
+A second kind of flag (`off_wall`): a stretch of the photo the run gives to a wall although its depth stands in front
+of the wall the shell built (beyond `WALL_AGREE`), with a step in depth round most of its edge (`STEPPED`). That is
+a thing the survey did not list, under the wall's mask (KitchenScan 007's range hood, 0.39 m out from its wall, a
+step round 0.67 of its edge). Where the shell built a wall in the wrong place instead, the wall in the photo runs on
+from the rest without a step (0.24 of the edge at most, over the 48 runs it was tried on), and is not flagged; were it
+flagged, the VLM is shown a wall and lists nothing. Its flags are numbered from `OFF_WALL_BASE`.
+
 Writes `panoptic.npz`, `relook.json` (every flag, the reply, the entries and their masks' measures, unknown before
 growth before and after), `debug/relook/<segment>.jpg` (what the VLM was shown) and `debug/relook.jpg` (flags outlined
 in orange, each kept entry tinted, a flag with nothing kept marked `none`). Run again, it first takes out its earlier
@@ -24,15 +31,18 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw
-from scipy.ndimage import binary_dilation
+from scipy.ndimage import binary_dilation, distance_transform_edt, label as connected
 
 from aomma.labels import SETTLED_GROWN, label_run
+from aomma.layout import SceneLayout
+from aomma.stages.proxy import Proxy
+from aomma.stages.room import sight_face
 from aomma.ledger import Ledger
 from aomma.stages.image import to_jpeg
 from aomma.stages.inventory import Inventory, InventoryObject
 from aomma.stages.large import KINDS as LARGE_KINDS
 from aomma.stages.segment import segment
-from aomma.stages.shell import BUILT_IN_KINDS
+from aomma.stages.shell import BUILT_IN_KINDS, WALL_AGREE, nearest_wall
 
 MIN_SHARE = 0.001  # a segment under 0.1% of the photo is not read
 UNCLAIMED = 0.5  # half or more unknown before growth
@@ -46,6 +56,15 @@ ROLES = tuple(SURVEYS)
 # The kinds each role's survey gives (a small item has none). A kept entry's kind goes into its survey's `kinds`, as
 # the survey's own entries' do, so a large item or built-in found here is read like one listed first time.
 KINDS = {"built_in": BUILT_IN_KINDS, "large": LARGE_KINDS, "small": ("other",)}
+# An off-wall flag is stepped where the depth jumps round more than this share of its edge: most of it.
+STEPPED = 0.5
+# Its edge is read this many pixels out: a monocular depth map blends an edge over about two pixels (read two out,
+# KitchenScan 007's hood is stepped round 0.20 of its edge; four or eight out, 0.67 and 0.66).
+EDGE_PX = 4
+# What a wall's own surface changes between neighbouring pixels at most (this percentile of the neighbour gaps where
+# its pixels stand on the wall built for them): a jump past it, per pixel apart, is a step.
+SMOOTH_PERCENTILE = 99
+OFF_WALL_BASE = 10000
 OUTLINE = (255, 0, 255)
 DIM = 0.6  # what lies outside the outline, dimmed to this, still seen as the setting
 
@@ -136,6 +155,61 @@ def flags(run_dir: Path) -> list[dict]:
     return found
 
 
+def off_wall(run_dir: Path) -> list[dict]:
+    """The `off_wall` flags (see the module's docstring): id, mask, share of the photo, share of its edge stepped."""
+    if not (run_dir / "walls.json").exists() or not (run_dir / "layout.json").exists():
+        return []
+    labels = np.array(Image.open(run_dir / "labels.png"))
+    meta = json.loads((run_dir / "labels.json").read_text())["labels"]
+    walls = [e["value"] for e in meta if e["class"] == "wall"]
+    faces_json = json.loads((run_dir / "walls.json").read_text())
+    if not walls or not faces_json:
+        return []
+    camera = SceneLayout.model_validate_json((run_dir / "layout.json").read_text()).camera
+    eye = camera.matrix[:3, 3]
+    points = np.load(run_dir / "points.npy").astype(float)
+    if points.shape[:2] != labels.shape:
+        return []
+    # walls.json was fitted to the points with the layout's depth-scale correction; read them at the same scale.
+    if (run_dir / "world.json").exists():
+        points = points * json.loads((run_dir / "world.json").read_text())["depth_scale"]
+    world = points.reshape(-1, 3) @ camera.matrix[:3, :3].T + eye
+    nearest = nearest_wall(world, [sight_face(Proxy(**w), eye) for w in faces_json], eye).reshape(labels.shape)
+    on_wall = np.isfinite(nearest) & (nearest <= WALL_AGREE) & (nearest >= 1 / WALL_AGREE)
+    gaps = []
+    for value in walls:
+        mine = (labels == value) & on_wall
+        for a, b in (((slice(None), slice(None, -1)), (slice(None), slice(1, None))), ((slice(None, -1),), (slice(1, None),))):
+            both = mine[a] & mine[b]
+            gaps.append(np.linalg.norm(points[a][both] - points[b][both], axis=1))
+    gaps = np.concatenate(gaps)
+    gaps = gaps[np.isfinite(gaps)]
+    if not len(gaps):
+        return []
+    smooth = float(np.percentile(gaps, SMOOTH_PERCENTILE))
+    standing = np.isin(labels, walls) & np.isfinite(nearest) & (nearest > WALL_AGREE)
+    parts, count = connected(standing)
+    found = []
+    for k in range(1, count + 1):
+        part = parts == k
+        share = float(part.mean())
+        if share < MIN_SHARE:
+            continue
+        away, inner = distance_transform_edt(~part, return_indices=True)
+        rows, cols = np.nonzero((away >= EDGE_PX) & (away < EDGE_PX + 1))
+        outside, inside = points[rows, cols], points[inner[0][rows, cols], inner[1][rows, cols]]
+        seen = np.isfinite(outside).all(1) & np.isfinite(inside).all(1)
+        if not seen.any():
+            continue
+        jump = np.linalg.norm(outside[seen] - inside[seen], axis=1)
+        behind = np.linalg.norm(outside[seen], axis=1) > np.linalg.norm(inside[seen], axis=1)
+        stepped = float(((jump > smooth * away[rows, cols][seen]) & behind).mean())
+        if stepped > STEPPED:
+            found.append({"segment": OFF_WALL_BASE + len(found), "kind": "off_wall", "mask": part, "share": round(share, 4),
+                          "stepped": round(stepped, 2)})
+    return found
+
+
 def view_of(mask: np.ndarray) -> tuple[int, int, int, int]:
     """The close-up round a mask, in photo pixels (input.jpg's)."""
     h, w = mask.shape
@@ -222,9 +296,16 @@ def add_to_surveys(run_dir: Path, entries: list[dict]) -> None:
         path.write_text(json.dumps(data, indent=2))
 
 
-def relook(run_dir: Path, vlm, ledger: Ledger, comfy) -> dict:
-    """The missed-listings look on one run whose small items are listed (see the module's docstring)."""
-    if take_out_earlier(run_dir) or not (run_dir / "labels.json").exists():
+def relook(run_dir: Path, vlm, ledger: Ledger, comfy, off_wall_only: bool = False) -> dict:
+    """The missed-listings look on one run whose small items are listed (see the module's docstring).
+
+    `off_wall_only` asks about the `off_wall` flags alone, on top of an earlier relook whose entries are kept, and
+    writes `relook_off_wall.json` and `debug/relook_off_wall.jpg` instead: a run that has had its relook gains only
+    what the off-wall flags find."""
+    if off_wall_only:
+        if not (run_dir / "labels.json").exists():
+            label_run(run_dir)
+    elif take_out_earlier(run_dir) or not (run_dir / "labels.json").exists():
         label_run(run_dir)
     image = Image.open(run_dir / "input.jpg").convert("RGB")
     photo = Image.open(run_dir / "photo.jpg") if (run_dir / "photo.jpg").exists() else image
@@ -237,7 +318,7 @@ def relook(run_dir: Path, vlm, ledger: Ledger, comfy) -> dict:
     crops = run_dir / "debug" / "relook"
     crops.mkdir(parents=True, exist_ok=True)
 
-    flagged, entries = flags(run_dir), []
+    flagged, entries = (off_wall(run_dir) if off_wall_only else flags(run_dir) + off_wall(run_dir)), []
     for flag in flagged:
         view = view_of(flag["mask"])
         shown = close_up(photo, flag["mask"], view)
@@ -304,8 +385,9 @@ def relook(run_dir: Path, vlm, ledger: Ledger, comfy) -> dict:
         "unknown_before_growth": [before["unknown_before_growth"], after["unknown_before_growth"]],
         "unknown": [before["unknown"], after["unknown"]],
     }
-    (run_dir / "relook.json").write_text(json.dumps(result, indent=1))
-    overlay(image, flagged, entries, masks).save(run_dir / "debug" / "relook.jpg", quality=88)
+    name = "relook_off_wall" if off_wall_only else "relook"
+    (run_dir / f"{name}.json").write_text(json.dumps(result, indent=1))
+    overlay(image, flagged, entries, masks).save(run_dir / "debug" / f"{name}.jpg", quality=88)
     return result
 
 

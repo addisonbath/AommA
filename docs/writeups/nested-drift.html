@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Losing the milestone</title>
+<style>
+  :root {
+    --bg: #f6f6f4; --card: #ffffff; --text: #1c1c1a; --muted: #6b6b66; --line: #e3e3de;
+    --accent: #2f6fde; --track: #e9e9e4;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #151614; --card: #1f201d; --text: #ecece8; --muted: #9a9a93; --line: #32332f;
+      --accent: #6ea2ff; --track: #2c2d29;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 24px 16px 64px; }
+  header { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 28px; }
+  header .home { font-size: 22px; font-weight: 700; color: var(--text); text-decoration: none; }
+  header nav a { color: var(--muted); text-decoration: none; font-weight: 500; margin-right: 12px; }
+  h1 { font-size: 28px; line-height: 1.25; margin: 0 0 6px; }
+  h2 { font-size: 19px; margin: 36px 0 8px; }
+  .meta { color: var(--muted); font-size: 14px; }
+  a { color: var(--accent); }
+  figure { margin: 20px 0; }
+  figure img { width: 100%; height: auto; display: block; border-radius: 8px; background: var(--track); }
+  figcaption { color: var(--muted); font-size: 14px; margin-top: 6px; }
+  .table-wrap { overflow-x: auto; margin: 16px 0; }
+  table { border-collapse: collapse; width: 100%; font-size: 15px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-weight: 600; }
+  td.n, th.n { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  tr:last-child td { border-bottom: 0; }
+  tr.best td { font-weight: 600; }
+  li { margin: 6px 0; }
+  ol.chain { padding-left: 22px; }
+  ol.chain li { margin: 4px 0; }
+  .note { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin: 16px 0; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <a class="home" href="../index.html">AommA</a>
+    <nav><a href="../index.html">Rooms</a><a href="index.html">Write-ups</a></nav>
+  </header>
+
+  <h1>Losing the milestone: when every fix gets its own bar</h1>
+  <div class="meta">28 November – 1 December 2026 · two threads, about 20 rounds, nine experiments that ended where
+  they began · how I changed the way I work with an AI collaborator</div>
+
+  <h2>The problem</h2>
+  <p>AommA is built in gates. Masks and a box layout are judged against references the run never saw (the phone's
+  LiDAR, RoomPlan) before any 3D model is made. I built most of it with Claude Code as a collaborator. It writes
+  the code and runs experiments; I decide what goes in.</p>
+  <p>Early on we adopted a rule that served the project well: write the bar before the run. Every change got a
+  question, a decision rule and predictions, written down before anything was measured. It stopped us reading noise
+  as progress and tuning to the test scans.</p>
+  <p>By the end of November we were using that rule on <em>every</em> step, not just the milestones. Over four days I
+  noticed the same pattern three times. We would find an issue and start fixing it. The fix would miss its bar, and
+  working out why would turn up an issue underneath. That issue got its own bar, missed it, and turned up another.
+  I lost track of what we were trying to do in the first place, and the milestones stopped moving.</p>
+
+  <h2>What it looked like</h2>
+  <p><strong>Small-item models (28–30 November).</strong> On 26 November an experiment showed that generating 3D
+  models for small items (books, lamps, cushions) did not beat plain boxes, and we stopped making them. Two days
+  later we reopened that decision for a good reason: the measure it rested on had no noise floor. What followed:</p>
+  <ol class="chain">
+    <li>Small models against boxes, with a second draw as the noise floor: inconclusive.</li>
+    <li>Item by item: outline, colour and depth. Rule not met, and the colour measure missed what the eye saw.</li>
+    <li>Shape and texture alone. Rule not met: one draw gains, the other doesn't.</li>
+    <li>Shape and texture again with a shared match. Rule not met.</li>
+    <li>3D shape against the LiDAR, as placed and at the true pose. Rule not met.</li>
+    <li>Models re-posed from the input shot. Rule not met.</li>
+    <li><em>Is the 3D shape scorer even right?</em> It judged pose well and shape barely.</li>
+    <li>A new reference from many views to fix the scorer. It still could not judge shape.</li>
+    <li>Five ways to pose a model. None held by both references, so the 26 November decision stands.</li>
+  </ol>
+  <p>That was nine experiments and about fifteen rounds, ending exactly where we started. Each step was reasonable
+  on its own. Each missed bar raised a fair question, and steps 7 and 8 questioned the measure itself.</p>
+
+  <p><strong>Gate 1, the room's walls (30 November – 1 December).</strong> Gate 1 was the one gate that was not stable
+  across noise draws, so we set out to fix it:</p>
+  <ol class="chain">
+    <li>Two fixes for how the walls are fitted. The bar was missed, by one check alone; I took the fixes anyway.</li>
+    <li>Looking at why turned up walls built through the wrong surface: a kitchen wall fitted through the refrigerator's
+    door, and another built on the next room's wall, seen through an arch.</li>
+    <li>Gate 1 judged only which pixels were wall, not where the walls stood, so it could not see either fault. That
+    needed a new measure: where each built wall sits against the LiDAR's depth.</li>
+    <li>The new measure dropped gate 1's count from 11 to 9 shots, and showed a third fault: in one shot, the
+    segmenter's floor mask held 99% of the wall masks (a tiled backsplash read as floor), so no wall was fitted at
+    all.</li>
+  </ol>
+  <p>Every finding was real, and a new measure is a serious decision made in the middle of a wall fix. Two days in,
+  gate 1 was three levels below where we started, and the milestone it belonged to had not moved.</p>
+
+  <h2>Why it happened</h2>
+  <ul>
+    <li><strong>A missed bar is ambiguous.</strong> It can mean the fix is wrong, the result is noise, the measure is
+    wrong or the reference is wrong. Working out which is an investigation, and with a bar on every step that
+    investigation gets a bar of its own.</li>
+    <li><strong>A bar makes a sub-issue feel like a blocker.</strong> Once a sub-step had a pass/fail rule, failing it
+    felt like something that had to be resolved, even when the milestone above didn't need it.</li>
+    <li><strong>Measures changed inside fixes.</strong> Twice, a fix led us to question how it was being judged.
+    Changing a measure resets every baseline, so it is the most expensive move and needs its own decision.</li>
+    <li><strong>No single place said where we were.</strong> The experiment notes had grown to 7,600 lines with 45
+    to-dos. They recorded everything well but were no help for steering.</li>
+    <li><strong>The collaborator follows evidence well and rarely stops to ask.</strong> An AI collaborator is good
+    at chasing an anomaly to its cause. It doesn't on its own ask "should we still be doing this?" I hadn't made
+    that question part of how we worked, so neither of us asked it.</li>
+  </ul>
+
+  <h2>What changed</h2>
+  <ul>
+    <li><strong>Bars on milestones only.</strong> Only the gates and the end-to-end score have bars. A fix goes in if
+    it looks right to me on the shot it targets and the milestone gates are no worse on the noise floor. It gets
+    one line in the status file, not a write-up with its own rule.</li>
+    <li><strong>A measure change is its own decision.</strong> If a fix shows a measure is wrong, that gets parked
+    and decided separately, never in the middle of the fix.</li>
+    <li><strong>Two levels deep at most.</strong> A sub-issue of a sub-issue is parked unless it blocks the parent
+    outright. Before going deeper, the collaborator asks me "go deeper or park it?"</li>
+    <li><strong>A budget per thread.</strong> Two rounds or a day by default. When it runs out, we go back to the
+    parent and decide again.</li>
+    <li><strong>One page to steer by.</strong> A one-page <code>STATUS.md</code> holds the goal, the milestones, the
+    thread in progress with its stop point, and a parked list. The notes were split: closed experiments moved out
+    word for word, leaving about 700 lines.</li>
+    <li><strong>By-eye review has one place.</strong> Since a fix now goes in on my eye, the dashboard has a Review
+    tab. Finished rounds appear there on their own, with each shot's photo beside the before and after. I give pass,
+    fail or unsure and a note, and the collaborator reads my verdicts when I tell it to.</li>
+  </ul>
+
+  <div class="note"><strong>Too early to call.</strong> These rules were adopted on 1 December. What would show they
+  work: milestones moving again, the parked list growing instead of the depth, and fewer threads that end where they
+  began. What would show they don't: real faults let in by eye that a bar would have caught. I'll update this
+  write-up when there's evidence either way.</div>
+
+  <h2>Lessons</h2>
+  <ul>
+    <li><strong>Bars at the right level.</strong> Writing the bar before the run is still right. A bar on every step
+    turns each fix into a research question.</li>
+    <li><strong>Every thread needs a stop point written down.</strong> "Stop when the two rounds are read, and take
+    what they give" is a decision made in advance, like the bar itself.</li>
+    <li><strong>With an AI collaborator, the human sets the depth.</strong> The collaborator is fast, careful and
+    tireless at going deeper. The human's job is to keep asking whether deeper is where we need to go, and to set up
+    the work so that question comes up on its own.</li>
+  </ul>
+</main>
+</body>
+</html>

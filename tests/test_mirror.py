@@ -1,0 +1,63 @@
+import json
+import os
+import time
+
+import pytest
+
+from aomma import mirror, remote, rounds
+
+
+@pytest.fixture
+def runs(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(rounds, "held_out_scans", lambda: {"Scan-DiningScan-17": "DiningScan"})
+    (tmp_path / "runs").mkdir()
+    return tmp_path / "runs"
+
+
+def _run(runs, name, age_s, scan=None):
+    folder = runs / name
+    folder.mkdir()
+    (folder / "run.json").write_text(json.dumps({"scan": scan} if scan else {}))
+    when = time.time() - age_s
+    for path in (folder / "run.json", folder):
+        os.utime(path, (when, when))
+    return folder
+
+
+def test_sends_settled_recent_runs_newest_first(runs):
+    _run(runs, "older", 3 * 3600)
+    _run(runs, "newer", 3600)
+    assert [p for p, _ in mirror.to_send(14, {})] == ["runs/newer", "runs/older"]
+
+
+def test_leaves_out_unsettled_old_and_held_out_runs(runs):
+    _run(runs, "writing", 60)
+    _run(runs, "old", 20 * 86400)
+    _run(runs, "20261201-DiningScan-001", 3600)
+    _run(runs, "from-held-out", 3600, scan="scans/Scan-DiningScan-17")
+    (runs / "archive").mkdir()
+    assert mirror.to_send(14, {}) == []
+
+
+def test_leaves_out_runs_sent_since_they_changed(runs):
+    _run(runs, "sent", 3600)
+    (record := dict(mirror.to_send(14, {})))
+    assert mirror.to_send(14, record) == []
+
+
+def test_refuses_without_a_held_out_list(runs, monkeypatch):
+    monkeypatch.setattr(rounds, "held_out_scans", lambda: {})
+    _run(runs, "a", 3600)
+    with pytest.raises(SystemExit):
+        mirror.to_send(14, {})
+
+
+def test_gives_way_to_a_round_copying_its_inputs(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "lab/r").mkdir(parents=True)
+    note = tmp_path / "lab/r" / remote.REMOTE
+    note.write_text(json.dumps({"host": "jai", "phase": "running"}))
+    assert mirror._round_copying() is None
+    note.write_text(json.dumps({"host": "jai", "phase": "copying its inputs"}))
+    assert mirror._round_copying() == "lab/r"

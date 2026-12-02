@@ -18,6 +18,8 @@ coaster on a worktop): where the pixel's point lies on the surface of a claimant
 surface's own spread (`_tolerance`), the item adds nothing to its shape. That claimant keeps the pixel and the item is
 kept as a layer on it (`SETTLED_LAYER`, `layer_px`, `debug/labels_layers.png`): what is printed on the surface, not a
 thing standing on it. Whether the surface faces up or sideways does not enter: only how far the item stands off it.
+An item that is a layer over more of its pixels than it keeps lies flat as a whole (`flat_items`): the pixels it kept
+go to the surface too, wherever the surface's mask claims them.
 
 Each small item is also set against the support its listing names (`relations` in the report): a layer on it,
 touching it (somewhere along their shared border the depth runs on from one to the other, within `SAME_DEPTH_M`), or
@@ -123,11 +125,26 @@ def classes(run_dir: Path) -> dict[str, tuple[str, Path]]:
         if oid.endswith("_contents"):
             continue  # the holes a holder's things stand in: not a thing, left to whatever fills them
         found[oid] = (named.get(oid, "other"), path)
+    # A wall the shell added from depth's walls with the VLM's word (`stages.wallconfirm`), named by no survey.
+    for path in sorted((run_dir / "masks" / "wall_confirm").glob("added_*.png")):
+        oid = path.stem.removeprefix("added_")
+        if oid not in found:
+            found[oid] = ("wall", path)
     for name, kind in (("floor", "floor"), ("ceiling", "ceiling")):
         path = run_dir / f"{name}.png"
-        if path.exists() and name not in found:
+        if path.exists() and name not in found and not (name == "floor" and not floor_seen(run_dir)):
             found[name] = (kind, path)
     return found
+
+
+def floor_seen(run_dir: Path) -> bool:
+    """Whether the shell saw the floor (world.json's `floor_seen`; a run built before it was kept, by whether the floor
+    was placed from the tops of things instead). Unseen, the segmenter's floor.png is not the floor."""
+    world = run_dir / "world.json"
+    if not world.exists():
+        return True
+    found = json.loads(world.read_text())
+    return found.get("floor_seen", not found.get("floor_by"))
 
 
 def _load(path: Path, size: tuple[int, int]) -> np.ndarray:
@@ -322,6 +339,30 @@ def _tolerance(own: np.ndarray, p: np.ndarray, sizes: list[int]) -> float | None
     return max(float(np.quantile(spread, _OWN_SPREAD_SHARE)), _MIN_TOLERANCE_M)
 
 
+def flat_items(labels: np.ndarray, layers: np.ndarray, settled: np.ndarray, masks: list[np.ndarray]) -> int:
+    """An item that is a layer over more of its pixels than it keeps lies flat on that surface as a whole (the box
+    layout makes it a sheet there, `stages.forms`), so the pixels it kept are that surface's too, wherever the
+    surface's mask also claims them. Settled pixel by pixel, a flat item keeps scraps where the surface's local plane
+    is a poor fit (along its edges, by clutter): a backsplash listed as a small item kept 13 000 px of its wall's in
+    strips. Changes `labels`, `layers` and `settled` in place; returns how many pixels moved."""
+    moved = 0
+    for value in [v for v in np.unique(layers) if v]:
+        laid = layers == value
+        kept = labels == value
+        if laid.sum() <= kept.sum():
+            continue
+        under, counts = np.unique(labels[laid], return_counts=True)
+        surface = int(under[np.argmax(counts)])
+        if surface == 0:
+            continue
+        move = kept & masks[surface - 1]
+        labels[move] = surface
+        layers[move] = value
+        settled[move] = SETTLED_LAYER
+        moved += int(move.sum())
+    return moved
+
+
 def layer_map(masks: list[np.ndarray], ranks: list[int], settled: np.ndarray) -> np.ndarray:
     """At each pixel settled as a layer, 1 + the index of the layer mask (the highest-ranked claimant); 0 elsewhere."""
     out = np.zeros(settled.shape, np.int32)
@@ -461,6 +502,16 @@ def label_run(run_dir: Path) -> dict:
     for oid in [oid for oid in ends if oid in ids and ends[oid] in ids]:
         i = ids.index(oid)
         del ids[i], masks[i], kinds[i]
+    # The shell's wall confirm (`stages.wallconfirm`): what the VLM called a thing leaves every wall, and what depth
+    # proposed and the VLM called wall joins its wall.
+    confirmed = run_dir / "masks" / "wall_confirm"
+    if (confirmed / "rejected.png").exists():
+        rejected = _load(confirmed / "rejected.png", size)
+        for i, oid in enumerate(ids):
+            if kinds[i] == "wall":
+                masks[i] = masks[i] & ~rejected
+                if (confirmed / f"added_{oid}.png").exists():
+                    masks[i] = masks[i] | _load(confirmed / f"added_{oid}.png", size)
     # A wall's mask stops at its baseboard (the segmenter takes the paint); the shell found the pixels at the wall's
     # foot from its surface and gives them back to the wall (`cli._save_wall_feet`).
     for i, oid in enumerate(ids):
@@ -487,6 +538,7 @@ def label_run(run_dir: Path) -> dict:
     ranks = [RANK[k] for k in kinds]
     labels, how, settled = resolve(masks, ranks, points, [k in LAYER_CLASSES for k in kinds])
     layers = layer_map(masks, ranks, settled)
+    how["layer"] += flat_items(labels, layers, settled, masks)
     unknown_before = float((labels == 0).mean())
     labels, grown = grow(labels, ranks, points)
     settled[grown] = SETTLED_GROWN

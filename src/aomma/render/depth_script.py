@@ -72,21 +72,43 @@ for obj in scene.objects:
 if objects_path:
     scene.view_layers[0].use_pass_object_index = True
 
-# The depth pass goes to a 32-bit EXR through the compositor, which is read back here.
-scene.use_nodes = True
-tree = scene.node_tree
-tree.nodes.clear()
+# The depth pass goes to a 32-bit EXR through the compositor, which is read back here. Blender 5 keeps the compositor
+# in a node group of its own and names the file output's settings differently; Blender 4 has the scene's own tree.
+folder = Path(tempfile.mkdtemp())
+BLENDER_5 = hasattr(scene, "compositing_node_group")
+if BLENDER_5:
+    tree = bpy.data.node_groups.new("Depth", "CompositorNodeTree")
+    scene.compositing_node_group = tree
+else:
+    scene.use_nodes = True
+    tree = scene.node_tree
+    tree.nodes.clear()
 layers = tree.nodes.new("CompositorNodeRLayers")
 output = tree.nodes.new("CompositorNodeOutputFile")
-folder = Path(tempfile.mkdtemp())
-output.base_path = str(folder)
+if BLENDER_5:
+    output.format.media_type = "IMAGE"  # one file a pass, as Blender 4 writes; its default is one multilayer file
 output.format.file_format = "OPEN_EXR"
 output.format.color_depth = "32"
-output.file_slots[0].path = "depth"
-tree.links.new(layers.outputs["Depth"], output.inputs[0])
-if objects_path:
-    output.file_slots.new("objects")
-    tree.links.new(layers.outputs["IndexOB"], output.inputs[1])
+passes = [("depth", "Depth")] + ([("objects", "Object Index" if BLENDER_5 else "IndexOB")] if objects_path else [])
+if BLENDER_5:
+    output.directory = str(folder)
+    output.file_name = ""
+    for name, _ in passes:
+        output.file_output_items.new("FLOAT", name)
+else:
+    output.base_path = str(folder)
+    output.file_slots[0].path = "depth"
+    if objects_path:
+        output.file_slots.new("objects")
+for index, (_, layer) in enumerate(passes):
+    tree.links.new(layers.outputs[layer], output.inputs[index])
+
+
+def compositing(on: bool) -> None:
+    if BLENDER_5:
+        scene.render.use_compositing = on
+    else:
+        scene.use_nodes = on
 
 
 if colour:
@@ -103,11 +125,13 @@ if colour:
 
 def render_colour(path: str) -> None:
     """The view in colour by EEVEE, with the compositor (which writes the depth files) off; Cycles is put back."""
-    scene.render.engine, scene.use_nodes = eevee, False
+    scene.render.engine = eevee
+    compositing(False)
     scene.render.resolution_percentage = 100 * colour_scale
     scene.render.filepath = path
     bpy.ops.render.render(write_still=True)
-    scene.render.engine, scene.use_nodes, scene.render.resolution_percentage = "CYCLES", True, 100
+    scene.render.engine, scene.render.resolution_percentage = "CYCLES", 100
+    compositing(True)
 
 
 def aim(camera, view: dict) -> None:

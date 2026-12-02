@@ -143,6 +143,21 @@ def measured_points(scan: Scan, item: dict, views: dict[str, View], refs: Path) 
     return points
 
 
+def reference_points(scan: Scan, item: dict, views: dict[str, View], refs: Path, reference: str = "shots") -> np.ndarray:
+    """The item's measured surface: its reference shots' LiDAR (`measured_points`), or with `reference="views"` the
+    many-view reference `aomma ref-views` built (refviews.py), at most `MEASURED_MAX` points either way."""
+    if reference == "shots":
+        return measured_points(scan, item, views, refs)
+    from aomma.refviews import views_points
+
+    points = views_points(scan.name, item["id"], refs)
+    if points is None:
+        raise SystemExit(f"{scan.name}: no views reference for {item['id']}; run `aomma ref-views {scan.folder}` first")
+    if len(points) > MEASURED_MAX:
+        points = points[np.random.default_rng(0).choice(len(points), MEASURED_MAX, replace=False)]
+    return points
+
+
 def fit_shares(shape: np.ndarray, tree: cKDTree, measured: np.ndarray, looked: list[Looked],
                rotation: np.ndarray, scale: float, move: np.ndarray) -> dict:
     """Coverage, overreach and fit of a shape whose centred surface points (`tree` over them) are posed as
@@ -191,7 +206,8 @@ def oracle(local: np.ndarray, measured: np.ndarray, looked: list[Looked], start:
     return shares(rotation, scale, move, all_points=True), rotation, scale, move
 
 
-def small_shape_run(run_dir: Path, match: dict[str, dict[str, str]], label: str, refs: Path = REFS) -> list[dict]:
+def small_shape_run(run_dir: Path, match: dict[str, dict[str, str]], label: str, refs: Path = REFS,
+                    reference: str = "shots") -> list[dict]:
     scan, shot = run_scan(run_dir)
     manifest = _manifest(run_dir)
     run_to_world = run_to_scan(run_dir, shot)
@@ -200,13 +216,13 @@ def small_shape_run(run_dir: Path, match: dict[str, dict[str, str]], label: str,
     views = {v.name: v for v in scan.shots if v.role == "reference" and v.depth_size}
     looked = [Looked(scan, v) for v in views.values()]
     base = {"run": str(run_dir), "label": label, "scan": scan.name, "shot": shot.name, "measure": "small_shape",
-            "seed_offset": manifest.get("seed_offset", 0), **code_of(run_dir)}
+            "seed_offset": manifest.get("seed_offset", 0), "reference": reference, **code_of(run_dir)}
     rows = []
     for item in small_reference(scan.name, refs):
         name = shared.get(item["id"])
         if name not in candidates:
             continue
-        measured = measured_points(scan, item, views, refs)
+        measured = reference_points(scan, item, views, refs, reference)
         points = placed_points(run_dir, name)
         if len(measured) < 20 or points is None:
             continue
@@ -236,13 +252,14 @@ def small_shape_run(run_dir: Path, match: dict[str, dict[str, str]], label: str,
     return rows
 
 
-def small_shape(run_dirs: list[Path], match_file: Path, out: Path, label: str, refs: Path = REFS) -> Path:
+def small_shape(run_dirs: list[Path], match_file: Path, out: Path, label: str, refs: Path = REFS,
+                reference: str = "shots") -> Path:
     """Score each run's small items' 3D shape, as placed and with an oracle pose, adding rows to out/results.jsonl."""
     match = json.loads(match_file.read_text())
     out.mkdir(parents=True, exist_ok=True)
     results = out / "results.jsonl"
     for run_dir in run_dirs:
-        rows = small_shape_run(run_dir, match, label, refs)
+        rows = small_shape_run(run_dir, match, label, refs, reference)
         with results.open("a") as f:
             for row in rows:
                 f.write(json.dumps(row | {"scored": f"{datetime.now():%Y-%m-%d %H:%M:%S}"}) + "\n")

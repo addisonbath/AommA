@@ -91,3 +91,17 @@ def test_a_shot_whose_pose_failed_is_left_out_of_the_bank(tmp_path, monkeypatch)
     bank = tmp_path / "bank.toml"
     bank.write_text(f'[scans.{scan}.draws]\nA = {json.dumps(runs)}\n')
     assert [p.name for p in condition_copies.from_bank("KitchenScan", bank)] == ["run-005"]
+
+
+def test_a_shots_pose_source_and_move_are_reported_from_contract_0_7():
+    from aomma.scancheck import pose_facts
+
+    assert pose_facts({"name": "003"}) == ({"source": "capture", "contract": "before 0.7"}, None)
+    found, note = pose_facts({"poseSource": "anchor", "poseAnchor": "005",
+                              "poseCorrection": {"translationCm": 5.2, "rotationDegrees": 0.4}})
+    assert found["moved_cm"] == 5.2 and note == "its pose moved 5.2 cm, 0.4 deg to ARKit's final map"
+    found, note = pose_facts({"poseSource": "capture", "poseNote": "anchorMissing"})
+    assert found["source"] == "capture" and note.endswith("(anchorMissing)")
+    found, note = pose_facts({"poseSource": "anchor", "poseCorrection": {"translationCm": None}})
+    assert found["moved_cm"] is None and "not recorded" in note
+    assert "not recorded" in pose_facts({"poseSource": "anchor"})[1]

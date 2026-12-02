@@ -82,3 +82,48 @@ def test_prompt_names_each_roles_kinds():
     assert KINDS["large"] == LARGE_KINDS and KINDS["built_in"] == BUILT_IN_KINDS
     text = PROMPT.format(room_type="kitchen", listed="- nothing", built_in_kinds='"sink"', large_kinds='"nightstand"')
     assert '"kind": for a built-in one of "sink"' in text
+
+
+def _off_wall_run(tmp_path, front_depth):
+    """A camera 3 m from a plain wall; a 20 x 16 px patch of the wall's label stands at `front_depth` instead."""
+    from aomma.layout import Camera, SceneLayout
+
+    width, height = 64, 48
+    camera = Camera.looking_at((0.0, 0.0, 1.5), (0.0, 3.0, 1.5), width=width, height=height)
+    (tmp_path / "layout.json").write_text(SceneLayout(camera=camera, objects=[]).model_dump_json())
+    (tmp_path / "walls.json").write_text(json.dumps([{"id": "wall_0", "size": [8.0, 0.05, 3.0], "translate": [0.0, 3.0, 0.0],
+                                                      "yaw_deg": 0.0, "color": [0.5, 0.5, 0.5]}]))
+    rows, cols = np.mgrid[:height, :width]
+    ray = np.stack([(cols + 0.5 - width / 2) / camera.focal_px, -(rows + 0.5 - height / 2) / camera.focal_px,
+                    -np.ones((height, width))], -1)
+    depth = np.full((height, width), 3.0)
+    depth[16:32, 22:42] = front_depth
+    np.save(tmp_path / "points.npy", (ray * depth[..., None]).astype(np.float32))
+    Image.fromarray(np.ones((height, width), np.uint8)).save(tmp_path / "labels.png")
+    (tmp_path / "labels.json").write_text(json.dumps({"labels": [{"value": 1, "id": "back_wall", "class": "wall"}]}))
+
+
+def test_off_wall_flags_a_thing_under_the_walls_mask(tmp_path):
+    from aomma.stages.relook import OFF_WALL_BASE, off_wall
+
+    _off_wall_run(tmp_path, 2.6)  # 40 cm out from the wall, a step all round
+    found = off_wall(tmp_path)
+    assert [f["segment"] for f in found] == [OFF_WALL_BASE]
+    assert found[0]["mask"].sum() == 20 * 16 and found[0]["stepped"] > 0.9
+
+
+def test_off_wall_leaves_a_wall_that_stands_where_it_was_built(tmp_path):
+    from aomma.stages.relook import off_wall
+
+    _off_wall_run(tmp_path, 3.0)
+    assert off_wall(tmp_path) == []
+
+
+def test_off_wall_reads_the_points_at_the_scale_the_walls_were_fitted_at(tmp_path):
+    from aomma.stages.relook import OFF_WALL_BASE, off_wall
+
+    # The walls were fitted to the points scaled by 1.2; the raw points alone stand 2.5 m off, 17% short of every wall.
+    _off_wall_run(tmp_path, 2.6)
+    np.save(tmp_path / "points.npy", np.load(tmp_path / "points.npy") / 1.2)
+    (tmp_path / "world.json").write_text(json.dumps({"depth_scale": 1.2}))
+    assert [f["segment"] for f in off_wall(tmp_path)] == [OFF_WALL_BASE]

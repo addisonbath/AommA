@@ -48,7 +48,8 @@ with, so rows from many runs and commits sit in one file.
 **Which scene** (`scene`; every round scores one, so a gain at one gate that costs the whole scene shows): "scene"
 scores the run's `scene.usda` and models (`layout.json`); "boxes" scores gate 4's box layout (`boxes.usda`,
 `boxes_layout.json`), each item by its box (`boxes.json`) and each built-in by its proxy. A layout-only run's
-`scene.usda` holds only the shell, so its whole scene is the boxes. Each row says which.
+`scene.usda` holds only the shell, so its whole scene is the boxes. "diorama" scores a baseline
+(`lab/diorama.py`: the run's own depth unprojected with the photo on it, one piece per label). Each row says which.
 """
 
 import json
@@ -165,7 +166,8 @@ def item_names(run_dir: Path) -> set[str]:
     return names
 
 
-SCENES = {"scene": ("scene.usda", "layout.json"), "boxes": ("boxes.usda", "boxes_layout.json")}
+SCENES = {"scene": ("scene.usda", "layout.json"), "boxes": ("boxes.usda", "boxes_layout.json"),
+          "diorama": ("diorama.usda", "diorama_layout.json")}
 
 
 def _corners(proxy: dict) -> np.ndarray:
@@ -180,6 +182,10 @@ def model_points(run_dir: Path, run_to_world: np.ndarray, scene: str = "scene") 
     gate 4 box), in the scan's world."""
     from aomma.cli import _placed_models
 
+    if scene == "diorama":
+        # Each piece is the label's own unprojected pixels; a built-in's too, so no proxy stands in for it.
+        with np.load(run_dir / "diorama" / "points.npz") as pieces:
+            return {name: to_frame(pieces[name], run_to_world) for name in pieces.files}
     layout = SceneLayout.model_validate_json((run_dir / SCENES[scene][1]).read_text())
     shown = {o.name for o in layout.objects if not o.left_out}
     if scene == "boxes":
@@ -460,7 +466,7 @@ def score_run(run_dir: Path, out: Path, keyframes: int = KEYFRAMES_PER_GROUP, re
     picked = pick_views(scan, given, keyframes, refs)
     if not picked:
         return []
-    debug = out / "-".join(filter(None, [run_dir.name, label.replace(" ", "_"), "boxes" if which == "boxes" else ""]))
+    debug = out / "-".join(filter(None, [run_dir.name, label.replace(" ", "_"), which if which != "scene" else ""]))
     rendered = render_views(run_dir, [view for view, _, _ in picked], debug / "renders", SCENES[which][0], colour=small_items)
     base = {"run": str(run_dir), "label": label, "scene": which, "scan": scan.name, "shot": shot.name, "condition": manifest.get("condition", "photo"),
             "seed_offset": manifest.get("seed_offset", 0), **code_of(run_dir)}

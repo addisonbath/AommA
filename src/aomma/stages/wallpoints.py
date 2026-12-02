@@ -10,7 +10,8 @@ outside every box the survey gave a built-in, an opening or a large item, and ou
 A wall's mask is then what SAM finds from its points, plus what its box's mask found outside the listed things' boxes:
 the box finds the whole of a bare wall, which a few points do not, and the listed things' boxes take the cabinets
 back out of it (wall IoU: OfficeScan 005 0.835 -> 0.955, KitchenScan 008 0.67 -> 0.82, plain walls within 0.01).
-A wall that gets no points (no bare surface outside the listed things) keeps its box's mask as it is.
+A wall that gets no points (no bare surface outside the listed things) keeps its box's mask less the pixels the
+listed things' own masks hold.
 """
 
 import numpy as np
@@ -68,12 +69,15 @@ def scene_points(walls: list, things: list, points: np.ndarray, up: np.ndarray, 
     return found
 
 
-def wall_mask(from_points: np.ndarray | None, from_box: np.ndarray, things: list, size: tuple[int, int]) -> np.ndarray:
+def wall_mask(from_points: np.ndarray | None, from_box: np.ndarray, things: list, size: tuple[int, int],
+              held: np.ndarray | None = None) -> np.ndarray:
     """The wall: what its points found, plus what its box found outside every listed thing's box. With no points
-    (None), its box's mask as it is: nothing says it is wrong (KitchenScan 005's left wall, cut back to its listed
-    things' boxes, lost its backsplash: 0.93 -> 0.07)."""
+    (None), its box's mask less `held`, the pixels the listed things' own masks hold, where they have masks yet: not
+    less their boxes, which take in the wall around them (KitchenScan 005's left wall, cut back to its listed things'
+    boxes, lost its backsplash: 0.93 -> 0.07). Kept whole, a wall whose box mask is the refrigerator and cabinets in
+    front of it was fitted through the refrigerator's door (KitchenScan 005's right wall)."""
     if from_points is None:
-        return from_box
+        return from_box if held is None else from_box & ~held
     listed = np.zeros(from_box.shape, bool)
     for thing in things:
         listed |= box_mask(thing.bbox_2d, size)

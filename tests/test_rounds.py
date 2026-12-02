@@ -256,3 +256,16 @@ def test_a_plan_on_a_held_out_scan_must_say_how_it_uses_it(tmp_path, monkeypatch
 def test_the_project_lists_its_held_out_scans_as_they_are_named_in_scans():
     held = rounds.held_out_scans()
     assert held == {"Scan-DiningScan-1795717793": "DiningScan", "Scan-GuestroomScan-1795796884": "GuestroomScan"}
+
+
+def test_an_ended_round_carries_its_next_prompt_for_the_dashboard(tmp_path):
+    lab = tmp_path / "lab"
+    for name, state in {
+        "20261202-done": {"started": 2.0, "finished": 3.0, "outcome": "done", "plan": {"then": "Read {out}/x.txt"}},
+        "20261202-stopped": {"started": 1.0, "finished": 2.0, "outcome": "stopped: boom"},
+    }.items():
+        (lab / name).mkdir(parents=True)
+        (lab / name / rounds.STATE).write_text(json.dumps({"steps": [], **state}))
+    prompts = {r["folder"] if "folder" in r else r["outcome"]: r["prompt"] for r in rounds.shown_rounds(lab)}
+    assert prompts == {"done": "Read lab/20261202-done/x.txt",
+                       "stopped: boom": "Find out why the round lab/20261202-stopped stopped (stopped: boom)"}

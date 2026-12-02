@@ -247,3 +247,62 @@ def test_growth_goes_to_the_claimant_whose_plane_the_pixel_lies_on():
     labels[170:] = 2
     grown, _ = grow(labels, [RANK["wall"], RANK["large"]], _points(depth))
     assert (grown[120:170] == 1).all()
+
+
+def test_an_item_mostly_a_layer_gives_its_kept_pixels_to_the_surface_it_lies_on():
+    from aomma.labels import SETTLED_BY_DEPTH, SETTLED_LAYER, flat_items
+
+    wall, tiles = np.ones((10, 10), bool), np.zeros((10, 10), bool)
+    tiles[2:8, 2:8] = True
+    labels = np.ones((10, 10), np.uint8)  # the wall (value 1) keeps the tiles' pixels as a layer...
+    layers = np.where(tiles, 2, 0).astype(np.uint8)
+    labels[2, 2:8] = 2  # ...but for a strip the tiles kept, where the wall's plane fit poorly
+    layers[2, 2:8] = 0
+    settled = np.zeros((10, 10), np.uint8)
+    settled[2, 2:8] = SETTLED_BY_DEPTH
+    labels_out = labels.copy()
+    labels_out[0, 0] = 2  # one pixel the tiles kept where the wall's mask does not reach
+    wall_mask = wall.copy()
+    wall_mask[0, 0] = False
+    moved = flat_items(labels_out, layers, settled, [wall_mask, tiles])
+    assert moved == 6
+    assert (labels_out[2, 2:8] == 1).all() and (settled[2, 2:8] == SETTLED_LAYER).all() and (layers[2, 2:8] == 2).all()
+    assert labels_out[0, 0] == 2  # not the wall's to take
+
+
+def test_an_item_mostly_its_own_keeps_its_pixels():
+    from aomma.labels import flat_items
+
+    labels = np.ones((10, 10), np.uint8)
+    labels[2:8, 2:8] = 2  # a clock: its own pixels, standing off the wall
+    layers = np.zeros((10, 10), np.uint8)
+    layers[2, 2:4] = 2  # a little of it flush with the wall
+    assert flat_items(labels, layers, np.zeros((10, 10), np.uint8), [np.ones((10, 10), bool), labels == 2]) == 0
+    assert (labels[2:8, 2:8] == 2).sum() == 36
+
+
+def test_the_shells_wall_confirm_takes_rejected_pieces_out_of_walls_and_adds_confirmed_ones(tmp_path):
+    """`stages.wallconfirm`: a piece the VLM called a thing leaves the wall it was in; a piece depth proposed and the
+    VLM called wall joins its survey wall, or stands as a wall of its own when no survey wall holds it."""
+    run = tmp_path / "run"
+    (run / "masks" / "wall_confirm").mkdir(parents=True)
+    Image.new("RGB", (W, H), (128, 128, 128)).save(run / "input.jpg")
+    # The rejected piece is a cabinet's face, standing 0.6 m in front of the wall: no wall grows back over it.
+    depth = np.full((H, W), 3.0)
+    depth[:200, :60] = 2.4
+    np.save(run / "points.npy", _points(depth).astype(np.float32))
+    (run / "survey.json").write_text(json.dumps({"walls": [{"id": "back_wall"}], "openings": [], "built_ins": []}))
+    Image.fromarray(_box(slice(0, 200), slice(0, 160))).save(run / "masks" / "back_wall.png")
+    Image.fromarray(_box(slice(0, 200), slice(0, 60))).save(run / "masks" / "wall_confirm" / "rejected.png")
+    Image.fromarray(_box(slice(0, 200), slice(160, 200))).save(run / "masks" / "wall_confirm" / "added_back_wall.png")
+    Image.fromarray(_box(slice(0, 200), slice(240, W))).save(run / "masks" / "wall_confirm" / "added_wall_confirmed_2.png")
+
+    label_run(run)
+
+    labels = np.asarray(Image.open(run / "labels.png"))
+    by_id = {e["id"]: e for e in json.loads((run / "labels.json").read_text())["labels"]}
+    assert by_id["wall_confirmed_2"]["class"] == "wall"
+    assert labels[100, 100] == by_id["back_wall"]["value"]
+    assert labels[100, 180] == by_id["back_wall"]["value"]  # added
+    assert labels[100, 280] == by_id["wall_confirmed_2"]["value"]
+    assert (labels[:200, :60] != by_id["back_wall"]["value"]).all()  # rejected

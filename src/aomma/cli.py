@@ -596,7 +596,17 @@ def shell(run_dir: Path, config_path: Path, vlm_name: str | None) -> None:
     def draw(crop: Image.Image, material: str, name: str, grained: bool) -> Image.Image:
         return draw_texture(comfy, config.floor_texture_workflow, crop, material, f"{run_dir.name}_{name}", grained)
 
-    _build_shell(run_dir, draw, comfy)
+    _build_shell(run_dir, draw, comfy, _wall_confirm_with(run_dir, config, vlm_name))
+
+
+def _wall_confirm_with(run_dir: Path, config, vlm_name: str | None) -> tuple | None:
+    """The VLM and ledger the shell's wall confirm asks with, or None when the switch is off. Every shell build takes
+    it, the large stage's rebuild too, or the rebuild would take the confirm's edits out again."""
+    from aomma.stages import wallconfirm
+
+    if not wallconfirm.WALL_CONFIRM:
+        return None
+    return vlm_for(config, vlm_name, run_dir), Ledger(run_dir / "usage.jsonl", config.max_billed_tokens)
 
 
 def large(run_dir: Path, config_path: Path, vlm_name: str | None) -> None:
@@ -630,7 +640,7 @@ def large(run_dir: Path, config_path: Path, vlm_name: str | None) -> None:
 
     # Rebuilt, so that a run carried on starts again from the shell's inventory and layout.
     print("== shell, rebuilt", flush=True)
-    _build_shell(run_dir, draw, comfy)
+    _build_shell(run_dir, draw, comfy, _wall_confirm_with(run_dir, config, vlm_name))
 
     # The items' boxes, in the shell's frame, each fitted to the pixels no built-in or smaller item claims.
     scene = SceneLayout.model_validate_json((run_dir / "layout.json").read_text())
@@ -1252,6 +1262,12 @@ _OWN_WALL_MIN_SHARE = 0.1
 _CEILING_MIN_M = 2.0
 
 
+def shell_floor(floor: np.ndarray, seen: bool) -> np.ndarray:
+    """The floor's pixels the shell takes out of the walls and the rest: the segmenter's floor.png if the shell saw the
+    floor, else none (out of view, its "floor" is something else, as `labels.floor_seen` has it)."""
+    return floor if seen else np.zeros_like(floor)
+
+
 def _clean_ceiling(run_dir: Path, up: np.ndarray) -> None:
     """Keep only the segmenter's ceiling pixels that can be a ceiling (`stages.ceiling.ceiling_pixels`): ceiling.png is
     rewritten from ceiling_raw.png, which keeps the segmenter's mask as it came. `up` is the world's up in the camera
@@ -1298,16 +1314,20 @@ def _walls_from_points(run_dir: Path, up: np.ndarray, comfy: ComfyClient) -> Non
     image_name = comfy.upload_image(to_jpeg(image), f"aomma_{run_dir.name}.jpg")
     found = segment_points(comfy, image_name, size, chosen, boxes)
     infos = json.loads((run_dir / "masks.json").read_text())
+    held = np.zeros((size[1], size[0]), bool)
+    for thing in things:
+        if (run_dir / "masks" / f"{thing.id}.png").exists():
+            held |= np.asarray(Image.open(run_dir / "masks" / f"{thing.id}.png")) > 0
     for wall in walls:
         from_box = np.asarray(Image.open(kept / f"{wall.id}.png")) > 0
-        Image.fromarray(wall_mask(found.get(wall.id), from_box, things, size)).save(run_dir / "masks" / f"{wall.id}.png")
+        Image.fromarray(wall_mask(found.get(wall.id), from_box, things, size, held)).save(run_dir / "masks" / f"{wall.id}.png")
         if wall.id in infos:
             infos[wall.id]["points"] = [list(p) for p in chosen[wall.id]]
     (run_dir / "masks.json").write_text(json.dumps(infos, indent=2))
     print("walls from points on their bare surface: " + ", ".join(f"{w.id} {len(chosen[w.id])}" for w in walls), flush=True)
 
 
-def _build_shell(run_dir: Path, draw: Drawer | None = None, comfy: ComfyClient | None = None) -> None:
+def _build_shell(run_dir: Path, draw: Drawer | None = None, comfy: ComfyClient | None = None, confirm_with: tuple | None = None) -> None:
     """Build the room from a surveyed run: floor, walls and built-ins; then measure it.
 
     The depth map is scaled from the standard heights of counters and doors; with none of them, or when its
@@ -1321,8 +1341,11 @@ def _build_shell(run_dir: Path, draw: Drawer | None = None, comfy: ComfyClient |
 
     A run given RoomPlan (`depth+roomplan`) takes its floor, walls and fixtures from it instead
     (`_build_shell_roomplan`). With `comfy`, the walls are segmented again from points on their bare surface once the
-    room's up is known (`_walls_from_points`).
+    room's up is known (`_walls_from_points`). With `confirm_with` (a VLM and its ledger, when
+    `wallconfirm.WALL_CONFIRM`), the wall masks are checked against depth's walls piece by piece (`stages.wallconfirm`).
     """
+    # A run rebuilt from its survey may come without its debug pictures (a round's copy leaves them out).
+    (run_dir / "debug").mkdir(parents=True, exist_ok=True)
     from aomma.capture import inputs
 
     if "roomplan" in inputs(run_dir):
@@ -1355,9 +1378,12 @@ def _build_shell(run_dir: Path, draw: Drawer | None = None, comfy: ComfyClient |
     # With the capture's pose the floor's tilt is given, and with its LiDAR the floor's height is measured.
     known = _known_floor(run_dir, floor, points)
 
+    floor_seen = {}
+
     def fit(points: np.ndarray) -> tuple[np.ndarray, list[Proxy], list[str]]:
         """The camera over the floor, the built-ins' and openings' boxes, and what placed the floor if it is out of view."""
         found = fit_floor(points, floor, structure, **known)
+        floor_seen["seen"] = bool(found.seen)
         camera_to_world = found.camera_to_world
 
         def boxes(camera_to_world: np.ndarray) -> list[Proxy]:
@@ -1385,8 +1411,16 @@ def _build_shell(run_dir: Path, draw: Drawer | None = None, comfy: ComfyClient |
         depth_scale, scaled_by, how = 1.0, [], "the floor placed from the tops of standard height: left as measured"
     else:
         depth_scale, scaled_by, how = scale_from_heights(survey, measured, float(raw_camera[2, 3]))
-    (run_dir / "world.json").write_text(json.dumps({"depth_scale": depth_scale, "scaled_by": scaled_by, "how": how, "floor_by": floor_by}))
+    world = {"depth_scale": depth_scale, "scaled_by": scaled_by, "how": how, "floor_by": floor_by}
+    # Written before the fit below, which reads the depth scale back from it (`_load_points`).
+    (run_dir / "world.json").write_text(json.dumps(world))
     camera_to_world, _, _ = fit(_load_points(run_dir))
+    # Whether the floor was seen, so that the label map gives floor.png's pixels to the floor only then: with the floor
+    # out of view the segmenter's "floor" is something else (KitchenScan 011's backsplash, 0.8% of its photo).
+    (run_dir / "world.json").write_text(json.dumps(world | {"floor_seen": floor_seen["seen"]}))
+    # And the walls are fitted from it only then: KitchenScan 011's floor.png held 99% of its wall masks, its
+    # backsplash, and taken out of them it left both walls unfitted ("shows little but its openings"), the room with none.
+    floor = shell_floor(floor, floor_seen["seen"])
     camera = Camera(
         camera_to_world=tuple(camera_to_world.flatten()),
         focal_length_mm=intrinsics.focal_length_mm,
@@ -1423,6 +1457,19 @@ def _build_shell(run_dir: Path, draw: Drawer | None = None, comfy: ComfyClient |
         wall_masks = {oid: mask for oid, mask in wall_masks.items() if oid not in ends}
     else:
         ends = {}
+    from aomma.stages import wallconfirm
+
+    if confirm_with is None or not wall_masks:
+        # Nothing to confirm: an earlier build's edits would otherwise stay for the label map to take.
+        wallconfirm.clear(run_dir)
+    else:
+        held = floor.copy()
+        if (run_dir / "ceiling.png").exists():
+            held |= ceiling_pixels
+        for o in survey.openings:
+            if o.id in usable:
+                held |= usable[o.id]
+        wall_masks = wallconfirm.confirm(run_dir, image, points_world, eye, wall_masks, held, *confirm_with)
     wall = np.any(list(wall_masks.values()), axis=0)
     Image.fromarray(wall).save(run_dir / "wall.png")
     ceiling = {"CEILING": ceiling_pixels} if (run_dir / "ceiling.png").exists() else {}
@@ -1460,7 +1507,7 @@ def _build_shell(run_dir: Path, draw: Drawer | None = None, comfy: ComfyClient |
             print(f"{oid}: shows little but its openings, so not fitted", flush=True)
             continue
         walls += fit_walls(
-            image, points_world, background, eye, in_front=points_world[built_area & valid],
+            image, points_world, background, eye, in_front=[points_world[built_masks[p.id] & valid] for p in proxies],
             **({"max_walls": 1, "min_height": _OWN_WALL_MIN_HEIGHT_M} if survey.walls else {}), tidy=False,
         )
     # Two survey walls on one line (one wall named twice) are one.
@@ -1491,6 +1538,21 @@ def _build_shell(run_dir: Path, draw: Drawer | None = None, comfy: ComfyClient |
             print(f"{after.id}: {opening.id} cut through it, {width:.2f} m wide, {opening.bottom:.2f}-{opening.top:.2f} m high; "
                   f"{before.size[0]:.2f} -> {after.size[0]:.2f} m long", flush=True)
     walls = cut
+    # What the photo shows behind a wall is seen through an opening in it (an arch, a doorway the survey did not list).
+    from aomma.stages import room as room_stage
+
+    through = room_stage.seen_through(walls, points_world, camera, wall & ~built_area & ~floor, image)
+    for before, after in zip(walls, through):
+        for opening in after.openings[len(before.openings):]:
+            width = float(np.linalg.norm(np.subtract(*opening.ends)))
+            print(f"{after.id}: something seen behind it, so {opening.id} cut through it, {width:.2f} m wide, "
+                  f"{opening.bottom:.2f}-{opening.top:.2f} m high", flush=True)
+    walls = through
+    thick = room_stage.wall_thicknesses(walls, points_world, camera, wall & ~built_area & ~floor)
+    for before, after in zip(walls, thick):
+        if after.size[1] != before.size[1]:
+            print(f"{after.id}: drawn {after.size[1] * 100:.1f} cm thick ({room_stage.WALL_THICKNESS})", flush=True)
+    walls = thick
     grid = room_grid_deg(walls)
     if grid is not None and proxies:
         squared = {proxy.id: proxy for proxy in proxies}
@@ -3080,6 +3142,11 @@ def stop(target: str, config_path: Path) -> None:
         # A run started before process ids were kept still says who is running it here.
         pid_file.write_text(str(json.loads(stages.read_text())["pid"]))
     pid = background.stop(pid_file)
+    if (folder / "remote.json").exists():
+        from aomma import remote
+
+        if remote.stop_there(folder):
+            print(f"stopped the round on {json.loads((folder / 'remote.json').read_text())['host']}")
     if pid is None:
         print(f"nothing is running in {folder}")
         return
@@ -3237,6 +3304,8 @@ def main() -> None:
     p.add_argument("runs", type=Path, nargs="+")
     p.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     p.add_argument("--vlm", help="name of an entry under `vlms` in the config")
+    p.add_argument("--off-wall-only", action="store_true",
+                   help="ask only about what the run calls wall but stands in front of its built wall, behind a step; keeps the earlier relook's entries; writes relook_off_wall.json")
     p = sub.add_parser("small-models", help="gate 5: generate and pose a model for each small item the box layout built as a box (not one thinner than the depth's spread)")
     p.add_argument("run_dir", type=Path)
     p.add_argument("object_ids", nargs="*", help="items to do (default: all)")
@@ -3268,6 +3337,19 @@ def main() -> None:
                    help="taking up a round, run its failed steps again too (they may overwrite runs later steps used)")
     p.add_argument("--working-tree", action="store_true",
                    help="run the working tree as each step finds it, not the commit checked out now (uncommitted code allowed)")
+    p.add_argument("--on", metavar="MACHINE",
+                   help="run it on another machine named in config/local.yaml (remotes), watched from here (remote.py); "
+                        "`auto`: on the first other machine with no round running (faster), else this Mac if none runs here, else wait")
+    p.add_argument("--reattach", action="store_true",
+                   help="watch a round already running on another machine again, as after a lost connection")
+    p = sub.add_parser("mirror", help="send new runs, scans and refs to the other machine ahead of rounds (mirror.py); held-out never")
+    p.add_argument("--to", dest="machine", help="the machine (default: every one under remotes)")
+    p.add_argument("--days", type=float, default=14, help="runs written in the last this many days (default 14)")
+    p.add_argument("--install", action="store_true", help="run a pass every 30 minutes from launchd")
+    p.add_argument("--uninstall", action="store_true", help="stop the launchd passes")
+    p = sub.add_parser("pull", help="fetch a folder a round on another machine left there (see its remote.json)")
+    p.add_argument("path", type=Path, help="the folder, as remote.json's left_there names it")
+    p.add_argument("--from", dest="machine", help="the machine (default: the round's, or the only one)")
     p = sub.add_parser("measure-change", help="judge a gate's baseline with its measure at an earlier commit and as the code stands, side by side (lab/measures.toml)")
     p.add_argument("gate", help="a gate named in lab/measures.toml, e.g. gate2")
     p.add_argument("--from", dest="since", help="the commit whose measure to compare with (default: the gate's last recorded)")
@@ -3286,6 +3368,18 @@ def main() -> None:
     p.add_argument("--verdict", required=True, help="whether the worker's findings held against the harness's numbers and pictures")
     p.add_argument("--action", required=True, help="what was done because of it: a change, a follow-up experiment, or \"none\" and why")
     p.add_argument("--open", action="store_true", help="the action is decided but not yet done; record it with experiment-acted")
+    p = sub.add_parser("eye-ask", help="put something in the dashboard's Review tab for the user's eye (a fix, a gate failure, a report)")
+    p.add_argument("spec", type=Path, help='a JSON file: {"kind": "fix|gate|report|round", "title", "question", "text", "source", "meanings": {"pass", "fail", "unsure"}, '
+                   '"groups": [{"label", "pictures": [{"label", "path"}]}]}')
+    p = sub.add_parser("eye-round", help="put a round in the Review tab now (finished rounds are added on their own)")
+    p.add_argument("folder", type=Path)
+    p.add_argument("--change", default="", help="what the change is, in plain words (default: the plan's [eye] change)")
+    p.add_argument("--target", action="append", help="a shot the change is meant to fix, e.g. KitchenScan-008 (repeatable)")
+    p.add_argument("--question", default="", help="what to judge (default: made from the targets)")
+    p.add_argument("--again", action="store_true", help="replace the round's item if it has one and is not yet judged")
+    p = sub.add_parser("eye-verdicts", help="the user's verdicts from the Review tab not yet read, oldest first; marks them read")
+    p.add_argument("--peek", action="store_true", help="do not mark them read")
+    p.add_argument("--waiting", action="store_true", help="instead, list the items still waiting for the user")
     p = sub.add_parser("experiment-acted", help="record what was done about a reviewed experiment, closing its action")
     p.add_argument("folder", type=Path)
     p.add_argument("--action", required=True, help="what was done: the change or commit, the follow-up started, or the decision taken")
@@ -3333,6 +3427,13 @@ def main() -> None:
     p.add_argument("--small", action="store_true", help="the small items instead (gate 3's reference), listed per support in the shots the large items were; writes refs/<scan>/small_items.json")
     p.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     p.add_argument("--vlm", help="name of an entry under `vlms` in the config")
+    p = sub.add_parser("ref-views", help="each small reference item from many views: the scan's keyframes beside its reference shots, SAM masks from the item's box, medium LiDAR confirmed across the views; writes refs/<scan>/small_views/")
+    p.add_argument("scan", type=Path)
+    p.add_argument("--only", nargs="+", help="these items only")
+    p.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
+    p = sub.add_parser("ref-views-sheets", help="a sheet per small reference item of its views and masks (aomma ref-views), to look at")
+    p.add_argument("scans", type=Path, nargs="+")
+    p.add_argument("--into", type=Path, required=True)
     p = sub.add_parser("ref-large", help="which of RoomPlan's furniture, lone storage and appliance boxes each pixel of a scan's input shots shows (gate 2's reference); writes refs/<scan>/<shot>/large_labels.png")
     p.add_argument("scans", type=Path, nargs="+", help="scan folders")
     p = sub.add_parser("judge-models", help="each run's posed models against the scan's reference items, by gate 4's matching and bars (gate 5); writes <run>/judge_models.json")
@@ -3358,8 +3459,9 @@ def main() -> None:
     p.add_argument("--keyframes", type=int, default=4, help="keyframes scored from each distance group (default 4)")
     p.add_argument("--into", type=Path, help="folder for results.jsonl and the pictures (default lab/<stamp>-score)")
     p.add_argument("--label", default="", help='put on every row, to tell scorings of the same runs apart (e.g. "after review")')
-    p.add_argument("--scene", choices=["scene", "boxes"], default="scene",
-                   help="what to score: scene.usda and its models (default), or boxes: gate 4's box layout (boxes.usda)")
+    p.add_argument("--scene", choices=["scene", "boxes", "diorama"], default="scene",
+                   help="what to score: scene.usda and its models (default), boxes: gate 4's box layout (boxes.usda), "
+                        "or diorama: the run's own depth unprojected with the photo on it (lab/diorama.py)")
     p.add_argument("--small-items", action="store_true",
                    help="also score each of gate 3's reference small items on its own pixels: outline, colour and depth (renders colour too)")
     p.add_argument("--small-match", type=Path,
@@ -3369,6 +3471,7 @@ def main() -> None:
     p.add_argument("--small-match", type=Path, required=True, help="aomma small-match's file: one match per shot shared by every scene")
     p.add_argument("--into", type=Path, required=True)
     p.add_argument("--label", required=True)
+    p.add_argument("--reference", choices=["shots", "views"], default="shots", help="the item's measured surface: its reference shots' LiDAR, or refs/<scan>/small_views/ (aomma ref-views)")
     p = sub.add_parser("small-match", help="from scorings with --small-items, one match of small items per shot shared by every scene (JSON)")
     p.add_argument("results", type=Path, help="results.jsonl holding every scene's scoring")
     p.add_argument("--out", type=Path, required=True)
@@ -3428,12 +3531,14 @@ def main() -> None:
         from aomma.stages.relook import describe as describe_relook, predict, relook
 
         config = load_config(args.config)
-        predict(args.runs)
+        if not args.off_wall_only:
+            predict(args.runs)
         for run_dir in args.runs:
             note_code(run_dir, "relook")
             with background.recorded(run_dir / background.PID):
                 ledger = Ledger(run_dir / "usage.jsonl", config.max_billed_tokens)
-                result = relook(run_dir, vlm_for(config, args.vlm, run_dir), ledger, comfy_client(config.comfy.light[0], run_dir))
+                result = relook(run_dir, vlm_for(config, args.vlm, run_dir), ledger, comfy_client(config.comfy.light[0], run_dir),
+                                off_wall_only=args.off_wall_only)
             print(describe_relook(run_dir, result), flush=True)
     elif args.command == "small-models":
         small_models(args.run_dir, args.object_ids, args.config)
@@ -3459,9 +3564,36 @@ def main() -> None:
     elif args.command == "round":
         from aomma import rounds
 
+        if (args.on or args.reattach) and args.working_tree:
+            raise SystemExit("a round on another machine runs committed code: leave out --working-tree")
         folder = args.target if args.target.is_dir() else rounds.prepare(args.target, pinned=not args.working_tree)
         with background.recorded(folder / background.PID):
-            rounds.run(folder, retry_failed=args.retry_failed)
+            on = args.on
+            if on == "auto":
+                from aomma import remote
+
+                on = remote.choose(folder)
+                print(f"chose {on}")
+                on = None if on == remote.HERE else on
+            if on or args.reattach or (folder / "remote.json").exists():
+                from aomma import remote
+
+                remote.run_on(folder, on, reattach=args.reattach, retry_failed=args.retry_failed)
+            else:
+                rounds.run(folder, retry_failed=args.retry_failed)
+    elif args.command == "mirror":
+        from aomma import mirror
+
+        if args.uninstall:
+            mirror.uninstall()
+        elif args.install:
+            mirror.install(args.days)
+        else:
+            mirror.main(args.machine, args.days)
+    elif args.command == "pull":
+        from aomma import remote
+
+        remote.pull(args.path, args.machine)
     elif args.command == "measure-change":
         from aomma import measures
 
@@ -3485,6 +3617,31 @@ def main() -> None:
     elif args.command == "experiment-reviewed":
         record_review(args.folder, args.section, args.verdict, args.action, args.open)
         print(experiment_status(args.folder))
+    elif args.command in ("eye-ask", "eye-round", "eye-verdicts"):
+        from aomma import eye
+
+        root = Path("eye")
+        if args.command == "eye-ask":
+            spec = json.loads(args.spec.read_text())
+            print(eye.ask(root, spec["kind"], spec["title"], spec["question"], spec.get("text", ""),
+                          spec.get("groups"), spec.get("source", ""), change=spec.get("change", ""),
+                          meanings=spec.get("meanings")))
+        elif args.command == "eye-round":
+            item = root / f"round-{args.folder.name}"
+            if args.again and item.is_dir():
+                if (item / "verdict.json").is_file():
+                    raise SystemExit(f"{item} is already judged; not replaced")
+                shutil.rmtree(item)
+            print(eye.from_round(root, args.folder, args.change, args.target, args.question))
+        elif args.waiting:
+            for item in eye.items(root):
+                if not item["verdict"]:
+                    print(f"{item['id']}  ({item['kind']}) {item['title']}")
+        else:
+            for record in eye.unread(root, mark=not args.peek):
+                print(f"{datetime.fromtimestamp(record['at']):%d %b %H:%M}  {record['verdict'].upper():6} {record['id']}"
+                      + (f"\n    {record['note']}" if record["note"] else "")
+                      + "".join(f"\n    [{n['shot']} / {n['picture']}] {n['note']}" for n in record.get("pictures", [])))
     elif args.command == "experiment-acted":
         record_action(args.folder, args.action, args.still_open)
         print(experiment_status(args.folder))
@@ -3543,6 +3700,21 @@ def main() -> None:
         for item in made:
             print(f"  {item['id']} ({item['kind']}): {len(item['shots'])} shots, size {item['size']}, heading {item['heading_deg']} deg"
                   + (f"; left out shots {', '.join(item['left_out'])}" if item["left_out"] else ""))
+    elif args.command == "ref-views":
+        from aomma.capture import Scan
+        from aomma.refviews import reference_views
+
+        record = reference_views(Scan(args.scan), args.config, only=args.only)
+        items = record["items"].values()
+        print(f"== {len(items)} items; points from 2+ views on {sum(i['views_with_points'] >= 2 for i in items)}; "
+              f"thin {sum(i['thin'] for i in items)}")
+    elif args.command == "ref-views-sheets":
+        from aomma.capture import Scan
+        from aomma.refviews import sheets
+
+        for scan in args.scans:
+            made = sheets(Scan(scan), args.into)
+            print(f"== {scan.name}: {len(made)} sheets in {args.into}")
     elif args.command == "ref-large":
         from aomma.capture import Scan
         from aomma.refthings import reference_large
@@ -3621,7 +3793,7 @@ def main() -> None:
     elif args.command == "small-shape":
         from aomma.smallshape import small_shape
 
-        print(f"-> {small_shape(args.runs, args.small_match, args.into, args.label)}")
+        print(f"-> {small_shape(args.runs, args.small_match, args.into, args.label, reference=args.reference)}")
     elif args.command == "small-match":
         from aomma.scoring import joint_small_match
 

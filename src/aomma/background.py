@@ -123,7 +123,8 @@ def notify(title: str, prompt: str, prompt_file: Path = PROMPT_FILE) -> None:
     clicking the notification opens that file; a notification from osascript would open Script Editor
     instead, so without it the file is opened at once. On a Mac only; elsewhere, or if it cannot be shown,
     nothing happens."""
-    if platform.system() != "Darwin":
+    # A round run for another machine (remote.py) leaves its notifying to the machine that started it.
+    if platform.system() != "Darwin" or os.environ.get("AOMMA_NOTIFY") == "0":
         return
     prompt_file = prompt_file.resolve()
     now = datetime.now()

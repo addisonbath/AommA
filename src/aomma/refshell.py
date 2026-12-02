@@ -16,6 +16,7 @@ Each pixel of the LiDAR map (its own size, 256 x 192; sure pixels only) is then:
 - `opening:<j>`: inside a door, window or opening of a wall, at the wall's plane or beyond it;
 - `fixture` or `appliance`: inside one of RoomPlan's fixture boxes (`fixtures`: cabinets in a run, sinks, appliances;
   storage standing alone is furniture, gate 2's), grown by `BOX_MARGIN_M`, on no surface and behind no seen wall;
+- `wall:<i>` also: a piece of wall RoomPlan left out, where two of its walls meet (`join_walls`);
 - `in_front`: in front of every surface, in no fixture: furniture and things;
 - `unsure`: behind a snapped surface outside any opening (a mirror's reflection, the LiDAR's own error), or on a
   surface that was not seen.
@@ -31,6 +32,8 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
 
 from aomma.capture import REFS, Scan, View, _matrix, to_frame
 from aomma.posecheck import _inside_polygon
@@ -57,6 +60,10 @@ _EDGE_M = 0.1
 # A snapped wall may turn this far from RoomPlan's about the vertical (as a slope, m per m: about 3 degrees), to follow
 # a wall the shot sees a degree or two off RoomPlan's (BedroomScan 010's back wall).
 MAX_TILT = 0.05
+
+# Two neighbouring LiDAR points lie on one surface when they are no further apart than this share of a wall's own
+# neighbouring points are (2-5 cm over the 16 test shots): a step any larger is something standing in front.
+JOIN_PERCENTILE = 99
 
 UNSCORED, IN_FRONT, FIXTURE, UNSURE, APPLIANCE, FLOOR, CEILING = 0, 1, 2, 3, 4, 10, 11
 WALL_BASE, OPENING_BASE = 20, 120
@@ -219,6 +226,7 @@ def shell_labels(scan: Scan, view: View) -> tuple[np.ndarray, dict]:
     in_hole = np.zeros(len(points), bool)
     hole_code = np.zeros(len(points), np.uint8)
     snaps = {}
+    wall_off = {}
     for surface in _surfaces(room):
         d, within, holes, xy = _signed(points, surface, camera)
         solid = within.copy()
@@ -238,6 +246,8 @@ def shell_labels(scan: Scan, view: View) -> tuple[np.ndarray, dict]:
         # How far the surface moved where the shot sees it: + toward the room (the shot sees it in front of RoomPlan's).
         snap["moved_m"] = round(float(np.median(c + a * xy[seen_here, 0])) if seen_here.any() else c, 4)
         snap["tilt"] = round(a, 4)
+        if surface["kind"] == "wall":
+            wall_off[surface["code"]] = np.where(within, np.abs(off), np.inf)
         on = solid & (np.abs(off) <= ON_M) & (np.abs(off) < best)
         code[on], best[on] = surface["code"], np.abs(off[on])
         behind |= solid & (off < -ON_M)
@@ -258,7 +268,50 @@ def shell_labels(scan: Scan, view: View) -> tuple[np.ndarray, dict]:
     code[in_box] = fixture[in_box]
     code[rest & (behind | unseen) & (code == IN_FRONT)] = UNSURE
     labels[pixels[:, 0], pixels[:, 1]] = code
+    join_walls(labels, points, pixels, wall_off)
     return labels, snaps
+
+
+def join_walls(labels: np.ndarray, points: np.ndarray, pixels: np.ndarray, wall_off: dict[int, np.ndarray]) -> None:
+    """Give to a wall, in place, the `in_front` pixels that are a piece of wall RoomPlan left out where two of its walls
+    meet: a surface running on from one wall's face to another's with no step (`JOIN_PERCENTILE`). RoomPlan joins its
+    walls in sharp corners, and a corner cut off by a short angled wall falls in front of both (KitchenScan's bay: up to
+    27 cm in front, and gate 1 counted the run's wall there as a wall over furniture). Something standing in the room
+    meets at most one wall without a step, as the shot can't see its far side: across the 16 test shots, all joined
+    pixels lie in wall corners. Each joined pixel takes the nearer of the walls it bridges."""
+    height, width = labels.shape
+    grid = np.full((height * width, 3), np.nan)
+    grid[pixels[:, 0] * width + pixels[:, 1]] = points
+    lab = labels.ravel()
+    wall = (lab >= WALL_BASE) & (lab < OPENING_BASE)
+    front = lab == IN_FRONT
+    index = np.arange(height * width).reshape(height, width)
+    a = np.concatenate([index[:, :-1].ravel(), index[:-1, :].ravel()])
+    b = np.concatenate([index[:, 1:].ravel(), index[1:, :].ravel()])
+    gap = np.linalg.norm(grid[a] - grid[b], axis=1)
+    own = wall[a] & (lab[a] == lab[b]) & np.isfinite(gap)
+    if not own.any() or not front.any():
+        return
+    smooth = np.isfinite(gap) & (gap <= np.percentile(gap[own], JOIN_PERCENTILE))
+    inner = smooth & front[a] & front[b]
+    n = height * width
+    _, part = connected_components(coo_matrix((np.ones(inner.sum()), (a[inner], b[inner])), shape=(n, n)), directed=False)
+    edge = smooth & ((front[a] & wall[b]) | (wall[a] & front[b]))
+    piece = np.where(front[a[edge]], a[edge], b[edge])
+    met = np.where(front[a[edge]], lab[b[edge]], lab[a[edge]])
+    walls_met: dict[int, set] = {}
+    for p, w in zip(part[piece], met):
+        walls_met.setdefault(int(p), set()).add(int(w))
+    point_at = np.full(n, -1)
+    point_at[pixels[:, 0] * width + pixels[:, 1]] = np.arange(len(points))
+    for p, walls in walls_met.items():
+        if len(walls) < 2:
+            continue
+        at = np.nonzero((part == p) & front)[0]
+        codes = sorted(walls)
+        nearest = np.argmin(np.stack([wall_off[c][point_at[at]] for c in codes]), axis=0)
+        lab[at] = np.asarray(codes)[nearest]
+    labels[:] = lab.reshape(height, width)
 
 
 def reference_shell(scan: Scan, refs: Path = REFS) -> dict[str, dict]:

@@ -28,6 +28,17 @@
   .status { color: var(--muted); font-size: 13px; margin-left: auto; }
   .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--bad); margin-right: 6px; }
   .dot.on { background: var(--ok); }
+  /* The Review tab: what waits for the user's eye. */
+  .eye-pics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 10px; margin-top: 8px; }
+  .eye-pics figure { margin: 0; }
+  .eye-pics figcaption { font-size: 12px; color: var(--muted); margin-top: 4px; }
+  .eye-pics textarea.pic-note { width: 100%; box-sizing: border-box; margin-top: 4px; font: inherit; font-size: 14px; padding: 6px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--text); resize: vertical; }
+  .eye-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 14px; }
+  .eye-form textarea { flex: 1 1 100%; min-height: 70px; font: inherit; padding: 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--text); box-sizing: border-box; }
+  .eye-form button { font: inherit; padding: 6px 14px; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--text); cursor: pointer; }
+  .eye-form button.on { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+  .eye-form button.save { background: var(--accent); border-color: var(--accent); color: #fff; }
+  #review-count:not(:empty) { margin-left: 6px; padding: 0 6px; border-radius: 9px; background: var(--accent); color: #fff; font-size: 12px; }
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
   .empty { color: var(--muted); }
   .title { font-size: 17px; font-weight: 600; overflow-wrap: anywhere; }
@@ -95,6 +106,9 @@
   table.rounds th:nth-child(2) { width: 22%; }
   table.rounds th:nth-child(4) { width: 76px; }
   table.rounds td { overflow-wrap: anywhere; }
+  .nextprompt { margin: 8px 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; }
+  .nextprompt .prose { margin-top: 4px; font-size: 13px; }
+  .nextprompt button.copy { font-size: 12px; margin-left: 6px; padding: 1px 8px; }
   .lastline { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   /* A round's results, under its steps. */
   details.results { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 10px; }
@@ -123,9 +137,13 @@
 <main>
   <header>
     <h1>AommA</h1>
-    <nav><a href="#jobs" id="tab-jobs">Jobs</a><a href="#runs" id="tab-runs">Runs</a><a href="#rounds" id="tab-rounds">Rounds</a><a href="#models" id="tab-models">Models</a><a href="#experiments" id="tab-experiments">Experiments</a><a href="#labels" id="tab-labels">Labels</a></nav>
+    <nav><a href="#review" id="tab-review">Review<span id="review-count"></span></a><a href="#jobs" id="tab-jobs">Jobs</a><a href="#runs" id="tab-runs">Runs</a><a href="#rounds" id="tab-rounds">Rounds</a><a href="#models" id="tab-models">Models</a><a href="#experiments" id="tab-experiments">Experiments</a><a href="#labels" id="tab-labels">Labels</a></nav>
     <span class="status"><span class="dot" id="dot"></span><span id="conn">connecting…</span></span>
   </header>
+
+  <div id="view-review" hidden>
+    <div id="review-list"></div>
+  </div>
 
   <div id="view-jobs">
     <div id="rounds"></div>
@@ -381,7 +399,8 @@ function roundsSection(now, rounds) {
   for (const round of rounds) {
     const items = round.steps.flatMap((step) => step.items);
     const done = items.filter((item) => item.phase === "done").length;
-    const state = round.running ? `running for ${duration(now - round.started)}`
+    const state = round.running && round.phase_there && !round.started ? round.phase_there
+      : round.running ? `running for ${duration(now - round.started)}` + (round.phase_there ? `, ${round.phase_there}` : "")
       : round.outcome ? `${round.outcome}, ${new Date(round.finished * 1000).toLocaleString()}` : "not started";
     const table = el("table", {class: "rounds"}, el("tr", {class: "head"}, el("th", {}, "Step"), el("th", {}, "Run"), el("th", {}, "State"), el("th", {class: "num"}, "Took")));
     for (const step of round.steps) {
@@ -399,14 +418,37 @@ function roundsSection(now, rounds) {
     }
     section.append(el("div", {class: "card scroll", style: "margin-bottom:8px"},
       el("div", {class: "title", style: "font-size:14px"}, round.title),
-      el("div", {class: "meta"}, `${short(round.folder)} · ${state} · ${done} of ${items.length} done`),
+      el("div", {class: "meta"}, el("span", {class: round.on === "this Mac" ? "" : "livetext"}, `on ${round.on}`),
+        ` · ${short(round.folder)} · ${state} · ${done} of ${items.length} done`,
+        round.lost ? el("span", {class: "bad"}, ` · connection lost ${round.lost.split(":")[0]}`) : ""),
+      round.prompt ? nextPrompt(round.prompt) : "",
       stackable(table), roundResults(short(round.folder))));
   }
   return section;
 }
 
+// What to ask Claude now the round has ended, as its notification said it: shown here too, since a notification can be
+// missed, with a button to copy it for pasting after /clear.
+function nextPrompt(prompt) {
+  const button = el("button", {class: "copy", onclick: async () => {
+    try { await navigator.clipboard.writeText(prompt); button.textContent = "Copied"; }
+    catch (error) { button.textContent = "Select and copy"; }
+    setTimeout(() => { button.textContent = "Copy"; }, 2000);
+  }}, "Copy");
+  return el("div", {class: "nextprompt"}, el("div", {class: "meta"}, "Next prompt, to paste after /clear ", button),
+    el("pre", {class: "prose"}, prompt));
+}
+
 // A round's results, fetched when first opened and kept open (and kept) while the list refreshes around it.
 const openRounds = new Set(), roundDetails = new Map();
+// The sections inside a round's results (its plan, each step's log) that are open, by round and section, so the
+// refresh every few seconds rebuilds them open.
+const openRoundParts = new Set();
+function keptOpen(key, ...children) {
+  const box = el("details", {style: "margin-top:6px", ontoggle: () => { if (box.open) openRoundParts.add(key); else openRoundParts.delete(key); }}, ...children);
+  if (openRoundParts.has(key)) box.open = true;
+  return box;
+}
 
 function roundResults(name) {
   const body = el("div", {});
@@ -418,16 +460,16 @@ function roundResults(name) {
       try { roundDetails.set(name, await (await fetch(`/round/${encodeURIComponent(name)}`)).json()); }
       catch (error) { body.replaceChildren(el("div", {class: "bad"}, "Could not load the results.")); return; }
     }
-    body.replaceChildren(...renderRoundDetail(roundDetails.get(name)));
+    body.replaceChildren(...renderRoundDetail(roundDetails.get(name), name));
   }}, el("summary", {}, "Results"), body);
   if (openRounds.has(name)) {
     box.open = true;
-    if (roundDetails.has(name)) body.replaceChildren(...renderRoundDetail(roundDetails.get(name)));
+    if (roundDetails.has(name)) body.replaceChildren(...renderRoundDetail(roundDetails.get(name), name));
   }
   return box;
 }
 
-function renderRoundDetail(detail) {
+function renderRoundDetail(detail, name) {
   const parts = [];
   if (detail.write_ups.length) {
     for (const section of detail.write_ups) {
@@ -442,11 +484,11 @@ function renderRoundDetail(detail) {
       el("a", {href: labFileUrl(picture), target: "_blank"}, el("img", {class: "shot", src: labFileUrl(picture), alt: picture.path, loading: "lazy"})))));
   }
   if (detail.notes) {
-    parts.push(el("details", {style: "margin-top:12px"}, el("summary", {}, `The plan: question, rule and predictions (${detail.plan})`),
+    parts.push(keptOpen(`${name}\u0000plan`, el("summary", {}, `The plan: question, rule and predictions (${detail.plan})`),
       el("pre", {class: "prose", style: "margin-top:6px"}, detail.notes)));
   }
   for (const log of detail.logs) {
-    parts.push(el("details", {style: "margin-top:6px"}, el("summary", {}, `${log.step} · ${log.file}${log.cut ? " (its end)" : ""}`),
+    parts.push(keptOpen(`${name}\u0000log\u0000${log.step}\u0000${log.file}`, el("summary", {}, `${log.step} · ${log.file}${log.cut ? " (its end)" : ""}`),
       el("pre", {class: "log"}, log.text)));
   }
   return parts;
@@ -829,6 +871,108 @@ async function refreshExperiments() {
   if (text !== shownExperiment) { shownExperiment = text; renderExperiment(JSON.parse(text)); }
 }
 
+// The Review tab: rounds, fixes, gate failures and reports waiting for the user's eye (eye.py). A verdict saved here
+// goes to eye/verdicts.jsonl, read by `aomma eye-verdicts` when the user asks.
+let shownEye = "", eyeOpen = null;
+const eyeDrafts = new Map();  // what was typed, kept while the list refreshes
+// Also sent to the server as it is typed (eye/<item>/draft.json), so a reload or a dashboard restart loses nothing.
+const eyeDraftTimers = new Map();
+function keepDraft(itemId, draft, status) {
+  eyeDrafts.set(itemId, draft);
+  clearTimeout(eyeDraftTimers.get(itemId));
+  if (status) status.textContent = "";
+  eyeDraftTimers.set(itemId, setTimeout(async () => {
+    try {
+      const answer = await fetch(`/eye/${encodeURIComponent(itemId)}/draft`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(draft)});
+      if (!answer.ok) throw new Error(answer.status);
+      if (status) status.textContent = "Notes kept.";
+    } catch (error) { if (status) status.textContent = "Notes not kept on the server: copy them somewhere before reloading."; }
+  }, 600));
+}
+const KIND_NAMES = {round: "Round", fix: "Fix waiting to go in", gate: "Gate failure", report: "Exploration report"};
+
+// A note on one picture: typed while the item waits, shown once it is judged.
+function pictureNote(item, draft, judgedNotes, file) {
+  if (item.verdict) return judgedNotes[file] ? el("div", {class: "prose", style: "margin-top:4px; font-size:14px; white-space:pre-wrap"}, judgedNotes[file]) : "";
+  const box = el("textarea", {class: "pic-note", rows: "2", placeholder: "Note on this picture",
+    oninput: () => { draft.pictures[file] = box.value; keepDraft(item.id, draft, draft.status); }});
+  box.value = draft.pictures[file] || "";
+  return box;
+}
+
+function eyeItem(item) {
+  const waiting = !item.verdict;
+  const draft = eyeDrafts.get(item.id) || (item.draft ? {verdict: item.draft.verdict || "", note: item.draft.note || "", pictures: {...(item.draft.pictures || {})}}
+                                                       : {verdict: "", note: "", pictures: {}});
+  Object.defineProperty(draft, "status", {value: draft.status || el("span", {class: "meta"}), enumerable: false, writable: true});
+  const judgedNotes = Object.fromEntries(((item.verdict && item.verdict.pictures) || []).map((n) => [n.file, n.note]));
+  const head = el("div", {class: "meta"}, `${KIND_NAMES[item.kind] || item.kind} · ${new Date(item.created * 1000).toLocaleString()}`,
+    item.source ? ` · ${item.source}` : "");
+  const parts = [head, el("div", {class: "step", style: "margin-top:4px"}, item.title)];
+  const meanings = item.meanings || {};
+  if (Object.keys(meanings).length) parts.push(el("ul", {class: "prose", style: "margin:8px 0 0 0; padding-left:18px"},
+    ...["pass", "fail", "unsure"].filter((v) => meanings[v]).map((v) => el("li", {}, el("strong", {}, `${v[0].toUpperCase()}${v.slice(1)}: `), meanings[v]))));
+  if (item.change) parts.push(el("div", {class: "prose", style: "margin-top:8px; white-space:pre-wrap"}, el("strong", {}, "The change: "), item.change));
+  parts.push(el("div", {style: "margin-top:8px; font-weight:600"}, item.question));
+  if (item.text) parts.push(el("details", {style: "margin-top:8px"}, el("summary", {}, "Details"), el("pre", {class: "prose", style: "margin-top:6px"}, item.text)));
+  for (const group of item.groups) {
+    parts.push(el("div", {class: "step", style: "margin-top:18px"}, group.label,
+        group.role ? el("span", {class: group.role === "target" ? "ok" : "meta", style: "margin-left:8px; font-weight:400"}, group.role) : ""),
+      group.note ? el("pre", {class: "log", style: "margin-top:4px; white-space:pre-wrap"}, group.note) : "",
+      el("div", {class: "eye-pics"}, ...group.pictures.map((picture) => picture.missing
+        ? el("figure", {}, el("div", {class: "empty"}, `missing: ${picture.missing}`), el("figcaption", {}, picture.label))
+        : el("figure", {}, el("a", {href: `/eye/${encodeURIComponent(item.id)}/pics/${picture.file}`, target: "_blank"},
+            el("img", {class: "shot", src: `/eye/${encodeURIComponent(item.id)}/pics/${picture.file}`, alt: picture.label, loading: "lazy"})),
+          el("figcaption", {}, picture.label), pictureNote(item, draft, judgedNotes, picture.file)))));
+  }
+  if (waiting) {
+    const note = el("textarea", {placeholder: "What you see, what's wrong, what to do next", oninput: () => { draft.note = note.value; keepDraft(item.id, draft, draft.status); }});
+    note.value = draft.note;
+    const buttons = ["pass", "fail", "unsure"].map((v) => el("button", {type: "button", class: draft.verdict === v ? "on" : "", onclick: () => {
+      draft.verdict = v; keepDraft(item.id, draft, draft.status); buttons.forEach((b) => b.className = b.textContent === v ? "on" : "");
+    }}, v));
+    const said = el("span", {class: "meta"});
+    const save = el("button", {type: "button", class: "save", onclick: async () => {
+      if (!draft.verdict) { said.textContent = "Pick pass, fail or unsure first."; return; }
+      save.disabled = true;
+      try {
+        const answer = await fetch(`/eye/${encodeURIComponent(item.id)}/verdict`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(draft)});
+        if (!answer.ok) throw new Error(answer.status);
+        clearTimeout(eyeDraftTimers.get(item.id)); eyeDrafts.delete(item.id); shownEye = ""; refreshReview();
+      } catch (error) { said.textContent = "Could not save it."; save.disabled = false; }
+    }}, "Save");
+    parts.push(el("div", {class: "eye-form"}, ...buttons, note, save, said, draft.status));
+  } else {
+    const v = item.verdict;
+    parts.push(el("div", {style: "margin-top:12px"}, el("span", {class: v.verdict === "pass" ? "ok" : v.verdict === "fail" ? "bad" : "warn"}, v.verdict),
+      ` · ${new Date(v.at * 1000).toLocaleString()}`, v.note ? el("pre", {class: "prose", style: "margin-top:6px"}, v.note) : ""));
+  }
+  const box = el("details", {class: "card", style: "margin-top:12px", ontoggle: () => { if (box.open) eyeOpen = item.id; else if (eyeOpen === item.id) eyeOpen = null; }},
+    el("summary", {}, `${waiting ? "● " : ""}${KIND_NAMES[item.kind] || item.kind}: ${item.title}`, waiting ? "" : ` · ${item.verdict.verdict}`),
+    ...parts);
+  if (eyeOpen === item.id) box.open = true;
+  return box;
+}
+
+async function refreshReview() {
+  let text;
+  try { text = await (await fetch("/eye.json")).text(); } catch (error) { return; }
+  const all = JSON.parse(text);
+  const waiting = all.filter((item) => !item.verdict);
+  $("review-count").textContent = waiting.length ? String(waiting.length) : "";
+  if (view !== "review" || text === shownEye) return;
+  // Leave the page alone while a note is being typed into it.
+  if (document.activeElement && document.activeElement.tagName === "TEXTAREA" && $("view-review").contains(document.activeElement)) return;
+  shownEye = text;
+  const judged = all.filter((item) => item.verdict);
+  if (eyeOpen === null && waiting.length) eyeOpen = waiting[0].id;
+  $("review-list").replaceChildren(
+    el("h2", {}, waiting.length ? `Waiting for you (${waiting.length})` : "Nothing waiting for you"),
+    ...waiting.map(eyeItem),
+    judged.length ? el("h2", {style: "margin-top:24px"}, "Judged") : "",
+    ...judged.slice(0, 30).map(eyeItem));
+}
+
 // Every round, running or ended, newest first: the history the Jobs tab leaves out.
 let shownRounds = "";
 
@@ -1126,7 +1270,7 @@ async function refreshLabels() {
 
 function route() {
   const hash = location.hash;
-  view = hash.startsWith("#run") ? "runs" : hash.startsWith("#rounds") ? "rounds" : hash.startsWith("#models") ? "models" : hash.startsWith("#experiment") ? "experiments" : hash.startsWith("#labels") ? "labels" : "jobs";
+  view = hash.startsWith("#review") ? "review" : hash.startsWith("#run") ? "runs" : hash.startsWith("#rounds") ? "rounds" : hash.startsWith("#models") ? "models" : hash.startsWith("#experiment") ? "experiments" : hash.startsWith("#labels") ? "labels" : "jobs";
   if (hash.startsWith("#labels")) {
     wantedLabels = hash.startsWith("#labels=") ? decodeURIComponent(hash.slice(8)) : null;
     wantedBatch = hash.startsWith("#labels-round=") ? decodeURIComponent(hash.slice(14)) : null;
@@ -1134,6 +1278,8 @@ function route() {
   }
   wantedRun = hash.startsWith("#run=") ? decodeURIComponent(hash.slice(5)) : wantedRun;
   wantedExperiment = hash.startsWith("#experiment=") ? decodeURIComponent(hash.slice(12)) : wantedExperiment;
+  $("view-review").hidden = view !== "review";
+  $("tab-review").className = view === "review" ? "on" : "";
   $("view-jobs").hidden = view !== "jobs";
   $("view-runs").hidden = view !== "runs";
   $("view-rounds").hidden = view !== "rounds";
@@ -1146,6 +1292,7 @@ function route() {
   $("tab-models").className = view === "models" ? "on" : "";
   $("tab-experiments").className = view === "experiments" ? "on" : "";
   $("tab-labels").className = view === "labels" ? "on" : "";
+  refreshReview();
   refreshJobs();
   refreshRuns();
   refreshRounds();
@@ -1161,6 +1308,7 @@ window.addEventListener("hashchange", route);
 route();
 setInterval(refreshJobs, 1000);
 setInterval(refreshRuns, 4000);
+setInterval(refreshReview, 4000);
 setInterval(refreshRounds, 4000);
 setInterval(refreshExperiments, 4000);
 setInterval(refreshLabels, 4000);

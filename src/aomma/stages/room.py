@@ -10,6 +10,7 @@ from aomma.layout import Camera, Vec3
 from aomma.stages.pose import Wall
 from aomma.stages.proxy import Opening, Proxy
 from aomma.stages.score import project
+from aomma.stages.world import facing, surface_normals
 
 _MAX_WALLS = 4
 _SAMPLE = 20000
@@ -111,7 +112,7 @@ def fit_walls(
     points_world: np.ndarray,
     background: np.ndarray,
     camera_position: np.ndarray,
-    in_front: np.ndarray | None = None,
+    in_front: np.ndarray | list[np.ndarray] | None = None,
     max_walls: int = _MAX_WALLS,
     tidy: bool = True,
     min_height: float = _MIN_HEIGHT_M,
@@ -120,8 +121,10 @@ def fit_walls(
 
     Walls are vertical, so seen from above each is a straight line: find the
     line most background points sit on, take it out with the layer around it,
-    and repeat. `in_front` are world points the photo shows of the objects;
-    a wall is set back behind those near it (see `_MAX_PUSH_M`). With
+    and repeat. `in_front` are world points the photo shows of the objects,
+    one array or one per object; a wall is set back behind those near it (see
+    `_MAX_PUSH_M`), and given per object, only behind those that stand against
+    it (see `stands_against`). With
     `tidy`, the walls are made to agree with each other (see `tidy_walls`).
     A wall must span `min_height` from its lowest point to its highest: lower
     it for pixels already known to be one wall, where a backsplash between
@@ -130,9 +133,10 @@ def fit_walls(
     rng = np.random.default_rng(0)
     points = points_world[background]
     pixels = np.asarray(image)[background].astype(np.float32) / 255
+    normals = surface_normals(points_world)[background]
     if len(points) > _SAMPLE:
         keep = rng.choice(len(points), _SAMPLE, replace=False)
-        points, pixels = points[keep], pixels[keep]
+        points, pixels, normals = points[keep], pixels[keep], normals[keep]
     total = len(points)
 
     walls = []
@@ -169,11 +173,22 @@ def fit_walls(
             # The slab's front face sits at the back of the wall's layer, and behind the objects against it. Only
             # the layer along the wall's own length: past its end a wall turning away behind it (OfficeScan 005's
             # notch, beside the poster wall) set the poster wall 18 cm back.
-            face = min(0.0, float(np.percentile(ahead[layer & (span_of > start) & (span_of < end)], 2)))
-            if in_front is not None and len(in_front):
-                offset = (in_front[:, :2] - centre) @ normal
-                span = (in_front[:, :2] - centre) @ along
-                near = (span > start) & (span < end) & (offset < face) & (offset > face - _MAX_PUSH_M)
+            # Only the points facing the way the wall faces: an opening's reveal or the wall's end faces along it, across
+            # the wall's thickness, and its back set KitchenScan 008's right wall a wall's depth (0.11 m) behind its face.
+            alongside = layer & (span_of > start) & (span_of < end)
+            facing_out = alongside & face_points(normals, np.array([*normal, 0.0]))
+            face = min(0.0, float(np.percentile(ahead[facing_out if facing_out.any() else alongside], 2)))
+            things = [] if in_front is None else [in_front] if isinstance(in_front, np.ndarray) else in_front
+            pushing = []
+            for thing in things:
+                offset = (thing[:, :2] - centre) @ normal
+                span = (thing[:, :2] - centre) @ along
+                inside = (span > start) & (span < end)
+                if inside.any() and (isinstance(in_front, np.ndarray) or stands_against(offset[inside], face)):
+                    pushing.append(offset[inside])
+            if pushing:
+                offset = np.concatenate(pushing)
+                near = (offset < face) & (offset > face - _MAX_PUSH_M)
                 if near.any():
                     face = max(face - _MAX_PUSH_M, min(face, float(np.percentile(offset[near], 2)) - _IN_FRONT_SLACK_M))
             middle = centre + along * (start + end) / 2 + normal * (face - _THICKNESS_M / 2)
@@ -187,9 +202,248 @@ def fit_walls(
                     color=tuple(float(c) for c in np.median(pixels[on_wall], axis=0) ** 2.2),
                 )
             )
-        points, pixels = points[~layer], pixels[~layer]
+        points, pixels, normals = points[~layer], pixels[~layer], normals[~layer]
     return tidy_walls(walls) if tidy else walls
 
+
+def normals_of(points_world: np.ndarray) -> np.ndarray:
+    """The point map's surface normals, flattened (N, 3)."""
+    return surface_normals(points_world).reshape(-1, 3)
+
+
+def face_points(normals: np.ndarray, normal: np.ndarray) -> np.ndarray:
+    """Which of a wall's points face the way the wall does (`world.facing`), and so say where its face is."""
+    return facing(normals, normal)
+
+
+def stands_against(offsets: np.ndarray, face: float) -> bool:
+    """Whether a thing, its points `offsets` metres in front of a wall's line (within the wall's length), stands against
+    the wall's face at `face`, and so may set it back: not if most of it lies further behind that face than the wall's
+    own points spread (`_LAYER_M`). Such a thing is seen through the wall (`seen_through`), not hidden by it: KitchenScan
+    008's cabinets over the refrigerator, 0.49 m behind its right wall's line in the arch, set that wall 0.3 m back."""
+    return float(np.median(offsets)) >= face - _LAYER_M
+
+
+# An opening's top is measured across its width in this many strips (4 cm each across a 0.6 m opening).
+_TOP_STRIPS = 16
+# A strip's top is taken where at least this many of the wall's own points are seen above what shows through it.
+_TOP_MIN_POINTS = 20
+# A top lower than the flat one by less than this is flat: no curve to follow.
+_TOP_MIN_DROP_M = 0.05
+
+
+def top_line(low: float, high: float, bottom: float, top: float, through_along: np.ndarray, through_up: np.ndarray,
+          own_along: np.ndarray, own_up: np.ndarray) -> tuple[tuple[float, float], ...]:
+    """An opening's top across its width, from where the photo sees the wall's own face above it: in each strip, the
+    lowest of the wall's own points (2nd percentile) above the highest point seen through it there (98th). Wherever
+    the photo shows the wall coming lower than the opening's highest point (curved, sloped or stepped), the top follows
+    it instead of one flat lintel at that height.
+    A strip seen through with no wall below the top is open to the top; one with too few points of either takes its
+    neighbours' height. Empty if the top is
+    flat to within `_TOP_MIN_DROP_M` everywhere."""
+    edges = np.linspace(low, high, _TOP_STRIPS + 1)
+    heights = np.full(_TOP_STRIPS, np.nan)
+    for k in range(_TOP_STRIPS):
+        in_strip = (through_along >= edges[k]) & (through_along < edges[k + 1])
+        seen_up = float(np.percentile(through_up[in_strip], 98)) if in_strip.sum() >= _TOP_MIN_POINTS else bottom
+        wall_here = (own_along >= edges[k]) & (own_along < edges[k + 1]) & (own_up > seen_up) & (own_up <= top)
+        if wall_here.sum() >= _TOP_MIN_POINTS:
+            heights[k] = max(seen_up, float(np.percentile(own_up[wall_here], 2)))
+        elif in_strip.sum() >= _TOP_MIN_POINTS:
+            heights[k] = top  # seen through, and no wall below the top: open to the top
+    known = np.isfinite(heights)
+    if not known.any():
+        return ()
+    middles = (edges[:-1] + edges[1:]) / 2
+    heights = np.interp(middles, middles[known], heights[known])
+    heights = np.clip(heights, bottom, top)
+    if float(top - heights.min()) < _TOP_MIN_DROP_M:
+        return ()
+    shares = (middles - low) / (high - low)
+    return tuple((float(share), float(height)) for share, height in zip(shares, heights))
+
+
+# A region the photo shows as one unbroken surface with the wall is the wall, wherever the depth map puts it: near the
+# photo's edge the depth bends a wall's own surface away behind its face (OfficeScan 005: 0.33 m behind; the LiDAR
+# there sees no opening). Unbroken: joined to pixels on the wall's face (within `_ON_FACE_M`) through pixels whose
+# colour changes less than the photo's median (`_SMOOTH_PCT`), for more than `_SAME_SURFACE_SHARE` of its own such
+# pixels. What shows through an opening is bounded by the opening's outline: none of KitchenScan 008's or 006's was
+# joined to its wall's face.
+ONE_SURFACE_NOT_THROUGH = True
+_SMOOTH_PCT = 50
+_ON_FACE_M = 0.05
+_SAME_SURFACE_SHARE = 0.5
+
+
+def _smooth_regions(image: Image.Image, shape: tuple[int, int]) -> np.ndarray:
+    """The photo's connected regions of pixels whose colour changes less than its median change, at `shape` (0: an edge)."""
+    pixels = np.asarray(image.convert("RGB").resize((shape[1], shape[0])), float)
+    blurred = ndimage.gaussian_filter(pixels, (1, 1, 0))
+    change = np.sqrt(sum(ndimage.sobel(blurred[..., k], axis) ** 2 for k in range(3) for axis in (0, 1)))
+    regions, _ = ndimage.label(change < np.percentile(change, _SMOOTH_PCT))
+    return regions
+
+
+def seen_through(walls: list[Proxy], points_world: np.ndarray, camera: Camera, wall_pixels: np.ndarray,
+                 image: Image.Image | None = None) -> list[Proxy]:
+    """Cut an opening in each wall wherever the photo shows something behind it.
+
+    The photo sees what is there: a point that stands behind a wall's face, further than the wall's own points spread
+    (`_LAYER_M`, as `stands_against` takes it), on a line of sight that crosses the face inside the wall's outline and outside its
+    openings (windows too: what shows through glass is behind it), is seen through an opening the wall has there.
+    Each connected region of such pixels of `_END_MIN_POINTS` or more gives a span where its lines of sight cross the face
+    (2nd and 98th percentiles); spans that overlap along the wall are one opening. A wall is solid only where its own
+    surface is seen (`wall_pixels`, on its face): the opening reaches along to the nearest of the wall's own points
+    each way, and down to the floor if none are seen below it. What stands in it (KitchenScan 008's refrigerator, in
+    the arch, flush with the wall) hides what is behind, not the wall.
+    KitchenScan 008's right wall stands across an arch, everything past it seen through it; without the opening its
+    refrigerator, cabinets and back counter stood behind a solid wall.
+    """
+    if not walls:
+        return walls
+    eye = camera.matrix[:3, 3]
+    height, width = points_world.shape[:2]
+    flat = points_world.reshape(-1, 3)
+    valid = np.isfinite(flat).all(axis=1)
+    all_normals = normals_of(points_world)
+    smooth = _smooth_regions(image, (height, width)).ravel() if image is not None and ONE_SURFACE_NOT_THROUGH else None
+    out = []
+    for wall in walls:
+        origin, along, normal = wall_face(wall, eye)
+        length = float(np.linalg.norm(along))
+        towards = (flat - eye) @ normal
+        eye_side = float((eye - origin) @ normal)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            share = -eye_side / towards
+            hit = eye + share[:, None] * (flat - eye)
+        across = (hit - origin) @ along / length
+        behind = -((flat - origin) @ normal)
+        seen = valid & (towards < 0) & (share > 0) & (share < 1) & (behind > _LAYER_M) \
+            & (across >= 0) & (across <= length) & (hit[:, 2] >= 0) & (hit[:, 2] <= wall.size[2])
+        for opening in wall.openings:
+            sides = sorted(float((np.array([*end, 0.0]) - origin) @ along / length) for end in opening.ends)
+            seen &= ~((across >= sides[0]) & (across <= sides[1]) & (hit[:, 2] >= opening.bottom) & (hit[:, 2] <= opening.top))
+        regions, count = ndimage.label(seen.reshape(height, width))
+        sizes = np.bincount(regions.ravel(), minlength=count + 1)
+        spans = []
+        for label in range(1, count + 1):
+            if sizes[label] < _END_MIN_POINTS:
+                continue
+            mine = regions.ravel() == label
+            if smooth is not None:
+                on_face = valid & (np.abs(behind) < _ON_FACE_M) & (across >= 0) & (across <= length)
+                face_regions = np.setdiff1d(np.unique(smooth[on_face]), [0])
+                plain = mine & (smooth > 0)
+                if plain.any() and np.isin(smooth[plain], face_regions).mean() > _SAME_SURFACE_SHARE:
+                    continue
+            low, high = (float(v) for v in np.percentile(across[mine], [2, 98]))
+            bottom, top = (float(v) for v in np.percentile(hit[mine, 2], [2, 98]))
+            spans.append([low, high, bottom, top])
+        merged: list[list[float]] = []
+        for span in sorted(spans):
+            if merged and span[0] <= merged[-1][1]:
+                last = merged[-1]
+                merged[-1] = [last[0], max(last[1], span[1]), min(last[2], span[2]), max(last[3], span[3])]
+            else:
+                merged.append(span)
+        # The wall's own surface: its pixels on its face, facing the way it does.
+        own = wall_pixels.reshape(-1) & valid
+        own_points = flat[own]
+        on_face = (np.abs((own_points - origin) @ normal) < _LAYER_M) & face_points(all_normals[own], normal)
+        own_along = (own_points[on_face] - origin) @ along / length
+        own_up = own_points[on_face, 2]
+        placed = []
+        for low, high, bottom, top in merged:
+            level = (own_up >= bottom) & (own_up <= top)
+            before, after = own_along[level & (own_along < low)], own_along[level & (own_along > high)]
+            # The 98th and 2nd percentiles, as an opening's sides are taken: a few stray points are not its edge.
+            low = max(0.0, float(np.percentile(before, 98))) if len(before) else 0.0
+            high = min(length, float(np.percentile(after, 2))) if len(after) else length
+            below = (own_along > low) & (own_along < high) & (own_up < bottom) & (own_up > _END_ABOVE_FLOOR_M)
+            bottom = bottom if below.sum() >= _END_MIN_POINTS else 0.0
+            top = min(top, wall.size[2] - _THICKNESS_M)
+            if top <= bottom or high <= low:
+                continue
+            unit = along / length
+            mine = seen & (across >= low) & (across <= high) & (hit[:, 2] >= bottom)
+            placed.append(Opening(
+                id=f"{wall.id}_seen_through_{len(placed) + 1}", top=top, bottom=bottom,
+                ends=tuple(tuple(float(v) for v in (origin + unit * side)[:2]) for side in (low, high)),
+                top_line=top_line(low, high, bottom, top, across[mine], hit[mine, 2], own_along, own_up),
+            ))
+        out.append(wall.model_copy(update={"openings": wall.openings + placed}) if placed else wall)
+    return out
+
+
+
+# How thick a wall is drawn: "fixed" keeps every wall a
+# `_THICKNESS_M` card; "measured" takes it from the wall's reveals where the photo sees one (`reveal_depth`);
+# "standard" draws every wall as a framed interior wall is built: 89 mm studs with 12.7 mm board on each side.
+WALL_THICKNESS = "measured"
+STANDARD_THICKNESS_M = 0.089 + 2 * 0.0127
+# A reveal's surfaces stand across the wall: their normals within this of square to its face's (|cos| below it).
+_REVEAL_ACROSS = 0.3
+# Of the reveal's depths behind the face, this percentile is its far edge: the depth map rounds the edge off.
+_REVEAL_EDGE_PCT = 95
+
+
+def reveal_depth(wall: Proxy, points_world: np.ndarray, camera: Camera, wall_pixels: np.ndarray) -> float | None:
+    """How deep the wall's openings' reveals run behind its face, as the photo shows them; None if it shows none.
+
+    Where the photo looks through an opening (not a window: its glass and frame stand in the reveal) it sees the
+    wall's own thickness round the edge: wall pixels whose points stand behind the face, less far than a thing seen
+    through it (`_LAYER_M`), on surfaces square to the face (the jambs and the underside over the top), on lines of
+    sight crossing the face inside the opening. Their far edge is the wall's back face.
+    """
+    through = [o for o in wall.openings if not o.window]
+    if not through:
+        return None
+    eye = camera.matrix[:3, 3]
+    origin, along, normal = wall_face(wall, eye)
+    length = float(np.linalg.norm(along))
+    flat = points_world.reshape(-1, 3)
+    own = wall_pixels.reshape(-1) & np.isfinite(flat).all(axis=1)
+    points = flat[own]
+    towards = (points - eye) @ normal
+    eye_side = float((eye - origin) @ normal)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        share = -eye_side / towards
+        hit = eye + share[:, None] * (points - eye)
+    across = (hit - origin) @ along / length
+    behind = -((points - origin) @ normal)
+    inside = np.zeros(len(points), bool)
+    for opening in through:
+        sides = sorted(float((np.array([*end, 0.0]) - origin) @ along / length) for end in opening.ends)
+        inside |= (across >= sides[0]) & (across <= sides[1]) & (hit[:, 2] >= opening.bottom)
+    square = np.abs(normals_of(points_world).reshape(-1, 3)[own] @ normal) < _REVEAL_ACROSS
+    reveal = inside & square & (towards < 0) & (share > 0) & (share < 1) & (behind > 0) & (behind < _LAYER_M)
+    if reveal.sum() < _END_MIN_POINTS:
+        return None
+    return float(np.percentile(behind[reveal], _REVEAL_EDGE_PCT))
+
+
+def thicken(wall: Proxy, thickness: float, camera_position: np.ndarray) -> Proxy:
+    """The wall drawn `thickness` thick, grown away from the room: its face stays where it was found."""
+    _, _, normal = wall_face(wall, camera_position)
+    grow = thickness - wall.size[1]
+    if abs(grow) < 1e-4:
+        return wall
+    centre = np.array(wall.translate) - normal * grow / 2
+    return wall.model_copy(update={"size": (wall.size[0], float(thickness), wall.size[2]), "translate": tuple(float(v) for v in centre)})
+
+
+def wall_thicknesses(walls: list[Proxy], points_world: np.ndarray, camera: Camera, wall_pixels: np.ndarray) -> list[Proxy]:
+    """Each wall drawn as thick as `WALL_THICKNESS` says; a wall with no reveal seen keeps `_THICKNESS_M` when measured."""
+    eye = camera.matrix[:3, 3]
+    if WALL_THICKNESS == "standard":
+        return [thicken(wall, STANDARD_THICKNESS_M, eye) for wall in walls]
+    if WALL_THICKNESS == "measured":
+        out = []
+        for wall in walls:
+            depth = reveal_depth(wall, points_world, camera, wall_pixels)
+            out.append(thicken(wall, max(depth, _THICKNESS_M), eye) if depth is not None else wall)
+        return out
+    return walls
 
 # A survey wall and the wall it meets are square to each other within this (as `_SQUARE_UP_DEG` squares walls up).
 _END_SQUARE_DEG = _SQUARE_UP_DEG
@@ -550,15 +804,21 @@ def opening_spans(wall: Proxy) -> list[tuple]:
     half = wall.size[0] / 2
     spans: list[tuple] = []
     for opening in wall.openings:
-        sides = sorted(float((np.array(end) - centre) @ axis) for end in opening.ends)
+        along = [float((np.array(end) - centre) @ axis) for end in opening.ends]
+        sides = sorted(along)
         low, high = max(sides[0], -half), min(sides[1], half)
+        # The top line's shares run from the opening's first end to its second, which may be either way along the slab.
+        line = tuple((along[0] + share * (along[1] - along[0]), height) for share, height in opening.top_line)
+        line = tuple(sorted((x, z) for x, z in line if low <= x <= high))
         if high > low:
-            spans.append((low, high, opening.bottom, opening.top, opening.pane, opening.frame_out, opening.frame_width, opening.frame))
+            spans.append((low, high, opening.bottom, opening.top, opening.pane, opening.frame_out, opening.frame_width, opening.frame)
+                         + ((line,) if line else ()))
     merged: list[tuple] = []
     for span in sorted(spans, key=lambda span: span[:4]):
         if merged and span[0] <= merged[-1][1]:
             last = merged[-1]
-            glazing = last[4:] if last[4] is not None else span[4:]
+            glazing = last[4:8] if last[4] is not None else span[4:8]
+            # Two openings made one have no single top line: the merged one is flat.
             merged[-1] = (last[0], max(last[1], span[1]), min(last[2], span[2]), max(last[3], span[3]), *glazing)
         else:
             merged.append(span)

@@ -91,6 +91,73 @@ class Span(NamedTuple):
     frame_out: float = 0.0
     frame_width: float = 0.0
     frame: Vec3 | None = None
+    # Its top across it where not flat: (x along the slab, height) pairs, in order; see `Opening.top_line`.
+    top_line: tuple[tuple[float, float], ...] = ()
+
+
+def _lintel(span: "Span", height: float) -> list[tuple[float, float, float]]:
+    """The wall over an opening, as (from, to, bottom) strips up to `height`: one at its top if flat, else one per
+    point of its top line, each reaching halfway to its neighbours."""
+    if not span.top_line:
+        return [(span.low, span.high, span.top)] if span.top < height else []
+    xs = [x for x, _ in span.top_line]
+    cuts = [span.low] + [(a + b) / 2 for a, b in zip(xs, xs[1:])] + [span.high]
+    return [(cuts[k], cuts[k + 1], z) for k, (_, z) in enumerate(span.top_line) if z < height and cuts[k + 1] > cuts[k]]
+
+
+# How the wall over an opening with a shaped top is drawn: "strips", a box per point of its top line; "smooth", one
+# piece whose underside runs straight from point to point.
+LINTEL = "smooth"
+# Wall between openings narrower than this is not drawn: an opening reaching the wall's end leaves a sliver of
+# rounding error there, drawn as the slab's end face standing alone (KitchenScan 008, in front of its refrigerator).
+_MIN_PIECE_M = 0.001
+
+
+def _profile(span: "Span", height: float) -> list[tuple[float, float]]:
+    """The underside of the wall over an opening with a shaped top, from its one side to the other: its top line's
+    points, held level out to the sides."""
+    line = [(x, z) for x, z in span.top_line if span.low <= x <= span.high]
+    if not line:
+        return []
+    points = [(span.low, line[0][1]), *line, (span.high, line[-1][1])]
+    points = [(x, min(z, height)) for x, z in points]
+    return [p for k, p in enumerate(points) if k == 0 or p[0] - points[k - 1][0] > 1e-6]
+
+
+def _write_profile_mesh(stage, name: str, under: list[tuple[float, float]], hy: float, height: float, color: Vec3) -> None:
+    """The wall over a shaped opening as one mesh: front and back faces down to `under`, its underside along it, its
+    top, and its two ends."""
+    n = len(under)
+    points = []
+    for y in (-hy, hy):
+        points += [Gf.Vec3f(x, y, z) for x, z in under] + [Gf.Vec3f(x, y, height) for x, _ in under]
+
+    def v(side: int, top: bool, k: int) -> int:
+        return side * 2 * n + (n if top else 0) + k
+
+    faces = []
+    for k in range(n - 1):
+        faces.append([v(0, False, k), v(0, False, k + 1), v(0, True, k + 1), v(0, True, k)])  # front
+        faces.append([v(1, False, k + 1), v(1, False, k), v(1, True, k), v(1, True, k + 1)])  # back
+        faces.append([v(1, False, k), v(1, False, k + 1), v(0, False, k + 1), v(0, False, k)])  # underside
+        faces.append([v(0, True, k), v(0, True, k + 1), v(1, True, k + 1), v(1, True, k)])  # top
+    faces.append([v(1, False, 0), v(0, False, 0), v(0, True, 0), v(1, True, 0)])  # one end
+    faces.append([v(0, False, n - 1), v(1, False, n - 1), v(1, True, n - 1), v(0, True, n - 1)])  # the other
+    mesh = UsdGeom.Mesh.Define(stage, f"/Asset/{name}")
+    mesh.CreatePointsAttr(points)
+    mesh.CreateFaceVertexCountsAttr([4] * len(faces))
+    mesh.CreateFaceVertexIndicesAttr([i for face in faces for i in face])
+    mesh.CreateSubdivisionSchemeAttr(UsdGeom.Tokens.none)
+    mesh.CreateDoubleSidedAttr(True)
+    xs = [x for x, _ in under]
+    mesh.CreateExtentAttr([Gf.Vec3f(min(xs), -hy, min(z for _, z in under)), Gf.Vec3f(max(xs), hy, height)])
+    material = UsdShade.Material.Define(stage, f"/Asset/Looks/{name}")
+    shader = UsdShade.Shader.Define(stage, f"/Asset/Looks/{name}/Surface")
+    shader.CreateIdAttr("UsdPreviewSurface")
+    shader.CreateInput("diffuseColor", Sdf.ValueTypeNames.Color3f).Set(Gf.Vec3f(*color))
+    shader.CreateInput("roughness", Sdf.ValueTypeNames.Float).Set(0.7)
+    material.CreateSurfaceOutput().ConnectToSource(shader.ConnectableAPI(), "surface")
+    UsdShade.MaterialBindingAPI.Apply(mesh.GetPrim()).Bind(material)
 
 
 def write_wall(
@@ -112,9 +179,12 @@ def write_wall(
     hx, hy = size[0] / 2, size[1] / 2
     # The stretches of floor-to-top wall between the openings.
     edges = [-hx] + [x for span in openings for x in (span.low, span.high)] + [hx]
-    solid = [(edges[k], edges[k + 1]) for k in range(0, len(edges), 2) if edges[k + 1] > edges[k]]
+    solid = [(edges[k], edges[k + 1]) for k in range(0, len(edges), 2) if edges[k + 1] - edges[k] > _MIN_PIECE_M]
     boxes = [(f"Wall{k}" if k else "Wall", (low, -hy, 0.0), (high, hy, size[2]), color) for k, (low, high) in enumerate(solid)]
-    boxes += [(f"Lintel{k}", (o.low, -hy, o.top), (o.high, hy, size[2]), color) for k, o in enumerate(openings) if o.top < size[2]]
+    profiles = {k: _profile(o, size[2]) for k, o in enumerate(openings)} if LINTEL == "smooth" else {}
+    profiles = {k: under for k, under in profiles.items() if len(under) >= 2}
+    boxes += [(f"Lintel{k}" + (f"_{n}" if n else ""), (low, -hy, z), (high, hy, size[2]), color)
+              for k, o in enumerate(openings) if k not in profiles for n, (low, high, z) in enumerate(_lintel(o, size[2]))]
     boxes += [(f"Sill{k}", (o.low, -hy, 0.0), (o.high, hy, o.bottom), color) for k, o in enumerate(openings) if o.bottom > 0]
     if baseboard is not None:
         height, thickness, board_color = baseboard
@@ -146,6 +216,8 @@ def write_wall(
             for name, (a, b) in parts.items() if b[0] > a[0] and b[1] > a[1]
         ]
 
+    for k, under in profiles.items():
+        _write_profile_mesh(stage, f"Lintel{k}", under, hy, size[2], color)
     for name, low, high, box_color in boxes:
         points = [Gf.Vec3f(x, y, z) for z in (low[2], high[2]) for y in (low[1], high[1]) for x in (low[0], high[0])]
         mesh = UsdGeom.Mesh.Define(stage, f"/Asset/{name}")

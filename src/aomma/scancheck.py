@@ -119,6 +119,30 @@ def find_board(scan: Scan, view: View, charuco) -> dict | None:
     }
 
 
+def pose_facts(info: dict) -> tuple[dict, str | None]:
+    """Where a shot's pose came from (scan contract 0.7) and a note to report, or None.
+
+    From 0.7 the app re-reads each shot's pose from an ARKit anchor when the session ends, so a correction ARKit made to
+    its map after the shot is carried into it: Living3's 005-007 sat about 5 cm off 003-004, with tracking normal
+    throughout. A scan before 0.7 has no `poseSource`: its poses are as captured. Reported, not judged."""
+    source = info.get("poseSource")
+    if source is None:
+        return {"source": "capture", "contract": "before 0.7"}, None
+    found = {"source": source, "note": info.get("poseNote"), "anchor": info.get("poseAnchor")}
+    correction = info.get("poseCorrection") or {}
+    if source == "anchor":
+        found["moved_cm"], found["moved_deg"] = correction.get("translationCm"), correction.get("rotationDegrees")
+        if found["moved_cm"] is None or found["moved_deg"] is None:
+            note = "its pose was carried to ARKit's final map (the correction not recorded)"
+        else:
+            note = f"its pose moved {found['moved_cm']:.1f} cm, {found['moved_deg']:.1f} deg to ARKit's final map"
+    else:
+        note = "its pose is as captured, not carried to ARKit's final map"
+    if found["note"]:
+        note += f" ({found['note']})"
+    return found, note
+
+
 def check_shot(scan: Scan, view: View, charuco, tree: cKDTree | None) -> dict:
     """One shot's facts and its problems; a shot with a problem is not used (as an input or to judge at)."""
     problems, notes = [], []
@@ -132,6 +156,9 @@ def check_shot(scan: Scan, view: View, charuco, tree: cKDTree | None) -> dict:
         problems.append(f"tracking was {found['tracking']}")
     if found["mapping"] in ("notAvailable", "limited"):
         notes.append(f"world mapping was {found['mapping']}")
+    found["pose"], pose_note = pose_facts(view.info)
+    if pose_note:
+        notes.append(pose_note)
     if view.depth_size is None:
         problems.append("no depth")
     else:

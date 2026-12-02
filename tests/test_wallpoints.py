@@ -59,3 +59,13 @@ def test_the_wall_is_what_its_points_found_plus_its_box_outside_the_listed_thing
 def test_a_wall_with_no_points_keeps_its_boxs_mask_whole():
     from_box = np.ones((100, 100), bool)
     assert wall_mask(None, from_box, [_entry("cabinets", [0, 0, 500, 600])], (100, 100)).all()
+
+
+def test_a_wall_with_no_points_loses_only_what_the_listed_things_masks_hold():
+    from_box = np.ones((100, 100), bool)
+    held = np.zeros((100, 100), bool)
+    held[20:60, 10:40] = True  # the refrigerator's own mask, inside the cabinets' box
+    mask = wall_mask(None, from_box, [_entry("cabinets", [0, 0, 500, 600])], (100, 100), held)
+    assert not mask[30, 20]  # the refrigerator's pixel
+    assert mask[5, 5]  # in the listed box but held by no mask: the wall around the thing stays
+    assert mask[90, 90]

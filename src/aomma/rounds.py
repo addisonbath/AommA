@@ -72,7 +72,8 @@ CHECKOUTS = Path("cache") / "code"
 HELD_OUT = Path("lab") / "held_out.toml"
 HELD_OUT_USES = ("references", "confirm")
 # The commands a "references" plan may run on a held-out scan: they check the capture or build its references.
-_REFERENCE_COMMANDS = ("scan-check", "pose-check", "ref-shell", "ref-large", "ref-items", "ref-small")
+_REFERENCE_COMMANDS = ("scan-check", "pose-check", "ref-shell", "ref-large", "ref-items", "ref-small", "ref-views",
+                       "ref-views-sheets")
 
 
 def held_out_scans(code_root: Path = CODE_ROOT) -> dict[str, str]:
@@ -265,9 +266,20 @@ def run(folder: Path, retry_failed: bool = False) -> dict:
     failed = sum(item["phase"] == "failed" for record in state["steps"] for item in record["items"])
     state.update(finished=time.time(), outcome=f"done, {failed} failed" if failed else "done")
     _save(folder, state)
-    then = plan.get("then", "Review the finished round {out}").replace("{out}", str(folder))
-    background.notify("aomma round finished", then)
+    background.notify("aomma round finished", next_prompt(folder, state))
     return state
+
+
+def next_prompt(folder: Path, state: dict) -> str | None:
+    """What to ask Claude once the round has ended, as its notification says it: the plan's `then` if it finished,
+    else to find out why it stopped; None while it has not ended. The dashboard shows it too, since a notification
+    can be missed."""
+    outcome = state.get("outcome") or ""
+    if not state.get("finished"):
+        return None
+    if outcome.startswith("done"):
+        return (state.get("plan") or {}).get("then", "Review the finished round {out}").replace("{out}", str(folder))
+    return f"Find out why the round {folder} stopped ({outcome})"
 
 
 def _item(record: dict, run_path: str) -> dict:
@@ -361,6 +373,8 @@ def shown_rounds(lab_dir: Path) -> list[dict]:
             state = json.loads(path.read_text())
         except (OSError, json.JSONDecodeError):
             continue
+        # Named as the notification names it, lab/<round>, whatever form lab_dir comes in.
+        state["prompt"] = next_prompt(Path(lab_dir.name) / path.parent.name, state)
         state.pop("plan", None)
         running = bool(background.alive(path.parent / background.PID)) and not state.get("finished")
         if not running and not state.get("finished"):
@@ -368,6 +382,17 @@ def shown_rounds(lab_dir: Path) -> list[dict]:
                 continue
             state["outcome"] = "stopped (its process is gone)"
         state["running"] = running
+        # Which machine it runs on: here, or another (remote.py), with how it stands on the way there and back.
+        state["on"] = "this Mac"
+        remote = path.parent / "remote.json"
+        if remote.exists():
+            try:
+                note = json.loads(remote.read_text())
+                state["on"] = note.get("host") or "a machine still to be chosen"
+                state["phase_there"] = note.get("phase") if note.get("phase") not in (None, "running", "back") else None
+                state["lost"] = note.get("lost") if running else None
+            except (OSError, json.JSONDecodeError):
+                pass
         for record in state["steps"]:
             for item in record["items"]:
                 if item["phase"] == "live" and item.get("log"):

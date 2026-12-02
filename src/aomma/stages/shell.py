@@ -23,19 +23,40 @@ from aomma.stages.inventory import InventoryObject, parse_inventory
 from aomma.stages.pose import Wall, through_openings
 from aomma.stages.proxy import Proxy
 
-PROMPT = """\
+# A built-in's box covers all of it: the survey listed a tall cabinet's upper doors alone and folded the rest into the
+# wall's entry ("white wall with a tall cabinet"), or boxed a tall cabinet's front and left its side panel to the wall,
+# so the wall's mask took them and the shell built a wall on them. Asked of the survey alone (16 shots x 3 draws), the
+# first wording fixed the doors split one above another but not the side panel or the unlisted tall unit, and once
+# listed a tiled backsplash as a built-in; this one names the side and end panels, has a wall's description agree with
+# the built-ins listed, gives a floor-to-ceiling unit a kind of its own (no standard top) and repeats that a wall
+# finish is never a built-in. Off (`lab/without.py whole_built_ins`): the prompt as before.
+WHOLE_BUILT_INS = False
+_WALL_RULE = """ A
+   wall entry is the room's own surface only: the doors, face, side or end panel of
+   anything built in front of it belong to that built-in's entry, never to a wall
+   entry. Whatever a wall's description says stands in front of it, such as a
+   cabinet or shelving, must also be listed under built-ins with its own box."""
+_BUILT_IN_RULE = """ A built-in's box covers
+   all of it the photo shows: its whole height, top to bottom, and any side or end
+   panel of it that faces the camera; one unit is one entry, even where it has doors
+   one above another. A cabinet unit standing on the floor and reaching to or near
+   the ceiling is one "tall_cabinets" entry. Tiles or a backsplash are never a
+   built-in, not even of kind "other"."""
+_TALL_KIND = '"tall_cabinets", '
+
+_PROMPT = """\
 You are surveying a photo so that the room in it can be rebuilt in 3D before any of
 its furniture or loose objects are.
 
 1. Say whether the photo is taken indoors, and what kind of room it shows.
 2. List each wall you can see: one entry for each flat stretch of wall, so a wall
    that turns a corner is two entries. Its box covers all of that stretch the photo
-   shows, including what hangs on it or stands in front of it.
+   shows, including what hangs on it or stands in front of it.{wall_rule}
 3. List what is built into the room: things fixed in place that are part of the
    building rather than furniture, such as kitchen counters, base and wall cabinet
    runs, built-in shelving, a kitchen island, a fixed sink, a fireplace, a bathtub. A
    run of matching cabinets side by side is one entry; a counter is its own entry,
-   resting on the cabinets below it. Do not list walls, the floor or the ceiling, nor
+   resting on the cabinets below it.{built_in_rule} Do not list walls, the floor or the ceiling, nor
    what is part of a wall's surface (tiles, a backsplash, paint, trim), nor doors,
    windows or blinds, nor free-standing furniture or appliances.
 4. List the doors, doorways and windows you can see. A window's blinds are part of
@@ -50,12 +71,19 @@ Each entry in "walls" has:
 Each entry in "built_ins" and "openings" has:
 - "id": unique snake_case name
 - "kind": for a built-in one of "counter", "island", "base_cabinets", "wall_cabinets",
-  "shelving", "sink", "fireplace", "bathtub", "other"; for an opening one of "door", "doorway", "window"
+  {tall_kind}"shelving", "sink", "fireplace", "bathtub", "other"; for an opening one of "door", "doorway", "window"
 - "bbox_2d": as for a wall
 - "description": at most 12 words covering colour, material and shape
 - "size_m": [width, depth, height] estimated real-world size in meters
 - "on": the id of the built-in it rests on, or "floor" or "wall"
 """
+
+
+def survey_prompt() -> str:
+    """The survey's prompt, with or without the whole-built-in rules (`WHOLE_BUILT_INS`)."""
+    return _PROMPT.replace("{wall_rule}", _WALL_RULE if WHOLE_BUILT_INS else "").replace(
+        "{built_in_rule}", _BUILT_IN_RULE if WHOLE_BUILT_INS else "").replace(
+        "{tall_kind}", _TALL_KIND if WHOLE_BUILT_INS else "")
 
 _WALL = {
     "type": "object",
@@ -133,7 +161,7 @@ def parse_survey(text: str) -> Survey:
 def take_survey(image, vlm: VLM, ledger: Ledger) -> tuple[Survey, str]:
     """Return the parsed survey and the raw reply (kept for debugging)."""
     ledger.check_budget()
-    text, usage = vlm.ask(to_jpeg(image), PROMPT, SCHEMA, label="survey")
+    text, usage = vlm.ask(to_jpeg(image), survey_prompt(), SCHEMA, label="survey")
     ledger.record("survey", usage)
     return parse_survey(text), text
 
@@ -189,7 +217,11 @@ def floor_from_heights(survey: Survey, proxies: list[Proxy], camera_height_m: fl
     return drop, used
 
 
-def wall_agreement(world: np.ndarray, walls: list[Wall], eye: np.ndarray, agree: float = 1.10) -> dict | None:
+# A point within this ratio of the nearest wall face along its line of sight, either way, lies on that wall.
+WALL_AGREE = 1.10
+
+
+def wall_agreement(world: np.ndarray, walls: list[Wall], eye: np.ndarray, agree: float = WALL_AGREE) -> dict | None:
     """How well the walls stand where the photo's wall pixels are, measured along each line of sight.
 
     `world` are the depth map's points for the pixels the photo shows as wall.
@@ -201,7 +233,23 @@ def wall_agreement(world: np.ndarray, walls: list[Wall], eye: np.ndarray, agree:
     """
     if not len(world):
         return None
-    # Distance to the nearest wall crossing, as a multiple of the distance to the point.
+    nearest = nearest_wall(world, walls, eye)
+    missed = ~np.isfinite(nearest)
+    near = ~missed & (nearest < 1 / agree)
+    far = ~missed & (nearest > agree)
+    return {
+        "agree": round(float((~missed & ~near & ~far).mean()), 3),
+        "too_near": round(float(near.mean()), 3),
+        "too_far": round(float(far.mean()), 3),
+        "missed": round(float(missed.mean()), 3),
+        "points": int(len(world)),
+    }
+
+
+def nearest_wall(world: np.ndarray, walls: list[Wall], eye: np.ndarray) -> np.ndarray:
+    """For each point, the nearest wall face its line of sight from `eye` crosses (outside the wall's openings), as a
+    multiple of the distance to the point: 1 on the wall, over 1 when the point stands in front of it, inf when the
+    line of sight meets no wall."""
     nearest = np.full(len(world), np.inf)
     for wall in walls:
         corner, along, normal, height = wall
@@ -214,13 +262,4 @@ def wall_agreement(world: np.ndarray, walls: list[Wall], eye: np.ndarray, agree:
         on_face = (towards < 0) & (share > 0) & (across >= 0) & (across <= 1) & (hit[:, 2] >= 0) & (hit[:, 2] <= height)
         on_face &= ~through_openings(wall, across, hit[:, 2])
         nearest = np.where(on_face, np.minimum(nearest, share), nearest)
-    missed = ~np.isfinite(nearest)
-    near = ~missed & (nearest < 1 / agree)
-    far = ~missed & (nearest > agree)
-    return {
-        "agree": round(float((~missed & ~near & ~far).mean()), 3),
-        "too_near": round(float(near.mean()), 3),
-        "too_far": round(float(far.mean()), 3),
-        "missed": round(float(missed.mean()), 3),
-        "points": int(len(world)),
-    }
+    return nearest

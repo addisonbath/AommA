@@ -21,6 +21,10 @@ Measures, each a share of the reference's pixels of that kind:
   a wall or floor mask over furniture.
 - `shell_missed`: of the reference's shell, the share the run leaves `unknown`.
 - `items_on_shell`: of the reference's shell, the share the run gives to an item (flat things; not a fault by itself).
+- `wall_depth`: where the run's walls stand. Of the reference's wall pixels, the share where the nearest wall face the
+  run built, seen along the run's own line of sight through that pixel, lies within `WALL_DEPTH_AGREE` of the LiDAR's
+  depth there; overall and per reference wall. The labels can be right while the wall is a room too far (KitchenScan
+  008's right wall, built on the next room's wall); MoGe can't say so, the shell being built from it.
 - `fixtures`: of the reference's fixtures, the shares the run calls built-in, shell, item and unknown; appliances may be
   built-in or item, both right.
 Each share carries how many pixels it is of; under `MIN_PIXELS` it is left out (None). `verdict` holds each of gate 1's
@@ -35,9 +39,13 @@ import numpy as np
 from PIL import Image
 from scipy.ndimage import maximum_filter, minimum_filter
 
-from aomma.capture import REFS
+from aomma.capture import REFS, Scan
+from aomma.layout import SceneLayout
 from aomma.refshell import APPLIANCE, CEILING, FIXTURE, FLOOR, IN_FRONT, OPENING_BASE, UNSCORED, UNSURE, WALL_BASE
 from aomma.scancheck import pose_failures
+from aomma.stages.room import sight_face
+from aomma.stages.proxy import Proxy
+from aomma.stages.shell import wall_agreement
 
 # A reference wall another run wall takes this share of is split between them.
 SPLIT_SHARE = 0.2
@@ -54,8 +62,18 @@ BARS = {
     # no floor is in view). The other 15 shots are at 0.23% or less.
     "false_floor": 0.005,
     "shell_on_things": 0.02,  # at most, where the reference has `SHELL_ON_THINGS_MIN` pixels in front
+    # At least: the share of the reference's wall pixels the run's walls stand at. The shell's own check on MoGe's depth
+    # puts every base shot but KitchenScan 008 (28%) at 70% or more.
+    "wall_depth": 0.70,
+}
+# Gate 1b, the built-ins, judged apart from the shell's surfaces: a cabinet run or a built-in appliance is an object in
+# front of the walls, and its reference (RoomPlan's fixture boxes) is the only part of this one gate 1 does not rest on.
+# A wall built on a cabinet face still costs gate 1, through wall IoU.
+BUILTIN_BARS = {
     "fixtures_builtin": 0.80,  # at least
 }
+# A wall stands at the LiDAR's depth within this ratio either way: the shell's own check's tolerance.
+WALL_DEPTH_AGREE = 1.10
 SHELL_ON_THINGS_MIN = 500
 
 SHELL = ("floor", "wall", "ceiling", "opening")
@@ -142,6 +160,8 @@ def judge(run_dir: Path, refs: Path = REFS) -> dict:
         owners.setdefault(best, []).append(f"wall_{int(wall_code) - WALL_BASE}")
     fixture = ref_class == "fixture"
     appliance = ref_class == "appliance"
+    depth_scored = scored & (ref_class == "wall")
+    wall_depth = _wall_depth(run_dir, run, code, depth_scored, refs)
     _save_pictures(run_dir, code, ref_class, run_class, scored)
     return {
         "scan": scan, "shot": shot,
@@ -149,6 +169,7 @@ def judge(run_dir: Path, refs: Path = REFS) -> dict:
         "iou": iou,
         "walls": walls,
         "merged": {rid: refs_ for rid, refs_ in owners.items() if len(refs_) > 1},
+        "wall_depth": wall_depth,
         "shell_on_things": share(ref_class == "in_front", run_shell),
         "shell_missed": share(ref_shell, run_class == "unknown"),
         "items_on_shell": share(ref_shell, run_class == "item"),
@@ -161,6 +182,45 @@ def judge(run_dir: Path, refs: Path = REFS) -> dict:
             "unknown": share(appliance, run_class == "unknown"),
         },
     }
+
+
+def _wall_depth(run_dir: Path, run: dict, code: np.ndarray, wall: np.ndarray, refs: Path) -> dict | None:
+    """Where the run's walls stand against the LiDAR, at the reference's wall pixels `wall` (see `wall_depth` above).
+
+    Each pixel's LiDAR depth is laid along the run's line of sight through it (its camera, the photo's grid) and
+    `wall_agreement` asks whether the nearest wall face crossed lies within `WALL_DEPTH_AGREE` of it. The run's scale
+    counts: a wall at MoGe's depth with the depth too far is too far. A run that built no wall where the reference has
+    one scores 0, every pixel missed (KitchenScan 011's shell fitted none, its labels still wall). None only when the
+    shell has not run.
+    """
+    if not (run_dir / "walls.json").exists() or not (run_dir / "layout.json").exists():
+        return None
+    camera = SceneLayout.model_validate_json((run_dir / "layout.json").read_text()).camera
+    eye = camera.matrix[:3, 3]
+    faces = [sight_face(Proxy(**w), eye) for w in json.loads((run_dir / "walls.json").read_text())]
+    scan = Scan(Path(run["scan"]))
+    view = next(v for v in scan.shots if v.name == run["shot"])
+    depth, _ = scan.depth(view)
+    rows, cols = np.nonzero(wall & np.isfinite(depth) & (depth > 0))
+    if len(rows) < MIN_PIXELS:
+        return {"share": None, "of": int(len(rows)), "walls": {}}
+    if not faces:
+        return {"share": 0.0, "of": int(len(rows)), "too_near": 0.0, "too_far": 0.0, "missed": 1.0,
+                "walls": {f"wall_{int(c) - WALL_BASE}": 0.0 for c in np.unique(code[rows, cols]) if (code[rows, cols] == c).sum() >= MIN_PIXELS}}
+    height, width = depth.shape
+    x = ((cols + 0.5) * camera.width / width - camera.width / 2) / camera.focal_px
+    y = -((rows + 0.5) * camera.height / height - camera.height / 2) / camera.focal_px
+    d = depth[rows, cols]
+    # Camera axes look down -Z: a point at z-depth d along the pixel's ray.
+    world = (np.stack([x * d, y * d, -d], -1) @ camera.matrix[:3, :3].T) + eye
+    overall = wall_agreement(world, faces, eye, WALL_DEPTH_AGREE)
+    per_wall = {}
+    for wall_code in np.unique(code[rows, cols]):
+        mine = code[rows, cols] == wall_code
+        if mine.sum() >= MIN_PIXELS:
+            per_wall[f"wall_{int(wall_code) - WALL_BASE}"] = wall_agreement(world[mine], faces, eye, WALL_DEPTH_AGREE)
+    return {"share": overall["agree"], "of": overall["points"], "too_near": overall["too_near"], "too_far": overall["too_far"],
+            "missed": overall["missed"], "walls": {k: v["agree"] for k, v in per_wall.items()}}
 
 
 def _save_pictures(run_dir: Path, code: np.ndarray, ref_class: np.ndarray, run_class: np.ndarray, scored: np.ndarray) -> None:
@@ -196,7 +256,8 @@ def verdict(r: dict) -> dict:
         "false_ceiling": (iou.get("ceiling", {}).get("false", 0.0), "<="),
         "false_floor": (iou.get("floor", {}).get("false", 0.0), "<="),
         "shell_on_things": (r["shell_on_things"]["share"] if r["shell_on_things"]["of"] >= SHELL_ON_THINGS_MIN else None, "<="),
-        "fixtures_builtin": (r["fixtures"]["builtin"]["share"], ">="),
+        # Judged by an older version, a run has none (None: not a failure).
+        "wall_depth": ((r.get("wall_depth") or {}).get("share"), ">="),
     }
     found = {}
     for name, (value, way) in checks.items():
@@ -205,9 +266,19 @@ def verdict(r: dict) -> dict:
     return {"checks": found, "ok": all(c["ok"] is not False for c in found.values())}
 
 
+def builtins_verdict(r: dict) -> dict:
+    """Gate 1b's bar against one run's measures: of the reference's fixtures, the share the run calls built-in
+    (appliances may be built-in or item); None where the shot shows too few fixture pixels to say."""
+    value = r["fixtures"]["builtin"]["share"]
+    ok = None if value is None else value >= BUILTIN_BARS["fixtures_builtin"]
+    return {"checks": {"fixtures_builtin": {"value": value, "bar": BUILTIN_BARS["fixtures_builtin"], "ok": ok}},
+            "ok": ok is not False}
+
+
 def judge_run(run_dir: Path, refs: Path = REFS) -> dict:
     result = judge(run_dir, refs)
     result["verdict"] = verdict(result)
+    result["builtins_verdict"] = builtins_verdict(result)
     # Gate 0: the reference is drawn by the shot's pose, so where the pose is off the measures are not to be trusted.
     run = json.loads((run_dir / "run.json").read_text())
     if why := pose_failures(Path(run["scan"]).name, refs).get(run["shot"]):
@@ -226,8 +297,15 @@ def describe(run_dir: Path, r: dict) -> str:
     f = r["fixtures"]
     failed = [f"{k} {v['value']:.3f} (bar {v['bar']})" for k, v in r["verdict"]["checks"].items() if v["ok"] is False]
     head = "PASS" if r["verdict"]["ok"] else "FAIL: " + ", ".join(failed)
+    b = r.get("builtins_verdict") or builtins_verdict(r)
+    head += "; gate 1b (built-ins) " + ("PASS" if b["ok"] else f"FAIL: fixtures_builtin {b['checks']['fixtures_builtin']['value']:.3f} "
+                                       f"(bar {BUILTIN_BARS['fixtures_builtin']})")
     if "pose_off" in r:
         head += f" (pose off, not to be trusted: {r['pose_off']})"
     return (f"{run_dir.name}: {head}\n  IoU {iou}\n  walls {walls}{merged}\n"
-            f"  shell on things {pct(r['shell_on_things'])}, shell missed {pct(r['shell_missed'])}, items on shell {pct(r['items_on_shell'])}\n"
+            + (f"  walls at the LiDAR's depth {pct(r['wall_depth'])} (wall nearer {100 * r['wall_depth']['too_near']:.0f}%, "
+               f"farther {100 * r['wall_depth']['too_far']:.0f}%, none {100 * r['wall_depth']['missed']:.0f}%)"
+               + (": " + ", ".join(f"{k} {v:.2f}" for k, v in r["wall_depth"]["walls"].items()) if r["wall_depth"]["walls"] else "") + "\n"
+               if (r.get("wall_depth") or {}).get("share") is not None else "")
+            + f"  shell on things {pct(r['shell_on_things'])}, shell missed {pct(r['shell_missed'])}, items on shell {pct(r['items_on_shell'])}\n"
             f"  fixtures: built-in {pct(f['builtin'])}, shell {pct(f['shell'])}, item {pct(f['item'])}, unknown {pct(f['unknown'])}")
