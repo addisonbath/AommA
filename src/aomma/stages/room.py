@@ -325,14 +325,16 @@ def seen_through(walls: list[Proxy], points_world: np.ndarray, camera: Camera, w
             seen &= ~((across >= sides[0]) & (across <= sides[1]) & (hit[:, 2] >= opening.bottom) & (hit[:, 2] <= opening.top))
         regions, count = ndimage.label(seen.reshape(height, width))
         sizes = np.bincount(regions.ravel(), minlength=count + 1)
+        if smooth is not None:
+            # The photo's smooth regions on the wall's face: the same for every region seen through it.
+            on_face = valid & (np.abs(behind) < _ON_FACE_M) & (across >= 0) & (across <= length)
+            face_regions = np.setdiff1d(np.unique(smooth[on_face]), [0])
         spans = []
         for label in range(1, count + 1):
             if sizes[label] < _END_MIN_POINTS:
                 continue
             mine = regions.ravel() == label
             if smooth is not None:
-                on_face = valid & (np.abs(behind) < _ON_FACE_M) & (across >= 0) & (across <= length)
-                face_regions = np.setdiff1d(np.unique(smooth[on_face]), [0])
                 plain = mine & (smooth > 0)
                 if plain.any() and np.isin(smooth[plain], face_regions).mean() > _SAME_SURFACE_SHARE:
                     continue

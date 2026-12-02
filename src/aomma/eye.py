@@ -47,6 +47,10 @@ _ROUND_PICTURES = (("render.png", "boxes.png"), ("labels.png",))
 _LONGEST_SIDE = 1600
 # The dashboard asks every few seconds and a remote round's pictures take a minute to fetch: one sync at a time.
 _SYNCING = threading.Lock()
+# A round whose item could not be made (its pictures not fetched, the other machine offline) is tried again only after
+# this long; each try may wait on ssh and rsync, and the dashboard polls every few seconds.
+_RETRY_S = 600
+_FAILED: dict[str, float] = {}
 
 
 def _slug(text: str) -> str:
@@ -253,10 +257,14 @@ def _sync_rounds(root: Path, lab_dir: Path) -> None:
         if isinstance(eye_spec, dict) and eye_spec.get("review") is False:
             continue
         if (state.get("finished") or 0) > since and str(state.get("outcome", "")).startswith("done"):
+            if time.time() - _FAILED.get(str(path.parent), 0) < _RETRY_S:
+                continue
             try:
                 from_round(root, path.parent)
+                _FAILED.pop(str(path.parent), None)
             except (OSError, ValueError, KeyError, RuntimeError, SystemExit) as error:
-                print(f"eye: no review item for {path.parent}: {error!r}")
+                _FAILED[str(path.parent)] = time.time()
+                print(f"eye: no review item for {path.parent} (tried again in {_RETRY_S // 60} min): {error!r}")
 
 
 def items(root: Path) -> list[dict]:

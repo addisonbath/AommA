@@ -75,10 +75,10 @@ def to_send(days: float, record: dict[str, float], now: float | None = None,
     for folder in runs_dir.iterdir():
         if folder.is_symlink() or not folder.is_dir() or folder.name.startswith(".") or folder.name == "archive":
             continue
-        # A run is written once, so its own folder's time is enough to leave it out without walking it: older than
-        # `days`, or not changed since it was sent. A round's own copy catches anything this misses.
-        own = folder.stat().st_mtime
-        if own < now - days * 86400 or own <= record.get(str(folder), 0):
+        # The folder's own time is when it was made (it changes only as entries are added or removed directly in it),
+        # enough to leave out a run older than `days` without walking it. Whether it changed since it was sent needs
+        # the walk: a stage run again (shell, labels) rewrites files in place and leaves the folder's time as it was.
+        if folder.stat().st_mtime < now - days * 86400:
             continue
         newest = _newest_mtime(folder)
         if newest < now - days * 86400 or newest > now - SETTLE_S:

@@ -241,7 +241,8 @@ def confirm(run_dir: Path, photo: Image.Image, world: np.ndarray, eye: np.ndarra
     rejected = np.zeros(size, bool)
     added: dict[str, np.ndarray] = {}
     report = []
-    for n, (part, mask) in enumerate(pieces(survey_wall, which >= 0), start=1):
+    found = pieces(survey_wall, which >= 0)
+    for n, (part, mask) in enumerate(found, start=1):
         key = _key(mask)
         if key in earlier:
             reply = {k: earlier[key][k] for k in ("answer", "what")}
@@ -276,7 +277,7 @@ def confirm(run_dir: Path, photo: Image.Image, world: np.ndarray, eye: np.ndarra
         "rejected_share": round(float(rejected.mean()), 4),
         "added": {oid: round(float(m.mean()), 4) for oid, m in added.items()},
     }, indent=2))
-    _picture(photo, report, pieces(survey_wall, which >= 0)).save(run_dir / "debug" / "wall_confirm.jpg", quality=85)
+    _picture(photo, report, found).save(run_dir / "debug" / "wall_confirm.jpg", quality=85)
     return edited
 
 

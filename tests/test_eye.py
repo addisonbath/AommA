@@ -96,3 +96,24 @@ def test_notes_on_pictures_say_which_shot_and_picture(tmp_path):
     record = eye.judge(root, item, "fail", "", {file: " arch still solid on the left ", "not-a-picture.jpg": "x", "00-09.jpg": ""})
     assert record["pictures"] == [{"file": file, "shot": "KitchenScan 008 · base", "picture": "with: render",
                                    "note": "arch still solid on the left"}]
+
+
+def test_a_round_whose_item_fails_is_not_tried_on_every_poll(tmp_path, monkeypatch):
+    root, lab = tmp_path / "eye", tmp_path / "lab"
+    lab.mkdir()
+    eye.sync_rounds(root, lab)
+    _round(lab, "unfetched", finished=time.time() + 5)
+    tries = []
+
+    def failing(root, folder):
+        tries.append(folder)
+        raise RuntimeError("jai offline")
+
+    monkeypatch.setattr(eye, "from_round", failing)
+    monkeypatch.setattr(eye, "_FAILED", {})
+    eye.sync_rounds(root, lab)
+    eye.sync_rounds(root, lab)
+    assert len(tries) == 1
+    monkeypatch.setattr(eye, "_FAILED", {k: v - eye._RETRY_S for k, v in eye._FAILED.items()})
+    eye.sync_rounds(root, lab)
+    assert len(tries) == 2

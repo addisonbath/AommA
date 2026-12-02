@@ -61,3 +61,13 @@ def test_gives_way_to_a_round_copying_its_inputs(tmp_path, monkeypatch):
     assert mirror._round_copying() is None
     note.write_text(json.dumps({"host": "jai", "phase": "copying its inputs"}))
     assert mirror._round_copying() == "lab/r"
+
+
+def test_sends_again_a_run_rebuilt_in_place(runs):
+    folder = _run(runs, "rebuilt", 3 * 3600)
+    record = dict(mirror.to_send(14, {}))
+    # A stage run again rewrites a file in place: the folder's own time stays as it was.
+    when = time.time() - 3600
+    os.utime(folder / "run.json", (when, when))
+    os.utime(folder, (time.time() - 3 * 3600,) * 2)
+    assert [p for p, _ in mirror.to_send(14, record)] == ["runs/rebuilt"]
