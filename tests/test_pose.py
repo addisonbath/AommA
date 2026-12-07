@@ -310,7 +310,6 @@ def test_a_floating_model_is_reseated_on_the_floor_by_dropping_or_stretching_it(
 
     rng = np.random.default_rng(0)
     box = rng.random((4000, 3)) * (0.6, 0.4, 1.0) - (0.3, 0.2, 0.0)  # 1 m tall, pivot bottom-centre
-    turned = matrix_from_euler_xyz_deg((0.0, 0.0, 30.0))
     floating = Pose(id="desk", translate=(1.0, 2.0, 0.3), rotate_xyz_deg=(0.0, 0.0, 30.0), scale=0.8, iou=0.8, color_error=0.1)
     before = placed_points(floating, box)
     assert np.isclose(before[:, 2].min(), 0.3, atol=0.01)

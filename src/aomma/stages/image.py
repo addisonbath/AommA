@@ -1,6 +1,7 @@
 """Prepare the input photo: upright working copy plus camera intrinsics."""
 
 import io
+import json
 import math
 from pathlib import Path
 
@@ -61,3 +62,17 @@ def to_jpeg(image: Image.Image) -> bytes:
     buffer = io.BytesIO()
     image.save(buffer, format="JPEG", quality=85)
     return buffer.getvalue()
+
+
+def full_photo(run_dir: Path, image: Image.Image) -> Image.Image:
+    """The run's photo at full size (`photo.jpg`), or `image` for a run made from a plain photo, which has none.
+
+    A capture run (its run.json names a scan) always has one: missing, it is an error, not a fall back to the working
+    copy, which once quietly cost 18 points of small-item recall on every fresh run."""
+    path = run_dir / "photo.jpg"
+    if path.exists():
+        return Image.open(path)
+    run = run_dir / "run.json"
+    if run.exists() and "scan" in json.loads(run.read_text()):
+        raise FileNotFoundError(f"{path} is missing: a capture run is read from its full-size photo")
+    return image

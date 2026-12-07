@@ -53,6 +53,12 @@ MIN_SURFACE_POINTS = 200
 _MEASURED_FACING = 0.25
 # The fewest pixels two views must share for a comparison.
 _MIN_SHARED = 200
+# A shot's point this far behind the reference's own LiDAR (as a ratio of depth) is hidden from that view by something
+# nearer, so says nothing about the pose. Counting such points flagged well-posed reference shots: KitchenNew's 003
+# lay 1.8 cm from view 005, but 99% of its points drawn into view 001 sat behind the island, and the median over views
+# read 77 cm (x2.16). Leaving them out moved no shot on five scans from pass to fail, and kept every shot judged off
+# by 5-8 cm on visible points (BedroomScan 009, KitchenScan 004, 007, 011) off.
+_HIDDEN_RATIO = 1.1
 
 
 def _surfaces(room: dict) -> list[dict]:
@@ -173,19 +179,29 @@ def _zbuffer(view: View, depth_size: tuple[int, int], points: np.ndarray) -> np.
     return zb
 
 
+def shared(zb: np.ndarray, lidar: np.ndarray, conf: np.ndarray) -> tuple[np.ndarray, int]:
+    """The pixels where a reference view's sure LiDAR and the shot's drawn points can be compared, and how many were
+    left out as hidden: points well behind what the view sees (`_HIDDEN_RATIO`) are not visible from it."""
+    both = np.isfinite(zb) & (conf == 2) & (lidar > 0)
+    hidden = both & (zb > _HIDDEN_RATIO * np.where(lidar > 0, lidar, np.inf))
+    return both & ~hidden, int(hidden.sum())
+
+
 def against_references(scan: Scan, shot: View, points: np.ndarray, references: list[View]) -> dict:
-    """The shot's LiDAR at each reference view against that view's own: the medians over the views that share enough."""
+    """The shot's LiDAR at each reference view against that view's own, on the points the view could see: the medians
+    over the views that share enough."""
     found = []
     for ref in references:
         if ref.name == shot.name:
             continue
         lidar, conf = scan.depth(ref)
         zb = _zbuffer(ref, ref.depth_size, points)
-        both = np.isfinite(zb) & (conf == 2) & (lidar > 0)
+        both, hidden = shared(zb, lidar, conf)
         if both.sum() < _MIN_SHARED:
             continue
         ratio = zb[both] / lidar[both]
-        found.append({"view": ref.name, "pixels": int(both.sum()), "ratio": round(float(np.median(ratio)), 4),
+        found.append({"view": ref.name, "pixels": int(both.sum()), "hidden": hidden,
+                      "ratio": round(float(np.median(ratio)), 4),
                       "error_m": round(float(np.median(np.abs(zb[both] - lidar[both]))), 4)})
     if not found:
         return {"views": [], "ratio": None, "error_m": None}

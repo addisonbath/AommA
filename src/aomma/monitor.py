@@ -1,6 +1,7 @@
 """Live view of ComfyUI jobs: what is queued, which node is running, step progress."""
 
 import json
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -10,6 +11,65 @@ from websockets.exceptions import ConnectionClosed
 from websockets.sync.client import connect
 
 from aomma.backends.comfy import CLIENT_ID, read_job_labels
+
+
+# Other machines' job logs are copied at most this often: the dashboard asks for labels every 2 seconds per server.
+PULL_EVERY_S = 30
+_pulled = {"at": 0.0}
+_pull_lock = threading.Lock()
+
+
+def _copy_path(job_log: Path, machine: str) -> Path:
+    return job_log.with_name(f"{job_log.stem}.{machine}{job_log.suffix}")
+
+
+def _pull_remote_logs(job_log: Path) -> None:
+    """Copy each other machine's job log beside this one's, as `<stem>.<machine>.jsonl`, at most every PULL_EVERY_S."""
+    from aomma import remote
+
+    with _pull_lock:
+        if time.monotonic() - _pulled["at"] < PULL_EVERY_S:
+            return
+        _pulled["at"] = time.monotonic()
+        for name, machine in remote.hosts().items():
+            try:
+                remote.rsync(remote.there({"name": name, **machine}, job_log), str(_copy_path(job_log, name)))
+            except Exception:
+                pass  # unreachable or no log yet: keep the last copy
+
+
+def _read_lenient(path: Path) -> dict[str, str]:
+    """Like read_job_labels, but skips lines it cannot read: a copy can end partway through a line being written."""
+    labels = {}
+    if path.exists():
+        for line in path.read_text().splitlines():
+            try:
+                entry = json.loads(line)
+                labels[entry["id"]] = entry["label"]
+            except (ValueError, KeyError, TypeError):
+                continue
+    return labels
+
+
+def shown_labels(job_log: Path) -> dict[str, str]:
+    """Job labels for display only: this machine's log plus copies of the other machines' logs.
+
+    Rounds on another machine submit there and log there, so without the copies the dashboard shows their jobs as
+    unlabelled. Never use this to decide anything (taking over or cancelling a job): those must see this machine's
+    own jobs only, which read_job_labels gives.
+    """
+    _pull_remote_logs(job_log)
+    labels = {}
+    for name in sorted(_remote_names()):
+        labels.update(_read_lenient(_copy_path(job_log, name)))
+    labels.update(read_job_labels(job_log))  # this machine's own entries win
+    return labels
+
+
+def _remote_names() -> list[str]:
+    from aomma import remote
+
+    return list(remote.hosts())
 
 
 def _elapsed(seconds: float) -> str:
@@ -34,7 +94,7 @@ def _describe(job: dict, labels: dict[str, str]) -> str:
 
 def snapshot(urls: list[str], job_log: Path) -> None:
     """Print the running and queued jobs on every server once."""
-    labels = read_job_labels(job_log)
+    labels = shown_labels(job_log)
     for url in urls:
         with httpx.Client(base_url=url.rstrip("/"), timeout=30) as http:
             jobs = _active_jobs(http)
@@ -65,7 +125,7 @@ def watch(url: str, job_log: Path) -> None:
         while True:
             if time.monotonic() - last_poll > 3:
                 last_poll = time.monotonic()
-                labels = read_job_labels(job_log)
+                labels = shown_labels(job_log)
                 jobs = _active_jobs(http)
                 for job in jobs:
                     if job["id"] not in known:

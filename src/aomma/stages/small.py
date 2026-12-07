@@ -25,8 +25,8 @@ import numpy as np
 from PIL import Image
 from pydantic import BaseModel
 
-from aomma.stages.image import to_jpeg
-from aomma.stages.inventory import Inventory, InventoryObject, draw_inventory, parse_inventory
+from aomma.stages.image import full_photo, to_jpeg
+from aomma.stages.inventory import Inventory, InventoryObject, ask_parsed, draw_inventory, parse_inventory
 from aomma.stages.segment import draw_masks, segment
 
 # Large items that hold things on or in them.
@@ -168,7 +168,7 @@ def _in_photo(obj: InventoryObject, box: tuple[int, int, int, int], size: tuple[
 def survey_small(run_dir: Path, vlm, ledger, comfy) -> SmallSurvey:
     """List and segment the small items of a run whose shell and large items are made."""
     image = Image.open(run_dir / "input.jpg").convert("RGB")
-    full = Image.open(run_dir / "photo.jpg").convert("RGB") if (run_dir / "photo.jpg").exists() else image
+    full = full_photo(run_dir, image).convert("RGB")
     size = image.size
     scale = full.size[0] / size[0]
     survey = json.loads((run_dir / "survey.json").read_text())
@@ -199,11 +199,9 @@ def survey_small(run_dir: Path, vlm, ledger, comfy) -> SmallSurvey:
         crop.thumbnail((CROP_MAX_PX, CROP_MAX_PX))
         prompt = PROMPT_SUPPORT.format(room_type=room_type, support=f'"{support.id}"', description=support.description,
                                        listed=_listed(known + result.objects))
-        ledger.check_budget()
-        text, usage = vlm.ask(to_jpeg(crop), prompt, _schema(False), label=f"small items on {support.id}")
-        ledger.record("small items", usage)
+        found, text = ask_parsed(vlm, to_jpeg(crop), prompt, _schema(False), lambda text: parse_small(text, support.id, taken),
+                                 f"small items on {support.id}", ledger, "small items")
         (run_dir / "debug" / "small" / f"{support.id}.txt").write_text(text)
-        found = parse_small(text, support.id, taken)
         result.found[support.id] = [o.id for o in found]
         print(f"on {support.id}: {', '.join(o.id for o in found) or '-'}", flush=True)
         if not found:
@@ -226,11 +224,9 @@ def survey_small(run_dir: Path, vlm, ledger, comfy) -> SmallSurvey:
 
     # The floor and the walls, over the whole photo.
     prompt = PROMPT_ROOM.format(room_type=room_type, listed=_listed(known + result.objects))
-    ledger.check_budget()
-    text, usage = vlm.ask(to_jpeg(image), prompt, _schema(True), label="small items on the floor and walls")
-    ledger.record("small items", usage)
+    found, text = ask_parsed(vlm, to_jpeg(image), prompt, _schema(True), lambda text: parse_small(text, None, taken),
+                             "small items on the floor and walls", ledger, "small items")
     (run_dir / "debug" / "small" / "room.txt").write_text(text)
-    found = parse_small(text, None, taken)
     result.found["room"] = [o.id for o in found]
     print(f"on the floor and walls: {', '.join(f'{o.id} ({o.on})' for o in found) or '-'}", flush=True)
     if found:

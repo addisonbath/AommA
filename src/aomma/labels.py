@@ -74,6 +74,9 @@ _LINE_SHARE = 0.01
 # How near its own surface a pixel must lie to be grown into: as near as this share of the claimant's own edge lies to
 # the plane through its inside ("most of them"; a statistic of the claimant's own spread, not a distance).
 _OWN_SPREAD_SHARE = 0.9
+# A wall's growth holds each point to as near its plane as all but the strays of its own inside lie (`_wall_grow`):
+# a statistic of its own noise, set high so a flat wall's own points are not left out as holes.
+_ALL_BUT_STRAYS_SHARE = 0.99
 # The least tolerance: on exactly flat depth (a rendered or synthetic map) a claimant's own edge lies off its plane by
 # rounding alone, which a pixel just past it may not match. A tenth of a millimetre is below any depth source's
 # precision, so it decides nothing on a real map.
@@ -145,6 +148,13 @@ def floor_seen(run_dir: Path) -> bool:
         return True
     found = json.loads(world.read_text())
     return found.get("floor_seen", not found.get("floor_by"))
+
+
+def floor_placed(run_dir: Path) -> bool:
+    """Whether the run's z = 0 is a floor (seen, or placed under the old rule) rather than only the frame's origin
+    (`stages.world.NO_FLOOR_OUT_OF_VIEW`): rules that stand things on the floor or measure height above it apply only then."""
+    world = run_dir / "world.json"
+    return not world.exists() or json.loads(world.read_text()).get("floor_placed", True)
 
 
 def _load(path: Path, size: tuple[int, int]) -> np.ndarray:
@@ -272,7 +282,33 @@ def resolve(masks: list[np.ndarray], ranks: list[int], points: np.ndarray,
     return labels, how, settled
 
 
-def grow(labels: np.ndarray, ranks: list[int], points: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+# An opening is a hole in its wall, not a surface: its blind or glass lies in the wall's plane, so grown it takes the
+# wall around it (KitchenScan 008: a window grew 10,699 px up over its wall, winning on rank). With this off, openings
+# keep to their masks and the wall grows there instead. Off until judged in a round.
+OPENINGS_DONT_GROW = False
+# A wall is one flat surface. With this on, a wall grows step by step along the plane its pixels show near each step
+# (never the plane through all of its pixels, which carried across the photo passes a surface square to it where they
+# cross), within its depth noise (how far its inside lies off its own local plane: its edge straddles whatever stands
+# against it, which gave a small wall by a hood a tolerance of 0.88 m), and only where the surface round a pixel lies
+# on that plane too, not just its point (KitchenScan 010: a cabinet's side, ~70 degrees off the wall, was taken by
+# two walls). Off until judged in a round.
+WALL_GROW_PLANAR = False
+# A built-in is a box, not a plane: it may grow round its corners, onto any face of its box. With this on, a built-in
+# the shell fitted a box to (`proxies.json`) grows onto the pixels lying on that box's surface, within how far its own
+# inside pixels lie from it. Built-ins with no box grow as before. Off until judged in a round.
+BUILTIN_GROW_BOX = False
+# What the shell's wall confirm called a thing (`masks/wall_confirm/rejected.png`) is decided not to be wall: growth
+# may give it to another claimant but not to a wall (KitchenScan 010: the cabinet side the confirm took out was grown
+# back into two walls). Off until judged in a round.
+REJECTED_NOT_WALL = False
+# A wall grows only where its own pixels lie near enough to show its surface there (the near window), never by a plane
+# carried in from further off: a wall's whole plane says nothing about whether the surface by a pixel is still the
+# wall (KitchenScan 010: 98% of the wall pixels judged by the whole plane were a cabinet's side). Off until judged.
+WALL_GROW_NEAR = False
+
+
+def grow(labels: np.ndarray, ranks: list[int], points: np.ndarray, off_walls: np.ndarray | None = None,
+         boxes: dict[int, np.ndarray] | None = None) -> tuple[np.ndarray, np.ndarray]:
     """Give unclaimed pixels (0) to a neighbouring claimant whose surface they lie on.
 
     For each claimant next to unclaimed pixels: its tolerance is how far `_OWN_SPREAD_SHARE` of its own edge pixels lie
@@ -280,7 +316,9 @@ def grow(labels: np.ndarray, ranks: list[int], points: np.ndarray) -> tuple[np.n
     well its surface carries on past its edge, measured on its own pixels. Every unclaimed pixel
     within that of the claimant's local plane is a candidate, and of those it takes the ones connected to it. A pixel
     two claimants reach goes to the one whose plane it lies nearer, then by `RANK` within `SAME_DEPTH_M`. Pixels with
-    no depth lie on no surface and are left. Returns the new labels and the mask of grown pixels.
+    no depth lie on no surface and are left. Walls grow by `_wall_grow` with `WALL_GROW_PLANAR`; a built-in with a box
+    in `boxes` (each pixel's distance off its box's surface) grows by it. `off_walls`: pixels no wall may grow into.
+    Returns the new labels and the mask of grown pixels.
     """
     known = np.isfinite(points).all(axis=-1)
     p = np.where(known[..., None], points, 0.0)
@@ -297,6 +335,9 @@ def grow(labels: np.ndarray, ranks: list[int], points: np.ndarray) -> tuple[np.n
     for value in np.unique(labels):
         if value == 0:
             continue
+        rank = ranks[value - 1]
+        if OPENINGS_DONT_GROW and rank == RANK["opening"]:
+            continue
         own = (labels == value) & known
         if own.sum() < _MIN_OWN:
             continue
@@ -305,22 +346,128 @@ def grow(labels: np.ndarray, ranks: list[int], points: np.ndarray) -> tuple[np.n
             continue
         # The unclaimed regions next to it: only their pixels can be reached.
         reach = np.isin(regions, np.unique(regions[touching])) & open_
-        tolerance = _tolerance(own, p, sizes)
-        if tolerance is None:
-            continue
+        if off_walls is not None and rank == RANK["wall"]:
+            reach &= ~off_walls
+            if not reach.any():
+                continue
         gap = np.full(labels.shape, np.inf)
-        gap[reach] = np.nan_to_num(_local_gap(own, p, reach, sizes), nan=np.inf)
+        if WALL_GROW_PLANAR and rank == RANK["wall"]:
+            found = _wall_grow(own, p, open_, reach, sizes)
+            if found is None:
+                continue
+            gap, tolerance = found
+        elif boxes is not None and value in boxes:
+            tolerance = _inside_box_spread(own, boxes[value], sizes)
+            if tolerance is None:
+                continue
+            gap[reach] = boxes[value][reach]
+        else:
+            tolerance = _tolerance(own, p, sizes)
+            if tolerance is None:
+                continue
+            near_only = WALL_GROW_NEAR and rank == RANK["wall"]
+            gap[reach] = np.nan_to_num(_local_gap(own, p, reach, sizes[:1] if near_only else sizes, whole=not near_only),
+                                       nan=np.inf)
         candidate = gap <= tolerance
         parts, _ = connected(candidate, four)
         joined = np.unique(parts[binary_dilation(labels == value, four) & candidate])
         taken = np.isin(parts, joined[joined > 0])
-        rank = ranks[value - 1]
         better = taken & ((gap + SAME_DEPTH_M <= best_gap) | ((gap < best_gap + SAME_DEPTH_M) & (rank > best_rank)))
         best[better], best_gap[better], best_rank[better] = value, gap[better], rank
     grown = best > 0
     out = labels.copy()
     out[grown] = best[grown]
     return out, grown
+
+
+def _inside(own: np.ndarray, sizes: list[int]) -> np.ndarray:
+    """A claimant's pixels a near window's half-width or more from its edge."""
+    four = np.array([[0, 1, 0], [1, 1, 1], [0, 1, 0]], bool)
+    return binary_erosion(own, four, iterations=sizes[0] // 2)
+
+
+def _wall_grow(own: np.ndarray, p: np.ndarray, open_: np.ndarray, reach: np.ndarray,
+               sizes: list[int]) -> tuple[np.ndarray, float] | None:
+    """A wall's growth (`WALL_GROW_PLANAR`): each pixel it may take, with how far its point lies off the wall's plane
+    (inf elsewhere), and the tolerance its points were held to; None where its inside is too small to tell. Its depth
+    noise is how far its inside lies off its own near plane.
+
+    The wall grows in steps. Each step judges the `reach` pixels next to what it holds against the plane its pixels
+    show in a window near them, so it follows its own surface however far that goes, and never a plane carried across
+    the photo. A pixel is taken when the unclaimed points round it in a near window lie, on average, within
+    `_OWN_SPREAD_SHARE` of the wall's noise of that plane, and its own point within `_ALL_BUT_STRAYS_SHARE` of it: a
+    surface turning away from the wall's (a cabinet's side meeting it) crosses its plane along a line, where single
+    points pass but the points round them do not. The point is held to nearly all of the noise, not most of it, or a
+    tenth of a flat wall's own points would be left out as holes."""
+    inside = _inside(own, sizes)
+    if inside.sum() < _MIN_OWN:
+        return None
+    noise = _local_gap(inside, p, inside, sizes[:1], whole=False)
+    noise = noise[np.isfinite(noise)]
+    if not len(noise):
+        return None
+    tolerance = max(float(np.quantile(noise, _OWN_SPREAD_SHARE)), _MIN_TOLERANCE_M)
+    point_tolerance = max(float(np.quantile(noise, _ALL_BUT_STRAYS_SHARE)), tolerance)
+    four = np.array([[0, 1, 0], [1, 1, 1], [0, 1, 0]], bool)
+    held = own.copy()
+    gaps = np.full(own.shape, np.inf)
+    while True:
+        frontier = reach & ~held & binary_dilation(held, four, iterations=sizes[-1] // 2)
+        if not frontier.any():
+            break
+        gap = np.full(own.shape, np.inf)
+        gap[frontier] = np.nan_to_num(_local_gap(held, p, frontier, sizes, whole=False), nan=np.inf)
+        finite = np.isfinite(gap)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            around = uniform_filter(np.where(finite, gap, 0.0), sizes[0]) / uniform_filter(finite.astype(float), sizes[0])
+        ok = (gap <= point_tolerance) & (around <= tolerance)
+        parts, _ = connected(ok, four)
+        joined = np.unique(parts[binary_dilation(held, four) & ok])
+        new = np.isin(parts, joined[joined > 0]) & ~held
+        if not new.any():
+            break
+        gaps[new] = gap[new]
+        held |= new
+    return gaps, point_tolerance
+
+
+def box_gaps(run_dir: Path, ids: list[str], kinds: list[str], points: np.ndarray) -> dict[int, np.ndarray]:
+    """For `BUILTIN_GROW_BOX`: each built-in the shell fitted a box to (`proxies.json`), by its label value, and each
+    pixel's distance off that box's surface in metres (inf where the pixel has no point). Points as `points.npy`
+    holds them; they are scaled and turned into the world frame as the shell does."""
+    from aomma.layout import SceneLayout
+    from aomma.stages.world import to_world
+
+    if not (run_dir / "proxies.json").exists() or not (run_dir / "layout.json").exists():
+        return {}
+    camera = SceneLayout.model_validate_json((run_dir / "layout.json").read_text()).camera
+    world = run_dir / "world.json"
+    scale = json.loads(world.read_text())["depth_scale"] if world.exists() else 1.0
+    pw = to_world(points * scale, camera.matrix)
+    found = {}
+    for box in json.loads((run_dir / "proxies.json").read_text()):
+        if box["id"] not in ids or kinds[ids.index(box["id"])] != "builtin":
+            continue
+        yaw = np.radians(box["yaw_deg"])
+        d = pw - np.array(box["translate"], np.float64)
+        half = np.array(box["size"], np.float64) / 2
+        local = np.stack([d[..., 0] * np.cos(yaw) + d[..., 1] * np.sin(yaw),
+                          -d[..., 0] * np.sin(yaw) + d[..., 1] * np.cos(yaw), d[..., 2] - half[2]], axis=-1)
+        q = np.abs(local) - half
+        outside = np.linalg.norm(np.maximum(q, 0.0), axis=-1)
+        within = np.minimum(q.max(axis=-1), 0.0)
+        gap = np.abs(outside + within)
+        found[ids.index(box["id"]) + 1] = np.where(np.isfinite(gap), gap, np.inf)
+    return found
+
+
+def _inside_box_spread(own: np.ndarray, gap: np.ndarray, sizes: list[int]) -> float | None:
+    """How far `_OWN_SPREAD_SHARE` of a built-in's inside pixels lie off its box's surface; None where too few."""
+    inside = _inside(own, sizes)
+    spread = gap[inside & np.isfinite(gap)]
+    if len(spread) < _MIN_OWN:
+        return None
+    return max(float(np.quantile(spread, _OWN_SPREAD_SHARE)), _MIN_TOLERANCE_M)
 
 
 def _tolerance(own: np.ndarray, p: np.ndarray, sizes: list[int]) -> float | None:
@@ -413,15 +560,16 @@ def relations(labels: np.ndarray, layers: np.ndarray, ids: list[str], on: dict[s
     return out
 
 
-def _local_gap(own: np.ndarray, p: np.ndarray, at: np.ndarray, sizes: list[int]) -> np.ndarray:
-    """At each pixel of `at`, how far its point lies off `own`'s plane: near windows first, then all of `own`.
+def _local_gap(own: np.ndarray, p: np.ndarray, at: np.ndarray, sizes: list[int], whole: bool = True) -> np.ndarray:
+    """At each pixel of `at`, how far its point lies off `own`'s plane: near windows first, then (with `whole`) all of
+    `own`; NaN where no window judges.
 
     A window whose own points lie along a line (a thin strip of the claimant at its edge) fixes no plane: it is passed
     over for a wider one, since growing carries the plane on further than settling an overlap does. Only all of
     `own` may stand as a line, as `_plane_gap` takes it."""
     here = p[at]
     gap = np.full(len(here), np.nan)
-    for size in sizes + [None]:
+    for size in sizes + ([None] if whole else []):
         todo = np.isnan(gap)
         if not todo.any():
             break
@@ -483,19 +631,91 @@ def _plane_gap(own: np.ndarray, p: np.ndarray, contested: np.ndarray, here: np.n
     return out
 
 
-def label_run(run_dir: Path) -> dict:
-    """Build the run's label map; returns its report (also in `labels.json`)."""
-    photo = Image.open(run_dir / "input.jpg").convert("RGB")
+# A pixel no mask claims and growth did not reach, whose point lies on a wall the shell built (and clearly off every
+# other), is that wall: the survey's masks follow the paint, and growth stops at a corner (KitchenScan 008's wall above
+# its left window, on the shell's wall but beside only a wall at the bay's other angle). Off until judged in a round.
+ON_BUILT_WALLS = False
+
+
+def on_built_walls(run_dir: Path, labels: np.ndarray, ids: list[str], kinds: list[str], masks: list[np.ndarray]) -> np.ndarray:
+    """The label each unclaimed pixel takes from the shell's built walls (0 where none): each fitted wall's survey wall is
+    the one whose mask holds most of the wall's own pixels, as the shell gives its foot and surface (`cli._save_wall_feet`)."""
+    from aomma.layout import SceneLayout
+    from aomma.stages.proxy import Proxy
+    from aomma.stages.room import wall_surface_offset, wall_surface_pixels
+    from aomma.stages.world import to_world
+
+    out = np.zeros(labels.shape, labels.dtype)
+    if not (run_dir / "walls.json").exists() or not (run_dir / "layout.json").exists():
+        return out
+    camera = SceneLayout.model_validate_json((run_dir / "layout.json").read_text()).camera
+    eye = camera.matrix[:3, 3]
+    points = np.load(run_dir / "points.npy").astype(np.float64)
+    world = run_dir / "world.json"
+    if world.exists():
+        points = points * json.loads(world.read_text())["depth_scale"]
+    points_world = to_world(points, camera.matrix)
+    walls = [Proxy(**w) for w in json.loads((run_dir / "walls.json").read_text())]
+    wall_ids = [i for i, k in enumerate(kinds) if k == "wall"]
+    if not walls or not wall_ids:
+        return out
+    wall_pixels = np.isin(labels, [i + 1 for i in wall_ids])
+    unclaimed = labels == 0
+    # The helpers measure a wall's surface from the allowed pixels that are its own, so the wall's pixels are allowed too.
+    allowed = unclaimed | wall_pixels
+    offsets = [np.where(unclaimed, wall_surface_offset(points_world, w, eye, allowed, wall_pixels), np.inf) for w in walls]
+    for n, wall in enumerate(walls):
+        own = wall_surface_pixels(points_world, wall, eye, wall_pixels, wall_pixels)
+        owner = max(wall_ids, key=lambda i: int((labels[own] == i + 1).sum()))
+        if not (labels[own] == owner + 1).any():
+            continue
+        others = np.min([o for j, o in enumerate(offsets) if j != n], axis=0) if len(walls) > 1 else np.inf
+        on = unclaimed & wall_surface_pixels(points_world, wall, eye, allowed, wall_pixels) & (offsets[n] + SAME_DEPTH_M <= others)
+        out[on & (out == 0)] = owner + 1
+    return out
+
+
+# The steps that change which label a pixel takes, in the order `build` applies them. Each may be left out
+# (`lab/grow_audit.py` labels a run with them switched on one after another, to see which step decides each pixel):
+# - `relook`: the relook's entries (`stages.relook`, marked `"relook": true` in their survey);
+# - `ends`: a survey wall the shell found to be a built-in's end panel is that built-in's;
+# - `rejected`, `added`: the wall confirm's rejections leave the walls, its added pieces join them;
+# - `foot`, `surface`: the shell's wall foot and wall surface pixels go to their walls;
+# - `grow`: unclaimed pixels grown into (and `ON_BUILT_WALLS`, when on).
+# The survey's masks and the settling of their overlaps (`resolve`) are always applied.
+STEPS = ("relook", "ends", "rejected", "added", "foot", "surface", "grow")
+
+
+def _relook_ids(run_dir: Path) -> set[str]:
+    out = set()
+    for name, key in (("survey.json", "built_ins"), ("survey.json", "walls"), ("survey.json", "openings"),
+                      ("large_survey.json", "objects"), ("small_survey.json", "objects")):
+        path = run_dir / name
+        if path.exists():
+            out |= {o["id"] for o in json.loads(path.read_text()).get(key, []) if o.get("relook")}
+    return out
+
+
+def build(run_dir: Path, steps: tuple[str, ...] = STEPS) -> dict:
+    """The run's label map with the given `STEPS` applied, nothing written: `labels`, `ids`, `kinds`, `masks`,
+    `settled`, `layers`, `grown`, `how`, `points`, `unknown_before` and `size`."""
+    photo = Image.open(run_dir / "input.jpg")
     size = photo.size
     found = classes(run_dir)
     if not found:
         raise SystemExit(f"{run_dir}: no masks")
+    if "relook" not in steps:
+        later = _relook_ids(run_dir)
+        found = {oid: v for oid, v in found.items() if oid not in later}
+    if "added" not in steps:
+        # A wall only the wall confirm named: its mask is the piece it added.
+        found = {oid: v for oid, v in found.items() if v[1].parent.name != "wall_confirm"}
     ids = list(found)
     masks = [_load(found[oid][1], size) for oid in ids]
     kinds = [found[oid][0] for oid in ids]
     # A survey wall the shell found to be a built-in's end panel (`room.built_in_ends`) is that built-in's.
     shell = run_dir / "shell.json"
-    ends = json.loads(shell.read_text()).get("built_in_ends", {}) if shell.exists() else {}
+    ends = json.loads(shell.read_text()).get("built_in_ends", {}) if shell.exists() and "ends" in steps else {}
     for oid, built_id in ends.items():
         if oid in ids and built_id in ids:
             masks[ids.index(built_id)] = masks[ids.index(built_id)] | masks[ids.index(oid)]
@@ -509,19 +729,21 @@ def label_run(run_dir: Path) -> dict:
         rejected = _load(confirmed / "rejected.png", size)
         for i, oid in enumerate(ids):
             if kinds[i] == "wall":
-                masks[i] = masks[i] & ~rejected
-                if (confirmed / f"added_{oid}.png").exists():
+                if "rejected" in steps:
+                    masks[i] = masks[i] & ~rejected
+                if "added" in steps and (confirmed / f"added_{oid}.png").exists():
                     masks[i] = masks[i] | _load(confirmed / f"added_{oid}.png", size)
     # A wall's mask stops at its baseboard (the segmenter takes the paint); the shell found the pixels at the wall's
     # foot from its surface and gives them back to the wall (`cli._save_wall_feet`).
     for i, oid in enumerate(ids):
         board = run_dir / "masks" / "wall_foot" / f"{oid}.png"
-        if kinds[i] == "wall" and board.exists():
+        if kinds[i] == "wall" and board.exists() and "foot" in steps:
             masks[i] = masks[i] | _load(board, size)
     # The survey's wall masks follow the paint; the shell found which wall each wall pixel lies on
     # (`cli._save_wall_feet`). A pixel on a fitted wall goes to that wall's survey wall, and leaves the others.
     surfaces = {i: _load(run_dir / "masks" / "wall_surface" / f"{oid}.png", size) for i, oid in enumerate(ids)
-                if kinds[i] == "wall" and (run_dir / "masks" / "wall_surface" / f"{oid}.png").exists()}
+                if kinds[i] == "wall" and (run_dir / "masks" / "wall_surface" / f"{oid}.png").exists()
+                and "surface" in steps}
     for i in (i for i, kind in enumerate(kinds) if kind == "wall" and surfaces):
         others = [s for j, s in surfaces.items() if j != i]
         if others:
@@ -540,8 +762,29 @@ def label_run(run_dir: Path) -> dict:
     layers = layer_map(masks, ranks, settled)
     how["layer"] += flat_items(labels, layers, settled, masks)
     unknown_before = float((labels == 0).mean())
-    labels, grown = grow(labels, ranks, points)
-    settled[grown] = SETTLED_GROWN
+    grown = np.zeros(labels.shape, bool)
+    if "grow" in steps:
+        rejected_px = confirmed / "rejected.png"
+        off_walls = _load(rejected_px, size) if REJECTED_NOT_WALL and rejected_px.exists() else None
+        boxes = box_gaps(run_dir, ids, kinds, points) if BUILTIN_GROW_BOX else None
+        labels, grown = grow(labels, ranks, points, off_walls, boxes)
+        settled[grown] = SETTLED_GROWN
+        if ON_BUILT_WALLS:
+            built = on_built_walls(run_dir, labels, ids, kinds, masks)
+            labels = np.where(built > 0, built, labels)
+            grown |= built > 0
+            settled[built > 0] = SETTLED_GROWN
+    return {"labels": labels, "ids": ids, "kinds": kinds, "masks": masks, "settled": settled, "layers": layers,
+            "grown": grown, "how": how, "points": points, "unknown_before": unknown_before, "size": size}
+
+
+def label_run(run_dir: Path) -> dict:
+    """Build the run's label map; returns its report (also in `labels.json`)."""
+    photo = Image.open(run_dir / "input.jpg").convert("RGB")
+    built = build(run_dir)
+    labels, ids, kinds, masks = built["labels"], built["ids"], built["kinds"], built["masks"]
+    settled, layers, grown, how, points = built["settled"], built["layers"], built["grown"], built["how"], built["points"]
+    unknown_before, size = built["unknown_before"], built["size"]
     total = labels.size
     claimed = np.stack(masks).sum(axis=0)
     shares = {}
@@ -596,10 +839,10 @@ def label_run(run_dir: Path) -> dict:
     return report
 
 
-def draw_labels(photo: Image.Image, labels: np.ndarray, kinds: list[str], contested: np.ndarray) -> Image.Image:
-    """Left: the photo tinted by class, `unknown` in magenta. Right: where masks overlapped, outlined in white."""
+def tint(photo: Image.Image, labels: np.ndarray, kinds: list[str]) -> np.ndarray:
+    """The photo tinted by class, `unknown` in magenta, black lines between labels (float RGB)."""
     base = np.asarray(photo).astype(np.float32)
-    lut = np.array([(255, 0, 255)] + [COLOURS[k] for k in kinds], np.float32)
+    lut = np.array([(255, 0, 255)] + [COLOURS.get(k, COLOURS["other"]) for k in kinds], np.float32)
     tint = lut[labels]
     left = base * 0.55 + tint * 0.45
     left[labels == 0] = base[labels == 0] * 0.3 + np.array([255, 0, 255]) * 0.7
@@ -608,6 +851,21 @@ def draw_labels(photo: Image.Image, labels: np.ndarray, kinds: list[str], contes
     edge[1:, :] |= labels[1:, :] != labels[:-1, :]
     edge[:, 1:] |= labels[:, 1:] != labels[:, :-1]
     left[edge] = 0
+    return left
+
+
+def tinted(run_dir: Path) -> Image.Image:
+    """A run's label map as a picture to look at: `labels.png` with its classes from `labels.json` over `input.jpg`."""
+    labels = np.asarray(Image.open(run_dir / "labels.png"))
+    kinds = {e["value"]: e["class"] for e in json.loads((run_dir / "labels.json").read_text())["labels"]}
+    photo = Image.open(run_dir / "input.jpg").convert("RGB").resize(labels.shape[::-1])
+    return Image.fromarray(tint(photo, labels, [kinds.get(v, "other") for v in range(1, 256)]).clip(0, 255).astype(np.uint8))
+
+
+def draw_labels(photo: Image.Image, labels: np.ndarray, kinds: list[str], contested: np.ndarray) -> Image.Image:
+    """Left: the photo tinted by class, `unknown` in magenta. Right: where masks overlapped, outlined in white."""
+    left = tint(photo, labels, kinds)
+    base = np.asarray(photo).astype(np.float32)
     right = base * 0.4
     right[contested] = 255
     return Image.fromarray(np.concatenate([left, right], axis=1).clip(0, 255).astype(np.uint8))

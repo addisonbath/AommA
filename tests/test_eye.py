@@ -16,6 +16,7 @@ def _picture(path, colour=(200, 10, 10)):
 def _round(lab, name, finished, outcome="done", shots=("20261126-202458-KitchenScan-008-photo",), compare="gate 1: 9 -> 10",
            plan=None):
     folder = lab / name
+    folder.mkdir(parents=True, exist_ok=True)
     for arm in ("with", "without"):
         for shot in shots:
             run = folder / arm / shot
@@ -71,6 +72,16 @@ def test_rounds_finished_after_the_queue_began_are_added_once(tmp_path):
     assert [p["label"] for p in group["pictures"]] == ["photo", "without: render", "with: render"]
 
 
+def test_a_round_that_made_no_runs_gets_no_item_unless_its_plan_asks(tmp_path):
+    root, lab = tmp_path / "eye", tmp_path / "lab"
+    lab.mkdir()
+    eye.sync_rounds(root, lab)
+    _round(lab, "refs-only", finished=time.time() + 5, shots=(), compare="")
+    _round(lab, "asked", finished=time.time() + 5, shots=(), compare="", plan={"eye": {"change": "x"}})
+    eye.sync_rounds(root, lab)
+    assert [item["id"] for item in eye.items(root)] == ["round-asked"]
+
+
 def test_a_round_item_says_the_change_and_puts_targets_first(tmp_path):
     shots = [f"{stamp}-{shot}-photo" for stamp in ("20261126-202458", "20261127-081339")
              for shot in ("KitchenScan-008", "OfficeScan-005", "BedroomScan-005")]
@@ -117,3 +128,58 @@ def test_a_round_whose_item_fails_is_not_tried_on_every_poll(tmp_path, monkeypat
     monkeypatch.setattr(eye, "_FAILED", {k: v - eye._RETRY_S for k, v in eye._FAILED.items()})
     eye.sync_rounds(root, lab)
     assert len(tries) == 2
+
+
+def test_a_round_shows_the_label_map_tinted_by_class(tmp_path):
+    import numpy as np
+
+    folder = _round(tmp_path / "lab", "r", 1.0, plan={"eye": {"pictures": ["labels.png"]}})
+    for arm in ("with", "without"):
+        run = folder / arm / "20261126-202458-KitchenScan-008-photo"
+        values = np.zeros((48, 64), np.uint8)
+        values[:, 32:] = 1
+        Image.fromarray(values).save(run / "labels.png")
+        (run / "labels.json").write_text(json.dumps({"labels": [{"value": 1, "id": "back_wall", "class": "wall"}]}))
+    eye.from_round(tmp_path / "eye", folder)
+    [item] = eye.items(tmp_path / "eye")
+    shown = [p["label"] for p in item["groups"][0]["pictures"]]
+    assert shown == ["photo", "without: labels_tinted", "with: labels_tinted"]
+    tinted = np.asarray(Image.open(folder / "with" / "20261126-202458-KitchenScan-008-photo" / "labels_tinted.jpg"))
+    assert tinted[24, 10, 2] > 100 and tinted[24, 10, 1] < 100   # unknown: magenta
+    assert tinted[24, 50, 2] > 90 and tinted[24, 50, 0] < 160     # wall: tinted blue over the red photo
+
+
+def test_a_tinted_label_map_older_than_its_labels_is_drawn_again(tmp_path):
+    """A copied run carries its source's labels_tinted.jpg; once the round relabels it, the picture must follow."""
+    import os
+
+    import numpy as np
+
+    run = tmp_path / "run"
+    run.mkdir()
+    Image.new("RGB", (64, 48), (200, 40, 40)).save(run / "input.jpg")
+    Image.fromarray(np.ones((48, 64), np.uint8)).save(run / "labels.png")
+    (run / "labels.json").write_text(json.dumps({"labels": [{"value": 1, "id": "back_wall", "class": "wall"}]}))
+    Image.new("RGB", (64, 48), (0, 0, 0)).save(run / "labels_tinted.jpg")
+    os.utime(run / "labels_tinted.jpg", (1.0, 1.0))
+    path = eye._picture_in(run, "labels_tinted.jpg")
+    assert np.asarray(Image.open(path))[24, 32].max() > 50   # redrawn, not the stale black picture
+    drawn = path.stat().st_mtime
+    assert eye._picture_in(run, "labels_tinted.jpg").stat().st_mtime == drawn   # up to date: left alone
+
+
+def test_shot_builds_named_first_lead_the_item_with_what_to_look_for(tmp_path):
+    shots = [f"{stamp}-{shot}-photo" for stamp in ("20261126-202458", "20261127-081339")
+             for shot in ("KitchenScan-008", "OfficeScan-005")]
+    compare = "== header\nbase  OfficeScan-005\n  walls 0.9 -> 0.8\ndraw1 KitchenScan-008\n  walls 0.5 -> 0.9\n"
+    folder = _round(tmp_path / "lab", "r", 1.0, shots=shots, compare=compare,
+                    plan={"eye": {"targets": ["KitchenScan-008"]}})
+    eye.from_round(tmp_path / "eye", folder, first=[
+        {"shot": "OfficeScan 005", "build": "draw1", "look": "the corner"},
+        {"shot": "OfficeScan-005", "build": "base", "look": "the poster wall"}])
+    [item] = eye.items(tmp_path / "eye")
+    groups = [(g["label"], g["role"]) for g in item["groups"]]
+    assert groups[:3] == [("OfficeScan 005 · draw1", "look first (1)"),
+                          ("OfficeScan 005 · base", "look first (2), changed: check nothing is worse"),
+                          ("KitchenScan 008 · base", "target")]
+    assert item["groups"][0]["note"].startswith("Look for: the corner")

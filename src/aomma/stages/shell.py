@@ -19,7 +19,7 @@ from pydantic import BaseModel
 from aomma.backends.vlm import VLM
 from aomma.ledger import Ledger
 from aomma.stages.image import to_jpeg
-from aomma.stages.inventory import InventoryObject, parse_inventory
+from aomma.stages.inventory import InventoryObject, ask_parsed, parse_inventory
 from aomma.stages.pose import Wall, through_openings
 from aomma.stages.proxy import Proxy
 
@@ -136,6 +136,8 @@ class Survey(BaseModel):
     openings: list[InventoryObject]
     # The kind of each built-in and opening (see `STANDARD_TOP_M`).
     kinds: dict[str, str] = {}
+    # Built-ins and openings the reply left a needed field out of: kept out, by id and what was missing.
+    incomplete: dict[str, list[str]] = {}
 
 
 def parse_survey(text: str) -> Survey:
@@ -145,7 +147,19 @@ def parse_survey(text: str) -> Survey:
         raise ValueError(f"no JSON in model reply: {text[:200]!r}")
     data = json.loads(match.group())
     walls = [{**wall, "size_m": [1.0, 0.05, 2.4], "on": "floor"} for wall in data.get("walls", [])]
-    lists = [walls, data.get("built_ins", []), data.get("openings", [])]
+    # The local model is not held to the schema, and now and then leaves a field out of one entry (a doorway with no
+    # size): that entry is kept out, not the whole survey failed, since a size made up here would be used as measured.
+    incomplete = {}
+    lists = [walls]
+    for name in ("built_ins", "openings"):
+        kept = []
+        for entry in data.get(name, []):
+            missing = [key for key in _ENTRY["required"] if key != "kind" and key not in entry]
+            if missing:
+                incomplete[str(entry.get("id", f"{name}_{len(incomplete)}"))] = missing
+            else:
+                kept.append(entry)
+        lists.append(kept)
     kinds = [str(entry.get("kind", "other")) for entry in lists[1] + lists[2]]
     plain = [{key: value for key, value in entry.items() if key != "kind"} for entry in sum(lists, [])]
     # One inventory parse over all of them, so an id is unique among all of them.
@@ -154,16 +168,13 @@ def parse_survey(text: str) -> Survey:
     return Survey(
         indoor=bool(data.get("indoor", True)), room_type=str(data.get("room_type", "")),
         walls=entries[: split[0]], built_ins=entries[split[0] : split[1]], openings=entries[split[1] :],
-        kinds={entry.id: kind for entry, kind in zip(entries[split[0] :], kinds)},
+        kinds={entry.id: kind for entry, kind in zip(entries[split[0] :], kinds)}, incomplete=incomplete,
     )
 
 
 def take_survey(image, vlm: VLM, ledger: Ledger) -> tuple[Survey, str]:
     """Return the parsed survey and the raw reply (kept for debugging)."""
-    ledger.check_budget()
-    text, usage = vlm.ask(to_jpeg(image), survey_prompt(), SCHEMA, label="survey")
-    ledger.record("survey", usage)
-    return parse_survey(text), text
+    return ask_parsed(vlm, to_jpeg(image), survey_prompt(), SCHEMA, parse_survey, "survey", ledger, "survey")
 
 
 def scale_from_heights(survey: Survey, proxies: list[Proxy], camera_height_m: float) -> tuple[float, list[str], str]:

@@ -44,6 +44,9 @@ _SINCE = "since.json"
 _READ = "read.json"
 # The pictures a round's run gets by default, the first of each pair that the run has.
 _ROUND_PICTURES = (("render.png", "boxes.png"), ("labels.png",))
+# What a review shows for labels.png, and what it is drawn from.
+_TINTED = "labels_tinted.jpg"
+_TINTED_FROM = ("labels.png", "labels.json", "input.jpg")
 _LONGEST_SIDE = 1600
 # The dashboard asks every few seconds and a remote round's pictures take a minute to fetch: one sync at a time.
 _SYNCING = threading.Lock()
@@ -155,12 +158,27 @@ def _fetch_pictures(folder: Path, names: list[str]) -> None:
     if not record.get("host") or not record.get("left_there"):
         return
     machine = remote.host(record["host"])
+    if _TINTED in names:
+        names = [*names, *_TINTED_FROM]
     # Each run's own files only (`<arm>/<run>/<name>`), not the same names deeper in its assets and debug folders.
     wanted = ["--include=/*/", *[f"--include=/*/{name}" for name in ["run.json", "input.jpg", "photo.jpg", *names]],
               "--exclude=*"]
     for path in record["left_there"]:
         Path(path).mkdir(parents=True, exist_ok=True)
         remote.rsync(*wanted, remote.there(machine, f"{path}/"), f"{path}/")
+
+
+def _picture_in(run: Path, name: str) -> Path | None:
+    """The run's picture by that name; the tinted label map is drawn from labels.png and labels.json if not there, or
+    drawn again if older than either (a copied run carries its source's picture, which no longer matches its labels)."""
+    path = run / name
+    sources = [run / f for f in _TINTED_FROM]
+    if name == _TINTED and all(f.is_file() for f in sources) and (
+            not path.is_file() or path.stat().st_mtime < max(f.stat().st_mtime for f in sources[:2])):
+        from aomma.labels import tinted
+
+        tinted(run).save(path, quality=88)
+    return path if path.is_file() else None
 
 
 def _first_paragraph(notes: str) -> str:
@@ -170,10 +188,11 @@ def _first_paragraph(notes: str) -> str:
 
 
 def from_round(root: Path, folder: Path, change: str = "", targets: list[str] | None = None, question: str = "",
-               pictures: list[str] | None = None) -> str:
+               pictures: list[str] | None = None, first: list[dict] | None = None) -> str:
     """An item for a finished round. It says what the change is (the plan's `[eye]` table, or the first paragraph of
     its notes), shows its target shots first, then the other shots compare.txt says changed, each with its numbers
-    without -> with; shots that did not change are left out."""
+    without -> with; shots that did not change are left out. `first` ([{"shot", "build", "look"}], or the plan's
+    `[eye] first`) puts those shot builds at the very top, in that order, each with what to look for."""
     state = json.loads((folder / "round.json").read_text())
     plan = state.get("plan", {})
     spec = plan.get("eye", {}) if isinstance(plan.get("eye"), dict) else {}
@@ -184,6 +203,8 @@ def from_round(root: Path, folder: Path, change: str = "", targets: list[str] | 
         f"On {', '.join(t.replace('-', ' ') for t in targets)}: does the change fix what it is meant to? "
         "On the other changed shots: is anything worse?" if targets else
         "Does the change look right where it changed something, and is anything worse?")
+    # The label map is shown coloured by class over the photo, never as raw values.
+    wanted = [tuple(_TINTED if name == "labels.png" else name for name in choices) for choices in wanted]
     _fetch_pictures(folder, [name for choices in wanted for name in choices])
     compare = (folder / "compare.txt").read_text() if (folder / "compare.txt").is_file() else ""
     changed = _changed(compare)
@@ -192,11 +213,15 @@ def from_round(root: Path, folder: Path, change: str = "", targets: list[str] | 
     def is_target(shot: str) -> bool:
         return any(t.replace(" ", "-") == shot for t in targets)
 
-    # Targets first, shot by shot; then the other shots that changed.
-    order = sorted(runs, key=lambda key: (not is_target(key[1]), not is_target(key[1]) and key not in changed, key[1], key[0]))
+    first = first if first is not None else spec.get("first", [])
+    looks = {(entry["build"], entry["shot"].replace(" ", "-")): entry.get("look", "") for entry in first}
+    rank = {key: i for i, key in enumerate(looks)}
+    # The shot builds named first, in their order; then targets, shot by shot; then the other shots that changed.
+    order = sorted(runs, key=lambda key: (rank.get(key, len(rank)), not is_target(key[1]),
+                                          not is_target(key[1]) and key not in changed, key[1], key[0]))
     groups, left_out = [], 0
     for key in order:
-        if changed and key not in changed and not is_target(key[1]):
+        if changed and key not in changed and not is_target(key[1]) and key not in looks:
             left_out += 1
             continue
         arms = runs[key]
@@ -207,11 +232,15 @@ def from_round(root: Path, folder: Path, change: str = "", targets: list[str] | 
             pictures.append({"label": "photo", "path": str(photo)})
         for arm, run in sorted(arms.items(), key=lambda a: (a[0] != "without", a[0])):
             for choices in wanted:
-                found = next((run / name for name in choices if (run / name).is_file()), None)
+                found = next((path for path in (_picture_in(run, name) for name in choices) if path), None)
                 if found:
                     pictures.append({"label": f"{arm}: {found.stem}", "path": str(found)})
         role = "target" if is_target(key[1]) else "changed: check nothing is worse" if key in changed else ""
+        if key in looks:
+            role = f"look first ({rank[key] + 1})" + (f", {role}" if role else "")
         note = "\n".join(changed.get(key, [])) or ("no numbers changed" if changed else "")
+        if looks.get(key):
+            note = f"Look for: {looks[key]}\n{note}"
         groups.append({"label": f"{key[1].replace('-', ' ')} · {key[0]}", "role": role, "note": note, "pictures": pictures})
     if left_out:
         change += f"\n\n{left_out} shot builds with no numbers changed are left out."
@@ -255,6 +284,10 @@ def _sync_rounds(root: Path, lab_dir: Path) -> None:
         # A round with nothing to look at (a trial that only writes a table) says so in its plan: `[eye] review = false`.
         eye_spec = (state.get("plan") or {}).get("eye")
         if isinstance(eye_spec, dict) and eye_spec.get("review") is False:
+            continue
+        # A round that made no runs (capture checks, references) has nothing to picture: its item came out empty.
+        # One whose plan has an `[eye]` table still gets its item.
+        if not isinstance(eye_spec, dict) and not _round_runs(path.parent):
             continue
         if (state.get("finished") or 0) > since and str(state.get("outcome", "")).startswith("done"):
             if time.time() - _FAILED.get(str(path.parent), 0) < _RETRY_S:

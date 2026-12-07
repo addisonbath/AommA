@@ -50,6 +50,20 @@ def test_pieces_split_where_depth_and_the_survey_agree_and_differ():
     assert parts == ["both", "depth_only", "survey_only"]
 
 
+def test_a_piece_crossing_from_one_depth_wall_to_another_is_split_in_two():
+    """A cabinet's side and the wall beside it, joined by a strip, one piece; given the depth wall each lies on, two."""
+    survey = np.zeros((100, 100), bool)
+    survey[:, 10:90] = True
+    depth = survey.copy()
+    which = np.full((100, 100), -1)
+    which[:, 10:40] = 1
+    which[:, 40:90] = 0
+    assert len(wallconfirm.pieces(survey, depth)) == 1
+    split = wallconfirm.pieces(survey, depth, which)
+    assert len(split) == 2
+    assert {int(np.unique(which[m])[0]) for _, m in split} == {0, 1}
+
+
 def test_a_piece_called_a_thing_leaves_the_walls_and_one_depth_proposed_joins_its_wall(tmp_path, monkeypatch):
     run = tmp_path / "run"
     (run / "debug").mkdir(parents=True)

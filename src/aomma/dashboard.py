@@ -27,8 +27,9 @@ from pxr import Sdf, UsdUtils
 from websockets.sync.client import connect
 
 from aomma import background, eye, rounds
-from aomma.backends.comfy import CLIENT_ID, read_job_labels
+from aomma.backends.comfy import CLIENT_ID
 from aomma.batch import live_batches
+from aomma.monitor import shown_labels
 from aomma.config import Config
 from aomma.jobqueue import JobQueue
 from aomma.models import pipeline_models
@@ -103,7 +104,7 @@ class JobTracker:
         http = httpx.Client(base_url=self.url, timeout=30)
         while True:
             try:
-                labels = read_job_labels(self.job_log)
+                labels = shown_labels(self.job_log)
                 jobs = http.get("/api/jobs", params={"limit": 15}).json()["jobs"]
                 # Node counts come from the queue, which carries each job's workflow.
                 queue = http.get("/queue").json()
@@ -785,6 +786,52 @@ def labels_detail(run_dir: Path) -> dict:
     }
 
 
+# Points sent per sighting to the Scene tab: enough to see a surface, few enough for a phone.
+_SCENE_POINTS = 2000
+
+
+def list_scenes(lab_dir: Path) -> list[dict]:
+    """Every built scene (`aomma scene`: `<round>/scene-<step>/<scan>/scene.json`, or `lab/scene/<scan>`), newest
+    round first, with its counts: the Scene tab's picker."""
+    found = []
+    paths = [*lab_dir.glob("*/scene-*/*/scene.json"), *lab_dir.glob("scene/*/scene.json")]
+    for path in sorted(paths, key=lambda p: str(p.relative_to(lab_dir)), reverse=True):
+        saved = _load(path)
+        if not saved or "items" not in saved:
+            continue
+        items = saved["items"]
+        folder = path.parent
+        found.append({
+            "path": str(folder.relative_to(lab_dir)),
+            "round": folder.parent.parent.name if folder.parent.name.startswith("scene-") else None,
+            "step": folder.parent.name.removeprefix("scene-") if folder.parent.name.startswith("scene-") else None,
+            "scan": saved["scan"],
+            "shots": list(saved["shots"]),
+            "left_out": saved.get("left_out", {}),
+            "items": len(items),
+            "many": sum(not i["one_view"] for i in items),
+            "no_box": sum(not i["box"] for i in items),
+        })
+    return found
+
+
+def scene_detail(folder: Path) -> dict:
+    """One scene for the Scene tab: its items, boxes and reports, and each sighting's points (world, +y up; a spread
+    sample of at most `_SCENE_POINTS`, in mm)."""
+    import numpy as np
+
+    saved = json.loads((folder / "scene.json").read_text())
+    points = {}
+    if (folder / "points.npz").is_file():
+        with np.load(folder / "points.npz") as stored:
+            for key in stored.files:
+                found = stored[key]
+                if len(found) > _SCENE_POINTS:
+                    found = found[np.linspace(0, len(found) - 1, _SCENE_POINTS).astype(int)]
+                points[key] = np.round(found * 1000).astype(int).ravel().tolist()
+    return {**saved, "points_mm": points}
+
+
 def serve(config: Config, job_log: Path, runs_dir: Path, hosts: list[str], port: int, lab_dir: Path | None = None) -> None:
     """Serve the dashboard on each address in `hosts` until interrupted.
 
@@ -840,6 +887,8 @@ def serve(config: Config, job_log: Path, runs_dir: Path, hosts: list[str], port:
                 body, content_type = json.dumps(list_labelled(runs_root)).encode(), "application/json"
             elif path == "/rounds.json":
                 body, content_type = json.dumps(rounds.shown_rounds(lab_root) if lab_root else []).encode(), "application/json"
+            elif path == "/scenes.json":
+                body, content_type = json.dumps(list_scenes(lab_root) if lab_root else []).encode(), "application/json"
             elif path == "/experiments.json":
                 experiments = list_experiments(lab_root) if lab_root else []
                 body, content_type = json.dumps(experiments).encode(), "application/json"
@@ -859,7 +908,7 @@ def serve(config: Config, job_log: Path, runs_dir: Path, hosts: list[str], port:
             else:
                 kind, _, rest = path.lstrip("/").partition("/")
                 # Experiments and their pictures come from the lab folder; everything else from the runs folder.
-                root = lab_root if kind in ("experiment", "labfiles", "round") else runs_root
+                root = lab_root if kind in ("experiment", "labfiles", "round", "scenedata") else runs_root
                 target = (root / rest).resolve() if root else None
                 # Only ever read inside that folder.
                 if target is None or root not in target.parents:
@@ -893,6 +942,8 @@ def serve(config: Config, job_log: Path, runs_dir: Path, hosts: list[str], port:
                     download = f"{target.name}.usdz"
                 elif kind == "round" and (target / rounds.STATE).is_file():
                     body, content_type = json.dumps(round_detail(target)).encode(), "application/json"
+                elif kind == "scenedata" and (target / "scene.json").is_file():
+                    body, content_type = json.dumps(scene_detail(target)).encode(), "application/json"
                 elif kind == "experiment" and target.is_dir():
                     body, content_type = json.dumps(experiment_detail(target)).encode(), "application/json"
                 elif kind in ("files", "labfiles") and target.is_file() and target.suffix.lower() in _IMAGE_TYPES:
@@ -925,6 +976,9 @@ def serve(config: Config, job_log: Path, runs_dir: Path, hosts: list[str], port:
             verdict on a review item and appends it to eye/verdicts.jsonl.
 
             `POST /queue/move` with {"ticket": <number>, "by": <places>} moves a waiting job later (positive) or sooner (negative).
+
+            `POST /round/priority` with {"round": <folder name in lab/>, "priority": <number>} sets a round's priority:
+            waiting for a machine, a higher round asks a lower one running there to pause after its current step.
             """
             url = urllib.parse.urlsplit(self.path)
             if (drafted := re.fullmatch(r"/eye/([^/]+)/draft", url.path)):
@@ -984,6 +1038,23 @@ def serve(config: Config, job_log: Path, runs_dir: Path, hosts: list[str], port:
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
+                return
+            if url.path == "/round/priority":
+                if not self.headers.get("Content-Type", "").startswith("application/json"):
+                    self.send_error(415, explain="send JSON with an application/json Content-Type")
+                    return
+                try:
+                    request = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 1024)))
+                    name, value = str(request["round"]), int(request["priority"])
+                except (ValueError, KeyError, TypeError):
+                    self.send_error(400)
+                    return
+                target = (lab_root / name) if lab_root and "/" not in name and name not in ("", ".", "..") else None
+                if target is None or not (target / rounds.STATE).is_file():
+                    self.send_error(404)
+                    return
+                rounds.set_priority(target, max(-9, min(9, value)))
+                self._send_json({"priority": rounds.priority(target)})
                 return
             if url.path == "/scans":
                 self._receive_scan(url)

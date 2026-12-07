@@ -60,13 +60,15 @@ from aomma.stages.room import (
 )
 from aomma.stages.score import BUILT_IN_EDGE, LARGE_EDGE, SMALL_EDGE, draw_wireframes, score_layout, silhouette
 from aomma.stages.support import rest_on
+from aomma.labels import floor_placed
+from aomma.stages import world as world_module
 from aomma.stages.world import camera_over_floor, facing, fit_camera_to_world, fit_floor, surface_normals, to_world
 from aomma.stages.inventory import draw_inventory, take_inventory
 from aomma.stages.segment import (
     MIN_BOX_IOU, MIN_FILL, MIN_USABLE_BOX_IOU, MaskInfo, box_fills, describe_mask, draw_masks, judge_second_look, segment, segment_floor,
     segment_surface,
 )
-from aomma.usd.assets import write_floor, write_picture_slab, write_proxy_box, write_reshaped_asset, write_textured_quad, write_wall
+from aomma.usd.assets import write_floor, write_picture_slab, write_proxy_box, write_reshaped_asset, write_wall
 from aomma.usd.compose import compose_scene
 from aomma.usd.sample import sample_surface, surface_facets
 
@@ -386,9 +388,11 @@ def _build_room(
     assets_dir.mkdir(exist_ok=True)
     objects: list[Placement] = []
 
+    # With the floor out of view none is built: z = 0 is the frame's origin only (`labels.floor_placed`).
+    placed = floor_placed(run_dir)
     with np.errstate(invalid="ignore"):
-        floor_pixels = free & (np.abs(points_world[..., 2]) < _ON_FLOOR_M)
-    regions = floor_regions(run_dir, image, points_world, camera, walls, floor_pixels, floor_survey, floor_masks or {}, draw)
+        floor_pixels = free & (np.abs(points_world[..., 2]) < _ON_FLOOR_M) & placed
+    regions = floor_regions(run_dir, image, points_world, camera, walls, floor_pixels, floor_survey, floor_masks or {}, draw) if placed else []
     for region in regions:
         # Placed untransformed: the slab's corners are in the world frame.
         name = "floor" if region.kind == "floor" else f"floor_{region.id}"
@@ -415,7 +419,8 @@ def _build_room(
         sightings[wall.id] = find_baseboard(
             image, points_world, wall, camera_position, free & ~floor_pixels, wall_pixels, colors[wall.id]
         )
-    baseboards = room_baseboards(sightings)
+    # A wall's foot out of view shows no baseboard, and none is carried to it from another wall.
+    baseboards = room_baseboards(sightings) if placed else {wall.id: None for wall in walls}
     if wall_masks is not None:
         _save_wall_feet(run_dir, points_world, walls, camera_position, free, wall_pixels, wall_masks)
     saved = []
@@ -648,7 +653,7 @@ def large(run_dir: Path, config_path: Path, vlm_name: str | None) -> None:
     built_masks = {o.id: np.asarray(Image.open(run_dir / "masks" / f"{o.id}.png")) > 0 for o in built.objects}
     points_world = to_world(_load_points(run_dir), scene.camera.matrix)
     owned = exclusive_masks(built_masks | masks)
-    proxies = fit_proxies(image, points_world, {oid: owned[oid] for oid in masks}, furniture, scene.camera.matrix[:3, 3])
+    proxies = fit_proxies(image, points_world, {oid: owned[oid] for oid in masks}, furniture, scene.camera.matrix[:3, 3], floor_placed(run_dir))
     proxies = _roomplan_priors(run_dir, proxies, points_world, owned, listed.kinds)
     fitted = {p.id for p in proxies}
     inventory = Inventory(objects=built.objects + [o for o in usable if o.id in fitted])
@@ -932,7 +937,7 @@ def box_layout(run_dir: Path) -> None:
     large_ids = {e["id"] for e in labels if e["class"] == "large"}
     own_masks = {oid: np.asarray(Image.open(run_dir / "masks" / f"{oid}.png").convert("L").resize(image.size, Image.NEAREST)) > 127
                  for oid in large_ids if (run_dir / "masks" / f"{oid}.png").exists()}
-    found, skipped = fit_boxes(image, points_world, label_map, labels, objects, built_ins, eye, sheet_ids, own_masks)
+    found, skipped = fit_boxes(image, points_world, label_map, labels, objects, built_ins, eye, sheet_ids, own_masks, floor_placed(run_dir))
     # What a sheet's surface may be built as: the built-ins' and the items' boxes just fitted, and the walls.
     built = {p.id: p for p in built_ins} | {b.proxy.id: b.proxy for b in found}
     walls_path = run_dir / "walls.json"
@@ -1219,6 +1224,8 @@ def _survey_room(run_dir: Path, config_path: Path, vlm_name: str | None) -> bool
         f"openings: {', '.join(o.id for o in survey.openings) or '-'}",
         flush=True,
     )
+    for object_id, missing in survey.incomplete.items():
+        print(f"left out {object_id}: the survey reply has no {', '.join(missing)} for it", flush=True)
     if not survey.indoor:
         print("not indoors: a staged run builds rooms only, so it stops here")
         return False
@@ -1255,6 +1262,15 @@ def _survey_room(run_dir: Path, config_path: Path, vlm_name: str | None) -> bool
 
 # A wall segmented from its own box need only be this tall: a backsplash may be all that shows of it.
 _OWN_WALL_MIN_HEIGHT_M = 0.25
+# A built-in's pixels inside one of the survey's openings don't set a wall back: they are what the opening shows,
+# behind the wall. On by default since its milestone round (BedroomScan 005: wall_depth 0.31 -> 1.0, nothing else
+# moved, passed by eye).
+OPENINGS_DONT_PUSH_WALLS = True
+# The depth map scaled from the tops of counters, base cabinets and doors at their standard heights. Off, it is left as
+# measured: MoGe's depth is within 2-3% of the LiDAR (median) on the development runs either way, while on KitchenNew
+# 014 the tops disagreed (a tall pantry listed as base cabinets, cabinet doors as doors) and the scale swung 0.84,
+# 1.32 and 1.04 across builds, 27% off the LiDAR at worst against 4% as measured.
+SCALE_FROM_HEIGHTS = True
 # A wall whose mask is less than this share its own (not a built-in's, an opening's or floor) is placed behind its built-ins, or
 # without them is not fitted.
 _OWN_WALL_MIN_SHARE = 0.1
@@ -1388,12 +1404,13 @@ def _build_shell(run_dir: Path, draw: Drawer | None = None, comfy: ComfyClient |
 
         def boxes(camera_to_world: np.ndarray) -> list[Proxy]:
             world = to_world(points, camera_to_world)
-            return fit_proxies(image, world, exclusive_masks(measurable), scaled, camera_to_world[:3, 3]) if measurable else []
+            return fit_proxies(image, world, exclusive_masks(measurable), scaled, camera_to_world[:3, 3],
+                               found.seen or not world_module.NO_FLOOR_OUT_OF_VIEW) if measurable else []
 
         proxies = boxes(camera_to_world)
         # A floor out of view is a guess, often a counter's top: the tops of counters, whose heights vary little,
         # say where it is instead.
-        if not found.seen and (placed := floor_from_heights(survey, proxies, float(camera_to_world[2, 3]))) is not None:
+        if not found.seen and not world_module.NO_FLOOR_OUT_OF_VIEW and (placed := floor_from_heights(survey, proxies, float(camera_to_world[2, 3]))) is not None:
             drop, used = placed
             camera_to_world = camera_over_floor(camera_to_world[2, :3], float(camera_to_world[2, 3]) + drop)
             return camera_to_world, boxes(camera_to_world), used
@@ -1406,6 +1423,8 @@ def _build_shell(run_dir: Path, draw: Drawer | None = None, comfy: ComfyClient |
         print(f"floor: out of view, placed from the tops of {', '.join(floor_by)}", flush=True)
     if _metric(run_dir):
         depth_scale, scaled_by, how = 1.0, [], "none: the depth is fitted to the LiDAR"
+    elif not SCALE_FROM_HEIGHTS:
+        depth_scale, scaled_by, how = 1.0, [], "left as measured (no scale from standard heights)"
     elif floor_by:
         # Those tops are at their standard heights by construction, so they say nothing of the scale.
         depth_scale, scaled_by, how = 1.0, [], "the floor placed from the tops of standard height: left as measured"
@@ -1417,7 +1436,12 @@ def _build_shell(run_dir: Path, draw: Drawer | None = None, comfy: ComfyClient |
     camera_to_world, _, _ = fit(_load_points(run_dir))
     # Whether the floor was seen, so that the label map gives floor.png's pixels to the floor only then: with the floor
     # out of view the segmenter's "floor" is something else (KitchenScan 011's backsplash, 0.8% of its photo).
-    (run_dir / "world.json").write_text(json.dumps(world | {"floor_seen": floor_seen["seen"]}))
+    # With the floor out of view and none placed (`stages.world.NO_FLOOR_OUT_OF_VIEW`), z = 0 is the frame's origin only:
+    # later stages read `floor_placed` before taking it as the floor (`labels.floor_placed`).
+    placed = floor_seen["seen"] or not world_module.NO_FLOOR_OUT_OF_VIEW
+    (run_dir / "world.json").write_text(json.dumps(world | {"floor_seen": floor_seen["seen"], "floor_placed": placed}))
+    if not placed:
+        print(f"floor: out of view, none placed; the frame's origin {world_module.BELOW_SEEN_M:.2f} m under the lowest point seen", flush=True)
     # And the walls are fitted from it only then: KitchenScan 011's floor.png held 99% of its wall masks, its
     # backsplash, and taken out of them it left both walls unfitted ("shows little but its openings"), the room with none.
     floor = shell_floor(floor, floor_seen["seen"])
@@ -1443,7 +1467,9 @@ def _build_shell(run_dir: Path, draw: Drawer | None = None, comfy: ComfyClient |
         # The ceiling's mask is only taken where it stands high: OfficeScan 005's took in the yellow walls
         # (0.3-1.9 m up), and cut 93% of the poster wall's mask away, leaving the notch beside it to be fitted.
         with np.errstate(invalid="ignore"):
-            ceiling_pixels = (np.asarray(Image.open(run_dir / "ceiling.png")) > 0) & (points_world[..., 2] > _CEILING_MIN_M)
+            # With no floor placed, height over it means nothing: the camera's own height stands in (the ceiling is above it).
+            ceiling_min = _CEILING_MIN_M if placed else float(eye[2])
+            ceiling_pixels = (np.asarray(Image.open(run_dir / "ceiling.png")) > 0) & (points_world[..., 2] > ceiling_min)
         wall_masks = {oid: mask & ~ceiling_pixels for oid, mask in wall_masks.items()}
     # A survey wall lying wholly between the wall behind a built-in and that built-in's front is the built-in's end
     # panel (KitchenScan 010's tall cabinet): not built as a wall; the label map gives its
@@ -1478,7 +1504,7 @@ def _build_shell(run_dir: Path, draw: Drawer | None = None, comfy: ComfyClient |
     }).save(run_dir / "debug" / "masks.jpg")
 
     # Built-ins: a box each, fitted before the walls, since a wall they cover entirely stands behind them.
-    proxies = fit_proxies(image, points_world, exclusive_masks(built_masks), built, eye) if built_masks else []
+    proxies = fit_proxies(image, points_world, exclusive_masks(built_masks), built, eye, placed) if built_masks else []
 
     # Walls: one fitted to each wall's own pixels, set back behind the built-ins in front of it, then made
     # to agree with each other, longest first. The text prompt's one mask may hold several walls.
@@ -1506,8 +1532,12 @@ def _build_shell(run_dir: Path, draw: Drawer | None = None, comfy: ComfyClient |
         if survey.walls and background.sum() < _OWN_WALL_MIN_SHARE * mask.sum():
             print(f"{oid}: shows little but its openings, so not fitted", flush=True)
             continue
+        # A built-in's pixels inside an opening are what the opening shows, behind the wall: they say nothing of where
+        # its face is (BedroomScan 005: a window named both a built-in and an opening, its glass 0-13 cm behind the
+        # face, set the wall 16 cm back).
+        pushers = {p.id: built_masks[p.id] & valid & (~opening_area if OPENINGS_DONT_PUSH_WALLS else True) for p in proxies}
         walls += fit_walls(
-            image, points_world, background, eye, in_front=[points_world[built_masks[p.id] & valid] for p in proxies],
+            image, points_world, background, eye, in_front=[points_world[pushers[p.id]] for p in proxies],
             **({"max_walls": 1, "min_height": _OWN_WALL_MIN_HEIGHT_M} if survey.walls else {}), tidy=False,
         )
     # Two survey walls on one line (one wall named twice) are one.
@@ -1589,7 +1619,7 @@ def _build_shell(run_dir: Path, draw: Drawer | None = None, comfy: ComfyClient |
         oid: round(hidden_by_walls(points_world[mask & valid], faces, eye), 3)
         for oid, mask in built_masks.items() if (mask & valid).any()
     }
-    print(f"depth scale x{depth_scale:.2f} ({how}), camera {camera_to_world[2, 3]:.2f} m above the floor")
+    print(f"depth scale x{depth_scale:.2f} ({how}), camera {camera_to_world[2, 3]:.2f} m above " + ("the floor" if placed else "the frame's origin (no floor in view)"))
     print(f"{len(walls)} walls, {len(proxies)} built-ins", flush=True)
     if agreement:
         print(
@@ -2082,7 +2112,8 @@ def pose(run_dir: Path, object_ids: list[str], settings: PoseSettings | None = N
     walls, eye = _wall_faces(run_dir, scene.camera), scene.camera.matrix[:3, 3]
     # A staged run has a shell to hold models to: the floor at 0 and the built-ins' tops.
     staged = (run_dir / "survey.json").exists()
-    supports = {"floor": 0.0}
+    # With the floor out of view there is none to hold to (`labels.floor_placed`).
+    supports = {"floor": 0.0} if floor_placed(run_dir) else {}
     if staged:
         built = {o.id for o in Survey.model_validate_json((run_dir / "survey.json").read_text()).built_ins}
         supports |= {oid: p["translate"][2] + p["size"][2] for oid, p in proxies.items() if oid in built}
@@ -2167,7 +2198,7 @@ def pose(run_dir: Path, object_ids: list[str], settings: PoseSettings | None = N
                     asset = f"./assets/{object_id}/{object_id}_fitted.usda"
                     write_reshaped_asset(run_dir / asset, run_dir / "assets" / object_id / f"{object_id}.usdc", reshape.tolist())
             else:
-                if on[object_id] == "floor":
+                if on[object_id] == "floor" and "floor" in supports:
                     contact = FLOOR
                 elif staged and on[object_id] in supports:
                     contact = (np.array([0.0, 0.0, 1.0]), supports[on[object_id]])
@@ -2184,7 +2215,8 @@ def pose(run_dir: Path, object_ids: list[str], settings: PoseSettings | None = N
                 )
         if settings.pull_forward and asset.endswith(".usdc") and not flat.exists():
             solved = pull_forward(solved, samples, walls, eye)
-        if settings.reseat != "none" and on[object_id] == "floor" and asset.endswith(".usdc") and not flat.exists():
+        # Reseated only on a floor the photo shows (`labels.floor_placed`).
+        if settings.reseat != "none" and on[object_id] == "floor" and asset.endswith(".usdc") and not flat.exists() and floor_placed(run_dir):
             solved, asset = _reseat(
                 run_dir, object_id, solved, asset, samples, colors, settings.reseat, mask, image, scene.camera, occlusions, proxies
             )
@@ -2453,11 +2485,13 @@ def _ceiling(run_dir: Path, image: Image.Image, points_world: np.ndarray, camera
         return None
     mask = np.asarray(Image.open(path)) > 0
     photo = np.asarray(image.convert("RGB"))
+    placed = floor_placed(run_dir)
     with np.errstate(invalid="ignore"):
-        floor = (np.asarray(Image.open(run_dir / "floor.png")) > 0) & (np.abs(points_world[..., 2]) < _ON_FLOOR_M)
+        floor = (np.asarray(Image.open(run_dir / "floor.png")) > 0) & (np.abs(points_world[..., 2]) < _ON_FLOOR_M) & placed
     floor_seen = points_world[floor][:, :2]
     ceiling = build_ceiling(
         points_world[mask], photo[mask], walls, camera.matrix[:3, 3], floor_seen[np.isfinite(floor_seen).all(axis=1)], mask.size,
+        above=None if placed else float(camera.matrix[2, 3]),
     )
     if ceiling is None:
         print("ceiling: too little of it shows to build", flush=True)
@@ -3119,7 +3153,10 @@ _CHANGES_RUN = ("run", "staged", "review", "shell", "large", "layout", "asset", 
 
 def note_code(run_dir: Path, command: str) -> None:
     """Add which code `command` runs on `run_dir` with to its code.jsonl, since a run is often carried on with later code."""
-    entry = {"at": f"{datetime.now():%Y-%m-%d %H:%M:%S}", "command": command, **code_version(run_dir)}
+    from aomma import switches
+
+    entry = {"at": f"{datetime.now():%Y-%m-%d %H:%M:%S}", "command": command, **code_version(run_dir),
+             "switches": switches.current(), "applied": list(switches.APPLIED)}
     with open(run_dir / "code.jsonl", "a") as log:
         log.write(json.dumps(entry) + "\n")
 
@@ -3250,6 +3287,8 @@ def _detach(args: argparse.Namespace) -> None:
             from aomma import rounds
 
             folder = args.target if args.target.is_dir() else rounds.prepare(args.target, pinned=not args.working_tree)
+            if args.priority is not None:
+                rounds.set_priority(folder, args.priority)
             # The background copy takes up the folder made here, not the plan.
             arguments = [str(folder) if Path(a) == args.target else a for a in arguments]
         else:
@@ -3342,6 +3381,9 @@ def main() -> None:
                         "`auto`: on the first other machine with no round running (faster), else this Mac if none runs here, else wait")
     p.add_argument("--reattach", action="store_true",
                    help="watch a round already running on another machine again, as after a lost connection")
+    p.add_argument("--priority", type=int,
+                   help="higher goes first (default 0; the dashboard can change it): waiting with --on, it asks a lower "
+                        "round running on the machine to pause after its current step until this one ends")
     p = sub.add_parser("mirror", help="send new runs, scans and refs to the other machine ahead of rounds (mirror.py); held-out never")
     p.add_argument("--to", dest="machine", help="the machine (default: every one under remotes)")
     p.add_argument("--days", type=float, default=14, help="runs written in the last this many days (default 14)")
@@ -3377,6 +3419,7 @@ def main() -> None:
     p.add_argument("--target", action="append", help="a shot the change is meant to fix, e.g. KitchenScan-008 (repeatable)")
     p.add_argument("--question", default="", help="what to judge (default: made from the targets)")
     p.add_argument("--again", action="store_true", help="replace the round's item if it has one and is not yet judged")
+    p.add_argument("--first", type=Path, help='a JSON list of {"shot", "build", "look"}: shot builds to put at the top, in order, with what to look for (default: the plan\'s [eye] first)')
     p = sub.add_parser("eye-verdicts", help="the user's verdicts from the Review tab not yet read, oldest first; marks them read")
     p.add_argument("--peek", action="store_true", help="do not mark them read")
     p.add_argument("--waiting", action="store_true", help="instead, list the items still waiting for the user")
@@ -3440,6 +3483,17 @@ def main() -> None:
     p.add_argument("runs", type=Path, nargs="+")
     p = sub.add_parser("judge-boxes", help="each run's box layout against the scan's reference items (gate 4); writes <run>/judge_boxes.json")
     p.add_argument("runs", type=Path, nargs="+")
+    p = sub.add_parser("scene", help="a scan's input shots as one scene: items matched across shots, one box each (PLAN-multi-shot.md); writes <into>/<scan>/scene.json")
+    p.add_argument("runs", type=Path, nargs="*", help="runs, one per shot (or give --round and --step)")
+    p.add_argument("--round", type=Path, help="a round folder: take the runs of its --step")
+    p.add_argument("--step", help="the round's step whose runs to take (e.g. base)")
+    p.add_argument("--into", type=Path, help="where to write (default: <round>/scene-<step>, else lab/scene)")
+    p.add_argument("--confirm", action="store_true", help="allow a held-out scan (only to confirm a committed change; prints counts only)")
+    p = sub.add_parser("judge-scene", help="a scan's scene boxes against the reference items, beside each shot's alone and gate 4 boxes (gate 4, several shots); writes <scene>/judge_scene.json")
+    p.add_argument("scenes", type=Path, nargs="*", help="scene folders (<round>/scene-<step>/<scan>), or give --round and --step")
+    p.add_argument("--round", type=Path, help="a round folder: judge every scan of its scene-<step>")
+    p.add_argument("--step", help="the round's step whose scenes to judge (e.g. base)")
+    p.add_argument("--confirm", action="store_true", help="allow a held-out scan (only to confirm a committed change; prints counts only)")
     p = sub.add_parser("ref-small", help="which small reference item each pixel of a scan's input shots shows (gate 3's reference); writes refs/<scan>/<shot>/small_labels.png")
     p.add_argument("scans", type=Path, nargs="+", help="scan folders")
     p = sub.add_parser("judge-small", help="each run's label map against its shot's small-item reference (gate 3); writes <run>/judge_small.json")
@@ -3454,6 +3508,9 @@ def main() -> None:
     p.add_argument("scans", type=Path, nargs="+", help="scan folders")
     p = sub.add_parser("labels", help="one label for every pixel of each run's photo, from its masks; writes labels.png, labels.json, debug/labels.jpg")
     p.add_argument("runs", type=Path, nargs="+")
+    p = sub.add_parser("switches-check", help="whether each run was last built with an arm's switches (today's defaults, with the named changes on); exits 1 on any difference")
+    p.add_argument("runs", type=Path, nargs="+")
+    p.add_argument("--expect", default="", help="comma-separated changes the arm has on, as lab/with.py names them (none: today's defaults)")
     p = sub.add_parser("score", help="judge capture runs at views of their scan they were not given; adds rows to <into>/results.jsonl")
     p.add_argument("runs", type=Path, nargs="+")
     p.add_argument("--keyframes", type=int, default=4, help="keyframes scored from each distance group (default 4)")
@@ -3533,13 +3590,22 @@ def main() -> None:
         config = load_config(args.config)
         if not args.off_wall_only:
             predict(args.runs)
+        failed = []
         for run_dir in args.runs:
             note_code(run_dir, "relook")
-            with background.recorded(run_dir / background.PID):
-                ledger = Ledger(run_dir / "usage.jsonl", config.max_billed_tokens)
-                result = relook(run_dir, vlm_for(config, args.vlm, run_dir), ledger, comfy_client(config.comfy.light[0], run_dir),
-                                off_wall_only=args.off_wall_only)
+            # A run that can't be looked at again (no masks: its shell failed) is reported and the rest go on.
+            try:
+                with background.recorded(run_dir / background.PID):
+                    ledger = Ledger(run_dir / "usage.jsonl", config.max_billed_tokens)
+                    result = relook(run_dir, vlm_for(config, args.vlm, run_dir), ledger, comfy_client(config.comfy.light[0], run_dir),
+                                    off_wall_only=args.off_wall_only)
+            except SystemExit as why:
+                print(why, flush=True)
+                failed.append(run_dir)
+                continue
             print(describe_relook(run_dir, result), flush=True)
+        if failed:
+            raise SystemExit(f"relook failed on {len(failed)} of {len(args.runs)} runs: {', '.join(str(r) for r in failed)}")
     elif args.command == "small-models":
         small_models(args.run_dir, args.object_ids, args.config)
     elif args.command == "boxes":
@@ -3567,20 +3633,24 @@ def main() -> None:
         if (args.on or args.reattach) and args.working_tree:
             raise SystemExit("a round on another machine runs committed code: leave out --working-tree")
         folder = args.target if args.target.is_dir() else rounds.prepare(args.target, pinned=not args.working_tree)
+        if args.priority is not None:
+            rounds.set_priority(folder, args.priority)
+        from aomma import remote
+
         with background.recorded(folder / background.PID):
-            on = args.on
-            if on == "auto":
-                from aomma import remote
-
-                on = remote.choose(folder)
-                print(f"chose {on}")
-                on = None if on == remote.HERE else on
-            if on or args.reattach or (folder / "remote.json").exists():
-                from aomma import remote
-
-                remote.run_on(folder, on, reattach=args.reattach, retry_failed=args.retry_failed)
-            else:
-                rounds.run(folder, retry_failed=args.retry_failed)
+            try:
+                on = args.on
+                if on == "auto":
+                    on = remote.choose(folder)
+                    print(f"chose {on}")
+                    on = None if on == remote.HERE else on
+                if on or args.reattach or (folder / "remote.json").exists():
+                    remote.run_on(folder, on, reattach=args.reattach, retry_failed=args.retry_failed)
+                else:
+                    rounds.run(folder, retry_failed=args.retry_failed)
+            finally:
+                # The rounds it paused to go first carry on.
+                remote.release(remote._relative(folder))
     elif args.command == "mirror":
         from aomma import mirror
 
@@ -3632,7 +3702,8 @@ def main() -> None:
                 if (item / "verdict.json").is_file():
                     raise SystemExit(f"{item} is already judged; not replaced")
                 shutil.rmtree(item)
-            print(eye.from_round(root, args.folder, args.change, args.target, args.question))
+            first = json.loads(args.first.read_text()) if args.first else None
+            print(eye.from_round(root, args.folder, args.change, args.target, args.question, first=first))
         elif args.waiting:
             for item in eye.items(root):
                 if not item["verdict"]:
@@ -3733,6 +3804,51 @@ def main() -> None:
 
         for run_dir in args.runs:
             print(describe_boxes(run_dir, judge_boxes(run_dir)))
+    elif args.command == "scene":
+        from aomma.rounds import held_out_scans
+        from aomma.scene import build as build_scene, by_scan, describe as describe_scene, runs_of_round
+
+        runs = list(args.runs)
+        if args.round:
+            if not args.step:
+                raise SystemExit("--round needs --step")
+            runs += runs_of_round(args.round, args.step)
+        if not runs:
+            raise SystemExit("no runs given")
+        into = args.into or (args.round / f"scene-{args.step}" if args.round else Path("lab") / "scene")
+        held = held_out_scans()
+        for scan_name, scan_runs in sorted(by_scan(runs).items()):
+            if scan_name in held and not args.confirm:
+                raise SystemExit(f"{scan_name} is held out (lab/held_out.toml): give --confirm, and only to confirm a committed change")
+            result = build_scene(scan_runs, into / scan_name)
+            if scan_name in held:
+                items = result["items"]
+                print(f"== {scan_name} (held out): {len(items)} scene items, {sum(not i['one_view'] for i in items)} seen by two or more shots")
+            else:
+                print(describe_scene(result))
+    elif args.command == "judge-scene":
+        from aomma.judgescene import describe as describe_judged, judge_dir
+        from aomma.rounds import held_out_scans
+
+        scenes = list(args.scenes)
+        if args.round:
+            if not args.step:
+                raise SystemExit("--round needs --step")
+            scenes += sorted(p.parent for p in (args.round / f"scene-{args.step}").glob("*/scene.json"))
+        if not scenes:
+            raise SystemExit("no scenes given")
+        held = held_out_scans()
+        for scene_dir in scenes:
+            scan_name = json.loads((scene_dir / "scene.json").read_text())["scan"]
+            if scan_name in held and not args.confirm:
+                raise SystemExit(f"{scan_name} is held out (lab/held_out.toml): give --confirm, and only to confirm a committed change")
+            result = judge_dir(scene_dir)
+            if scan_name in held:
+                counts = result["counts"]["large"]
+                print(f"== {scan_name} (held out): {counts['seen']} large reference items seen; several shots: {counts['several']['judged']}"
+                      f" judged, bars pass scene {counts['several']['scene_pass']}, alone any {counts['several']['alone_any_pass']}")
+            else:
+                print(describe_judged(result))
     elif args.command == "ref-small":
         from aomma.capture import Scan
         from aomma.judgesmall import reference_small as reference_small_labels
@@ -3781,11 +3897,29 @@ def main() -> None:
         for scan in args.scans:
             print(f"== {scan.name}")
             print("\n".join(describe_poses(check_poses(Scan(scan)))))
+    elif args.command == "switches-check":
+        from aomma import switches
+
+        names = [n for n in args.expect.split(",") if n]
+        problems = switches.check(args.runs, names)
+        print("\n".join(problems) if problems else
+              f"{len(args.runs)} runs built with {', '.join(names) or 'today' + chr(39) + 's defaults'}, as expected")
+        if problems:
+            raise SystemExit(f"{len(problems)} switch differences in {len({p.split(':')[0] for p in problems})} runs")
     elif args.command == "labels":
         from aomma.labels import describe, label_run
 
+        failed = []
         for run_dir in args.runs:
-            print(describe(run_dir, label_run(run_dir)))
+            note_code(run_dir, "labels")
+            # A run with nothing to label (no masks: its shell failed) is reported and the rest go on.
+            try:
+                print(describe(run_dir, label_run(run_dir)), flush=True)
+            except SystemExit as why:
+                print(why, flush=True)
+                failed.append(run_dir)
+        if failed:
+            raise SystemExit(f"labels failed on {len(failed)} of {len(args.runs)} runs: {', '.join(str(r) for r in failed)}")
     elif args.command == "score":
         from aomma.scoring import score
 

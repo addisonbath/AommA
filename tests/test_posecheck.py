@@ -44,6 +44,19 @@ def test_the_bar_fails_a_shot_too_far_from_the_references_or_too_little_seen_by_
     assert not verdict(refs(0.01, 1))["ok"] and "can't be judged" in verdict(refs(0.01, 1))["why"]
 
 
+def test_points_hidden_behind_what_a_reference_sees_are_left_out_but_points_in_front_count():
+    from aomma.posecheck import shared
+
+    lidar = np.full((2, 3), 2.0)
+    conf = np.full((2, 3), 2)
+    conf[1, 2] = 1  # not sure: never compared
+    # Agreeing, hidden behind the view's surface (x2), in front of it (x0.5), no point drawn, agreeing, unsure.
+    zb = np.array([[2.02, 4.0, 1.0], [np.inf, 1.98, 2.0]])
+    both, hidden = shared(zb, lidar, conf)
+    assert hidden == 1
+    assert both.tolist() == [[True, False, True], [False, True, False]]
+
+
 def _kitchen_refs(tmp_path):
     """A scan's references with three shots: 005's pose passed, 007's failed, 009's was never judged."""
     import json

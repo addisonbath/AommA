@@ -40,10 +40,11 @@ class Ceiling(BaseModel):
     bounded_by: list[str]
 
 
-def ceiling_height(points: np.ndarray) -> tuple[float, np.ndarray] | None:
+def ceiling_height(points: np.ndarray, above: float | None = None) -> tuple[float, np.ndarray] | None:
     """The ceiling's height from its mask's points ((N, 3), world frame), and which lie on it; None if too few do.
 
-    The median of all the points, then of those within `ON_CEILING_M` of it.
+    The median of all the points, then of those within `ON_CEILING_M` of it. Its height must lie in `HEIGHT_M` over the
+    floor; with the floor out of view and `above` the camera's height, it need only stand above the camera.
     """
     points = points[np.isfinite(points).all(axis=1)]
     if len(points) < MIN_POINTS:
@@ -52,7 +53,8 @@ def ceiling_height(points: np.ndarray) -> tuple[float, np.ndarray] | None:
     on = np.abs(points[:, 2] - height) < ON_CEILING_M
     height = float(np.median(points[on, 2]))
     on = np.abs(points[:, 2] - height) < ON_CEILING_M
-    if on.sum() < MIN_POINTS or not HEIGHT_M[0] <= height <= HEIGHT_M[1]:
+    plausible = height > above if above is not None else HEIGHT_M[0] <= height <= HEIGHT_M[1]
+    if on.sum() < MIN_POINTS or not plausible:
         return None
     return height, on
 
@@ -68,7 +70,7 @@ def _inside(polygon: np.ndarray, plan: np.ndarray) -> np.ndarray:
 
 def build_ceiling(
     points: np.ndarray, colors: np.ndarray, walls: list[Proxy], camera_position: np.ndarray, floor_seen: np.ndarray,
-    photo_pixels: int,
+    photo_pixels: int, above: float | None = None,
 ) -> Ceiling | None:
     """The ceiling from its mask's world points ((N, 3)) and their photo colours ((N, 3), sRGB 0-255); None if none shows.
 
@@ -84,7 +86,7 @@ def build_ceiling(
     floor_outline, _ = room_polygon(walls, camera_position, floor_seen)
     over = _inside(floor_outline, points[:, :2])
     points, colors = points[over], colors[over]
-    found = ceiling_height(points)
+    found = ceiling_height(points, above)
     if found is None:
         return None
     height, on = found

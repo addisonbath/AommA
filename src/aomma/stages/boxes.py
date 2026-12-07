@@ -81,6 +81,7 @@ def fit_boxes(
     camera_position: np.ndarray,
     flat: set[str] = frozenset(),
     own_masks: dict[str, np.ndarray] | None = None,
+    floor_placed: bool = True,
 ) -> tuple[list[Box], list[str]]:
     """Every labelled large and small item's box, but those in `flat` (sheets and slabs, `stages.forms`); also the ids
     with too few 3D points to fit one.
@@ -108,7 +109,7 @@ def fit_boxes(
         inventory = Inventory(objects=[objects[e["id"]] for e in entries])
         masks = {e["id"]: own_masks[e["id"]] if kind == "large" and own_masks and e["id"] in own_masks else label_map == e["value"]
                  for e in entries}
-        fitted = {p.id: p for p in fit_proxies(image, points_world, masks, inventory, camera_position)}
+        fitted = {p.id: p for p in fit_proxies(image, points_world, masks, inventory, camera_position, floor_placed)}
         for obj in inventory.objects:
             proxy = fitted.get(obj.id)
             if proxy is None:

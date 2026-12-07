@@ -28,6 +28,18 @@ _SAMPLE = 20000
 # slicing across the backsplash, the cabinet fronts and the oven door, 45 degrees off level, that more points
 # lay within 3 cm of than of any level surface the built-ins' masks left.
 _FACING_DEG = 20
+# A floor mask is the floor only if enough of its own points lie on the plane fitted to it and face its way. A floor
+# the photo shows has 85-99% of its mask's points so on KitchenScan and KitchenNew; KitchenNew 009, its floor out
+# of view, had a "floor" mask over the backsplash and counter's edge whose plane, 30 degrees off level, passed the
+# tilt test with 0% of them on it, and put the camera 0.79 m off the floor (about 1.5 m really), so no wall was built.
+FLOOR_ON_ITS_PLANE = False
+# No floor is placed where the photo shows none. The world's up still comes from a level surface the photo shows (or,
+# with none, a level camera), but z = 0 is only the frame's origin, `BELOW_SEEN_M` under the lowest point the depth map
+# measures, as walls are carried past the photo's side edges: nothing is built there and no rule reads it as the floor
+# (`floor_unknown`). Before, the lowest level surface stood in for the floor and was lowered to the counter tops'
+# standard height: 15 of 75 runs read (kitchen close-ups) had a floor so placed, and KitchenNew 009's sat on its backsplash.
+NO_FLOOR_OUT_OF_VIEW = False
+BELOW_SEEN_M = 0.5
 
 
 class FloorFit(NamedTuple):
@@ -76,23 +88,47 @@ def fit_floor(
     if up is not None:
         normal = up / np.linalg.norm(up)
         offset, seen = _floor_offset(normal, points[on_mask & facing(normals, normal)], background, measured)
+        if not seen and NO_FLOOR_OUT_OF_VIEW:
+            return FloorFit(normal, _below_seen(points[valid], normal), False)
         return FloorFit(normal, offset, seen)
 
     if on_mask.sum() >= _MIN_FLOOR_POINTS:
         normal, offset = _fit_plane(points[on_mask])
-        if _faces_up(normal):
+        if FLOOR_ON_ITS_PLANE:
+            on_plane = on_mask & (np.abs(points @ normal - offset) < _INLIER_M) & facing(normals, normal)
+            if on_plane.sum() >= _MIN_FLOOR_POINTS:
+                normal, offset = _fit_plane(points[on_plane])
+            else:
+                normal = None
+        if normal is not None and _faces_up(normal):
             # The segmenter may catch only a patch of floor; grow to every
             # background point on the same plane and refit for a steadier estimate.
             for _ in range(3):
                 near = np.abs(background @ normal - offset) < _INLIER_M
                 normal, offset = _fit_plane(background[near])
             return FloorFit(normal, offset, True)
-    if (found := _find_floor(background, background_normals)) is not None:
+    if NO_FLOOR_OUT_OF_VIEW:
+        # Only the world's up is wanted, and any level surface gives it, a built-in's top too (KitchenNew 009's only
+        # level surface is its counter, which the background leaves out: a level camera was assumed, 29 degrees off).
+        found = _find_floor(points[valid], normals[valid]) or _find_floor(background, background_normals)
+        if found is not None:
+            # Up points from that surface towards the camera above it (its refit normal's sign is arbitrary).
+            normal = -found[0] if found[1] > 0 else found[0]
+            return FloorFit(normal, _below_seen(points[valid], normal), False)
+    elif (found := _find_floor(background, background_normals)) is not None:
         return FloorFit(*found, False)
     # No floor to be found: assume the camera is level and the lowest
     # background points are at floor height.
     normal = np.array([0.0, 1.0, 0.0])
+    if NO_FLOOR_OUT_OF_VIEW:
+        return FloorFit(normal, _below_seen(points[valid], normal), False)
     return FloorFit(normal, float(np.percentile(background @ normal, 1)), False)
+
+
+def _below_seen(points: np.ndarray, normal: np.ndarray) -> float:
+    """The frame's origin for a floor out of view, as a plane offset along the up `normal` (camera at the origin):
+    `BELOW_SEEN_M` under the lowest of the measured `points` (their first percentile, past stray depth)."""
+    return float(np.percentile(points @ normal, 1)) - BELOW_SEEN_M
 
 
 def surface_normals(points: np.ndarray) -> np.ndarray:

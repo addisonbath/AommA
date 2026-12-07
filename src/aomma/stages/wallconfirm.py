@@ -20,7 +20,8 @@ joins the survey wall whose mask holds most of the same depth wall, or a wall of
 The shell fits its walls from the masks so edited, and the label map takes the same edits from
 masks/wall_confirm/ (`rejected.png`, `added_<wall>.png`).
 
-Off unless `WALL_CONFIRM` (a round switches it on to compare). Writes wall_confirm.json (each piece, its part, the
+On unless `WALL_CONFIRM` is False (on by default since the milestone round on 48 runs: gate 1 36 -> 37 of 45, the
+pantry wall on KitchenScan 006 fixed, gates 1b-4 no worse, passed by eye). Writes wall_confirm.json (each piece, its part, the
 answer and what was done), debug/wall_confirm/<n>.jpg (what the VLM was shown) and debug/wall_confirm.jpg.
 """
 
@@ -42,7 +43,11 @@ from aomma.stages.room import _LAYER_M, tidy_walls, wall_face
 from aomma.stages.wallpoints import _SIDEWAYS_DEG
 from aomma.stages.world import facing, surface_normals
 
-WALL_CONFIRM = False
+WALL_CONFIRM = True
+# Pieces split by the depth wall each pixel lies on, so that one question is about one surface: on KitchenScan 010 a
+# cabinet's side and the backsplash, on two depth walls, joined under the wall cabinets into one piece the VLM called
+# wall; asked apart, the side was a cabinet. Off until judged in a round.
+SPLIT_BY_DEPTH_WALL = False
 
 # The envelope: bearings this wide, each kept if it holds this many upright points, its deep layer measured from this
 # percentile of their reach (the farthest few are noise past the wall), above this height (the floor's own edge).
@@ -186,17 +191,22 @@ def depth_walls(world: np.ndarray, eye: np.ndarray, held: np.ndarray) -> tuple[n
     return which, walls
 
 
-def pieces(survey_wall: np.ndarray, depth_wall: np.ndarray) -> list[tuple[str, np.ndarray]]:
-    """The connected pieces, `MIN_SHARE` of the photo or more, of where both, depth only or the survey only call wall."""
+def pieces(survey_wall: np.ndarray, depth_wall: np.ndarray, which: np.ndarray | None = None) -> list[tuple[str, np.ndarray]]:
+    """The connected pieces, `MIN_SHARE` of the photo or more, of where both, depth only or the survey only call wall.
+    Given `which` (the depth wall each pixel lies on, -1 for none), a piece is also split where it crosses from one
+    depth wall to another."""
     least = MIN_SHARE * survey_wall.size
     found = []
     for part, mask in (("both", survey_wall & depth_wall), ("depth_only", depth_wall & ~survey_wall),
                        ("survey_only", survey_wall & ~depth_wall)):
-        parts, n = connected(binary_opening(mask, iterations=2))
-        for i in range(1, n + 1):
-            piece = parts == i
-            if piece.sum() >= least:
-                found.append((part, piece))
+        mask = binary_opening(mask, iterations=2)
+        groups = [mask] if which is None else [mask & (which == i) for i in np.unique(which[mask])]
+        for group in groups:
+            parts, n = connected(group)
+            for i in range(1, n + 1):
+                piece = parts == i
+                if piece.sum() >= least:
+                    found.append((part, piece))
     return found
 
 
@@ -241,7 +251,7 @@ def confirm(run_dir: Path, photo: Image.Image, world: np.ndarray, eye: np.ndarra
     rejected = np.zeros(size, bool)
     added: dict[str, np.ndarray] = {}
     report = []
-    found = pieces(survey_wall, which >= 0)
+    found = pieces(survey_wall, which >= 0, which if SPLIT_BY_DEPTH_WALL else None)
     for n, (part, mask) in enumerate(found, start=1):
         key = _key(mask)
         if key in earlier:

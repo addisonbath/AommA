@@ -37,7 +37,7 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image
-from scipy.ndimage import maximum_filter, minimum_filter
+from scipy.ndimage import distance_transform_edt, maximum_filter, minimum_filter
 
 from aomma.capture import REFS, Scan
 from aomma.layout import SceneLayout
@@ -75,6 +75,11 @@ BUILTIN_BARS = {
 # A wall stands at the LiDAR's depth within this ratio either way: the shell's own check's tolerance.
 WALL_DEPTH_AGREE = 1.10
 SHELL_ON_THINGS_MIN = 500
+# ARKit's depth is smoothed across an occlusion edge: on OfficeScan 005 the floor seen under a cabinet's foot reads
+# 6-10 cm up for 2-4 LiDAR px below its face, so the reference calls it in front. In-front pixels this close to a
+# shell surface are left unscored (0: only the one-pixel boundary every class has). The cost: a run's shell running
+# this far onto a thing goes unseen.
+IN_FRONT_EDGE_PX = 4
 
 SHELL = ("floor", "wall", "ceiling", "opening")
 # The pictures the Labels tab draws (`debug/shell_reference.png`, `debug/shell_against.png`), at the LiDAR map's size.
@@ -129,6 +134,9 @@ def judge(run_dir: Path, refs: Path = REFS) -> dict:
     ref_class = _reference_class(code)
     boundary = maximum_filter(code, size=3) != minimum_filter(code, size=3)
     scored = (code != UNSCORED) & (code != UNSURE) & ~boundary
+    if IN_FRONT_EDGE_PX:
+        near_shell = distance_transform_edt(~np.isin(ref_class, SHELL)) <= IN_FRONT_EDGE_PX
+        scored &= ~((ref_class == "in_front") & near_shell)
 
     def share(of: np.ndarray, what: np.ndarray) -> dict:
         n = int((scored & of).sum())

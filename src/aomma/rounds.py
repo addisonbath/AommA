@@ -44,6 +44,11 @@ A plan:
     log = "{run}/stage2.log"       # default: the round's logs/ folder
 
 A word `{runs:<id>}` in a command stands for every run of that step.
+
+A round has a priority (`priority.json` in its folder, 0 unless set; the dashboard or `--priority` sets it). A round
+waiting for a machine (`--on`) that outranks the round running there asks it to make way: that round pauses before
+its next command, so the one running finishes first and nothing is run twice, and carries on once the other has ended
+(remote.py asks; `_hold` here waits).
 """
 
 import json
@@ -61,6 +66,16 @@ from aomma import background
 from aomma.config import CODE_ROOT
 
 STATE = "round.json"
+# A round's priority (higher goes first), set while it waits or runs; kept apart from round.json, which a round on
+# another machine copies back over this one's.
+PRIORITY = "priority.json"
+# Where higher rounds ask a round to make way, a file each named after the asking round's folder, renewed while it
+# waits; and the mark a round leaves while it is paused, which remote.py looks for on the other machine.
+YIELD, PAUSED = "yield", "paused"
+# An ask its round has not renewed for this long, and whose round is not running, is let go: its round died waiting,
+# or is still copying its inputs (renewed once more just before it starts).
+YIELD_STALE_S = 30 * 60
+_HOLD_POLL_S = 15
 # Waiting, running (live), finished either way, or skipped because an earlier step gave it no runs.
 _PHASES = ("waiting", "live", "done", "failed", "skipped")
 _WORD = re.compile(r"\{([a-z_]+(?::[\w-]+)?)\}")
@@ -166,6 +181,7 @@ def load_plan(path: Path, code_root: Path = CODE_ROOT) -> dict:
         seen.add(step["id"])
     _check_held_out(plan, path, code_root)
     _check_scored(plan, path)
+    _check_switches(plan, path)
     return plan
 
 
@@ -180,6 +196,35 @@ def _check_scored(plan: dict, where: Path) -> None:
             and not plan.get("no_score_why"):
         raise SystemExit(f"{where}: builds or judges boxes or models but never scores them: add an `aomma score` step "
                          f"(--scene boxes for a box layout), or no_score_why = \"...\"")
+
+
+# A step that rebuilds what a switch changes (`switches.SWITCHES`), run plainly or through lab/with.py or lab/without.py.
+_REBUILDS = re.compile(r"(?:\baomma|lab/with(?:out)?\.py \S+) (shell|large|staged|labels|relook|run)\b")
+_JUDGES = re.compile(r"\baomma (judge-[\w-]+|score|boxes)\b")
+_SWITCHES_CHECK = re.compile(r"\baomma switches-check\b")
+
+
+def _check_switches(plan: dict, where: Path) -> None:
+    """Runs are judged only after a required `aomma switches-check` on them, later than every step that rebuilt them:
+    a round pins its code but not its switches, and a plain step in a with-arm quietly builds the without-arm (3 Dec,
+    twice). Or the plan says why not (`no_switches_check_why`)."""
+    if plan.get("no_switches_check_why"):
+        return
+    checked: set[str] = set()
+    for step in plan["step"]:
+        command = step["command"]
+        runs = set(re.findall(r"\{runs:([^}]+)\}", command)) | set(step.get("each", []))
+        if _SWITCHES_CHECK.search(command):
+            if not step.get("required"):
+                raise SystemExit(f"{where}: step {step['id']!r} checks switches but isn't required = true, so the judges "
+                                 f"would run on a failed check")
+            checked |= runs
+        elif _REBUILDS.search(command):
+            checked -= runs
+        elif _JUDGES.search(command) and (unchecked := runs - checked):
+            raise SystemExit(f"{where}: step {step['id']!r} judges {', '.join(sorted(unchecked))} with no switches check "
+                             f"since they were last rebuilt: add a required `aomma switches-check [--expect <changes>] "
+                             f"{{runs:...}}` step, or no_switches_check_why = \"...\"")
 
 
 def prepare(plan_path: Path, root: Path = Path("lab"), pinned: bool = True, code_root: Path = CODE_ROOT) -> Path:
@@ -212,6 +257,66 @@ def prepare(plan_path: Path, root: Path = Path("lab"), pinned: bool = True, code
     return folder
 
 
+def priority(folder: Path) -> int:
+    """A round's priority: 0 unless set; higher rounds go first."""
+    try:
+        return int(json.loads((folder / PRIORITY).read_text())["priority"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return 0
+
+
+def set_priority(folder: Path, value: int) -> None:
+    scratch = folder / (PRIORITY + ".tmp")
+    scratch.write_text(json.dumps({"priority": int(value), "set": time.time()}))
+    scratch.replace(folder / PRIORITY)
+
+
+def holding(folder: Path) -> list[str]:
+    """The rounds this one is making way for, by folder name; an ask whose round has ended, or went stale without its
+    round starting, is let go and its file removed."""
+    asks = folder / YIELD
+    held = []
+    for ask in sorted(asks.glob("*")) if asks.is_dir() else []:
+        try:
+            asked = ask.stat().st_mtime
+        except OSError:
+            continue
+        other = folder.parent / ask.name
+        try:
+            ended = json.loads((other / STATE).read_text()).get("finished")
+        except (OSError, json.JSONDecodeError):
+            ended = None
+        # An end from before the ask was made is an earlier try's, the round being taken up again.
+        if ended and ended >= asked:
+            ask.unlink(missing_ok=True)
+        elif background.alive(other / background.PID):
+            held.append(ask.name)
+        elif time.time() - asked > YIELD_STALE_S:
+            ask.unlink(missing_ok=True)
+        else:
+            held.append(ask.name)
+    return held
+
+
+def _hold(folder: Path, state: dict) -> None:
+    """Before a command starts: while a higher round has asked this one to make way, wait, shown as paused."""
+    held = holding(folder)
+    if not held:
+        return
+    since = time.time()
+    (folder / PAUSED).write_text(str(since))
+    try:
+        while held:
+            state["paused"] = {"for": held, "since": since}
+            _save(folder, state)
+            time.sleep(_HOLD_POLL_S)
+            held = holding(folder)
+    finally:
+        (folder / PAUSED).unlink(missing_ok=True)
+        state["paused"] = None
+        _save(folder, state)
+
+
 def _new_step(step: dict) -> dict:
     return {"id": step["id"], "title": step.get("title", step["id"]), "each": bool(step.get("each")), "runs": [], "items": []}
 
@@ -232,17 +337,20 @@ def run(folder: Path, retry_failed: bool = False) -> dict:
             code = checkout(state["code"]["commit"])
     finished = ("done",) if retry_failed else ("done", "failed")
     words = {"out": str(folder), "date": f"{datetime.now():%Y%m%d}", **plan.get("vars", {})}
-    state.update(pid=os.getpid(), started=state.get("started") or time.time(), finished=None, outcome=None)
+    state.update(pid=os.getpid(), started=state.get("started") or time.time(), finished=None, outcome=None, paused=None)
+    (folder / PAUSED).unlink(missing_ok=True)
+    cut_off(state)
     _save(folder, state)
     try:
         for step, record in zip(plan["step"], state["steps"]):
-            runs_of = {s["id"]: s["runs"] for s in state["steps"]}
+            runs_of = {s["id"]: _finished_runs(s) for s in state["steps"]}
             if step.get("each"):
                 inputs = [run for earlier in step["each"] for run in runs_of[earlier]]
                 record["runs"] = inputs
                 for run_path in inputs:
                     item = _item(record, run_path)
                     if item["phase"] not in finished:
+                        _hold(folder, state)
                         _run_item(folder, state, step, item, {**words, "run": run_path}, runs_of, code)
                 if not inputs:
                     record["items"] = [{"id": "", "phase": "skipped", "note": "no runs from " + ", ".join(step["each"])}]
@@ -250,6 +358,7 @@ def run(folder: Path, retry_failed: bool = False) -> dict:
             else:
                 item = _item(record, "")
                 if item["phase"] not in finished:
+                    _hold(folder, state)
                     made = _run_item(folder, state, step, item, words, runs_of, code)
                     if step.get("makes_runs") and item["phase"] == "done":
                         record["runs"] = made
@@ -268,6 +377,15 @@ def run(folder: Path, retry_failed: bool = False) -> dict:
     _save(folder, state)
     background.notify("aomma round finished", next_prompt(folder, state))
     return state
+
+
+def cut_off(state: dict) -> None:
+    """Items a stopped process left marked live are waiting again: nothing runs them until the round is taken up,
+    and the dashboard would show them running all the while."""
+    for record in state["steps"]:
+        for item in record["items"]:
+            if item["phase"] == "live":
+                item.update(phase="waiting", note="cut off while running; runs again")
 
 
 def next_prompt(folder: Path, state: dict) -> str | None:
@@ -302,11 +420,15 @@ def _run_item(folder: Path, state: dict, step: dict, item: dict, words: dict, ru
     name = step["id"] + (f"-{Path(item['id']).name}" if item["id"] else "")
     log = Path(_fill(step["log"], words)) if step.get("log") else folder / "logs" / f"{name}.log"
     log.parent.mkdir(parents=True, exist_ok=True)
-    item.update(phase="live", started=time.time(), finished=None, log=str(log), note=None)
+    left_out = _left_out(step, state, runs_of)
+    item.update(phase="live", started=time.time(), finished=None, log=str(log),
+                note=f"left out, failed earlier: {', '.join(left_out)}" if left_out else None)
     _save(folder, state)
     with log.open("a") as out:
         start = out.tell()
         out.write(f"== {time.strftime('%Y-%m-%d %H:%M:%S')}  {shlex.join(argv)}\n")
+        if left_out:
+            out.write(f"left out, failed earlier: {' '.join(left_out)}\n")
         out.flush()
         code = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
                               env=env).returncode
@@ -316,6 +438,23 @@ def _run_item(folder: Path, state: dict, step: dict, item: dict, words: dict, ru
         written.seek(start)
         lines = written.read().splitlines()[1:]
     return [line.strip() for line in lines if line.strip() and " " not in line.strip() and Path(line.strip()).is_dir()]
+
+
+def _finished_runs(record: dict) -> list[str]:
+    """The runs a later step gets from this one: for a step run once per run, only those it finished, so one run
+    that failed there costs only itself, not every step after it."""
+    per_run = {item["id"]: item["phase"] for item in record.get("items", []) if item["id"]}
+    if not per_run:
+        return record.get("runs", [])
+    return [run for run in record.get("runs", []) if per_run.get(run) == "done"]
+
+
+def _left_out(step: dict, state: dict, runs_of: dict) -> list[str]:
+    """The runs of the earlier steps this step reads that it does not get, as they failed there."""
+    ids = [m.group(1).split(":", 1)[1] for m in _WORD.finditer(step["command"]) if m.group(1).startswith("runs:")]
+    ids += step.get("each", [])
+    every = {s["id"]: s.get("runs", []) for s in state["steps"]}
+    return sorted({run for i in ids for run in every.get(i, []) if run not in runs_of.get(i, [])})
 
 
 def environment(code: Path | None = None) -> dict:
@@ -382,6 +521,9 @@ def shown_rounds(lab_dir: Path) -> list[dict]:
                 continue
             state["outcome"] = "stopped (its process is gone)"
         state["running"] = running
+        state["priority"] = priority(path.parent)
+        if not running:
+            state["paused"] = None
         # Which machine it runs on: here, or another (remote.py), with how it stands on the way there and back.
         state["on"] = "this Mac"
         remote = path.parent / "remote.json"

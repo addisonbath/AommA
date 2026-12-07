@@ -97,6 +97,26 @@ def test_a_required_step_that_fails_stops_the_round(plan, tmp_path):
     assert state["steps"][1]["items"] == [] and state["outcome"].startswith("stopped")
 
 
+def test_runs_are_judged_only_after_a_switches_check_since_their_last_rebuild(tmp_path):
+    path = tmp_path / "plan.toml"
+    make = '[[step]]\nid = "copy"\ncommand = "true"\nmakes_runs = true\n'
+    check = '\n[[step]]\nid = "check"\ncommand = "aomma switches-check --expect wall_grow_near {runs:copy}"\nrequired = true\n'
+    labels = '\n[[step]]\nid = "labels"\ncommand = "uv run python lab/with.py wall_grow_near labels {runs:copy}"\n'
+    relook = '\n[[step]]\nid = "relook"\ncommand = "aomma relook --off-wall-only {runs:copy}"\n'
+    judge = '\n[[step]]\nid = "gate1"\ncommand = "aomma judge-shell {runs:copy}"\n'
+    for plan in (make + judge, make + labels + judge, make + labels + check + relook + judge):
+        path.write_text(plan)
+        with pytest.raises(SystemExit, match="'gate1' judges copy with no switches check"):
+            rounds.load_plan(path)
+    path.write_text(make + labels + check.replace("required = true\n", "") + judge)
+    with pytest.raises(SystemExit, match="isn't required"):
+        rounds.load_plan(path)
+    path.write_text(make + labels + relook + check + judge)
+    rounds.load_plan(path)
+    path.write_text('no_switches_check_why = "a judge probe"\n' + make + judge)
+    rounds.load_plan(path)
+
+
 @pytest.mark.parametrize("bad, message", [
     ('each = ["later"]', "not an earlier step"),
     ('command = "aomma score {runs:nowhere}"', "names nothing"),
@@ -113,11 +133,11 @@ def test_a_plan_is_checked_before_anything_runs(tmp_path, bad, message):
 
 def test_a_plan_that_builds_boxes_must_score_them_or_say_why_not(tmp_path):
     path = tmp_path / "plan.toml"
-    steps = '[[step]]\nid = "make"\ncommand = "true"\nmakes_runs = true\n\n[[step]]\nid = "gate4"\ncommand = "aomma judge-boxes {runs:make}"\n'
+    steps = 'no_switches_check_why = "not about switches"\n[[step]]\nid = "make"\ncommand = "true"\nmakes_runs = true\n\n[[step]]\nid = "gate4"\ncommand = "aomma judge-boxes {runs:make}"\n'
     path.write_text(steps)
     with pytest.raises(SystemExit, match="never scores them"):
         rounds.load_plan(path)
-    path.write_text('no_score_why = "a probe of the judge alone"\n' + steps)
+    path.write_text(steps.replace("\n[[step]]", '\nno_score_why = "a probe of the judge alone"\n[[step]]', 1))
     rounds.load_plan(path)
     path.write_text(steps + '\n[[step]]\nid = "score"\ncommand = "aomma score {runs:make} --scene boxes"\n')
     rounds.load_plan(path)
@@ -255,7 +275,8 @@ def test_a_plan_on_a_held_out_scan_must_say_how_it_uses_it(tmp_path, monkeypatch
 @pytest.mark.lab
 def test_the_project_lists_its_held_out_scans_as_they_are_named_in_scans():
     held = rounds.held_out_scans()
-    assert held == {"Scan-DiningScan-1795717793": "DiningScan", "Scan-GuestroomScan-1795796884": "GuestroomScan"}
+    assert held == {"Scan-DiningScan-1795717793": "DiningScan", "Scan-GuestroomScan-1795796884": "GuestroomScan",
+                    "Scan-DiningNew-1796327726": "DiningNew"}
 
 
 def test_an_ended_round_carries_its_next_prompt_for_the_dashboard(tmp_path):
@@ -269,3 +290,114 @@ def test_an_ended_round_carries_its_next_prompt_for_the_dashboard(tmp_path):
     prompts = {r["folder"] if "folder" in r else r["outcome"]: r["prompt"] for r in rounds.shown_rounds(lab)}
     assert prompts == {"done": "Read lab/20261202-done/x.txt",
                        "stopped: boom": "Find out why the round lab/20261202-stopped stopped (stopped: boom)"}
+
+
+# As in the Living3 round: a step run on each run fails on one of them; the steps after it get only the others.
+PLAN_ONE_FAILS = """
+title = "one run fails"
+folder = "test"
+
+[[step]]
+id = "make"
+title = "Make runs"
+command = "python -c 'import os; [os.makedirs(p, exist_ok=True) or print(p) for p in (\\"runs/a\\", \\"runs/b\\")]'"
+makes_runs = true
+
+[[step]]
+id = "staged"
+title = "Fail on b"
+each = ["make"]
+command = "python -c 'import sys; sys.exit(sys.argv[1].endswith(\\"b\\"))' {run}"
+log = "{run}/staged.log"
+
+[[step]]
+id = "then"
+title = "Work on each again"
+each = ["staged"]
+command = "python -c 'pass' {run}"
+log = "{run}/then.log"
+
+[[step]]
+id = "judge"
+title = "Take them all"
+command = "python -c 'import sys; print(sys.argv[1:])' {runs:staged}"
+"""
+
+
+def test_a_run_that_failed_a_step_is_left_out_of_the_steps_after_it(plan, tmp_path):
+    (tmp_path / "plan.toml").write_text(PLAN_ONE_FAILS)
+    folder = rounds.prepare(plan.relative_to(tmp_path), pinned=False)
+    state = rounds.run(folder)
+    make, staged, then, judge = state["steps"]
+    assert [i["phase"] for i in staged["items"]] == ["done", "failed"]
+    assert [i["id"] for i in then["items"]] == ["runs/a"]
+    log = (folder / "logs" / "judge.log").read_text()
+    assert "['runs/a']" in log and "left out, failed earlier: runs/b" in log
+    assert judge["items"][0]["phase"] == "done"
+    assert state["outcome"] == "done, 1 failed"
+
+
+def test_a_step_cut_off_by_a_stop_is_waiting_again_when_the_round_is_taken_up(plan, tmp_path):
+    folder = rounds.prepare(plan.relative_to(tmp_path), pinned=False)
+    state = json.loads((folder / rounds.STATE).read_text())
+    state["steps"][2]["items"] = [{"id": "", "phase": "live", "log": str(folder / "logs" / "all.log")}]
+    rounds.cut_off(state)
+    assert state["steps"][2]["items"][0]["phase"] == "waiting"
+    (folder / rounds.STATE).write_text(json.dumps(state))
+    state = rounds.run(folder)
+    assert state["steps"][2]["items"][0]["phase"] == "done" and state["steps"][2]["items"][0]["note"] is None
+
+
+def _ask(folder, name, age_s=0.0):
+    """An ask, from the round lab/<name>, that `folder` make way for it, last renewed `age_s` ago."""
+    (folder / rounds.YIELD).mkdir(exist_ok=True)
+    ask = folder / rounds.YIELD / name
+    ask.touch()
+    os.utime(ask, (ask.stat().st_mtime - age_s,) * 2)
+    return ask
+
+
+def test_an_ask_holds_while_its_round_waits_or_runs_and_lets_go_once_it_ends_or_goes_stale(plan, tmp_path):
+    folder = rounds.prepare(plan.relative_to(tmp_path), pinned=False)
+    higher = tmp_path / "lab" / "higher"
+    higher.mkdir()
+    ask = _ask(folder, "higher")
+    # Its round not started here yet (on another machine, copying): held while renewed.
+    assert rounds.holding(folder) == ["higher"]
+    (higher / background.PID).write_text(str(os.getpid()))
+    (higher / rounds.STATE).write_text(json.dumps({"finished": None}))
+    os.utime(ask, (0, 0))
+    assert rounds.holding(folder) == ["higher"]  # running: held however old the ask
+    (higher / rounds.STATE).write_text(json.dumps({"finished": ask.stat().st_mtime - 10}))
+    assert rounds.holding(folder) == ["higher"]  # an end from before the ask is an earlier try's
+    (higher / rounds.STATE).write_text(json.dumps({"finished": 10 ** 10}))
+    assert rounds.holding(folder) == [] and not ask.exists()
+    # Not renewed for half an hour, its round not running: let go.
+    (higher / background.PID).unlink()
+    stale = _ask(folder, "gone", age_s=rounds.YIELD_STALE_S + 60)
+    assert rounds.holding(folder) == [] and not stale.exists()
+
+
+def test_a_round_asked_to_make_way_pauses_before_its_next_command_and_then_carries_on(plan, tmp_path, monkeypatch):
+    folder = rounds.prepare(plan.relative_to(tmp_path), pinned=False)
+    seen = []
+
+    def sleep(seconds):  # while paused: the mark is there, the state says so; then the higher round ends
+        state = json.loads((folder / rounds.STATE).read_text())
+        seen.append((state["paused"]["for"], (folder / rounds.PAUSED).exists(),
+                     [i["phase"] for s in state["steps"] for i in s["items"]]))
+        (folder / rounds.YIELD / "higher").unlink()
+
+    monkeypatch.setattr(rounds.time, "sleep", sleep)
+    _ask(folder, "higher")
+    state = rounds.run(folder)
+    # Paused before its first command, nothing running meanwhile; then the round ran through.
+    assert seen == [(["higher"], True, ["waiting"])]
+    assert state["paused"] is None and not (folder / rounds.PAUSED).exists()
+    assert state["outcome"] == "done, 1 failed"
+
+
+def test_priority_is_zero_until_set(tmp_path):
+    assert rounds.priority(tmp_path) == 0
+    rounds.set_priority(tmp_path, 2)
+    assert rounds.priority(tmp_path) == 2

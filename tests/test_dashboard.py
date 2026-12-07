@@ -283,3 +283,32 @@ def test_a_round_shows_its_write_up_plan_pictures_and_step_output(tmp_path):
     assert [p["path"] for p in detail["pictures"]] == ["20261129-shape/crops.jpg"]
     # Only the logs kept in the round's folder: a per-run step's stay with its runs.
     assert [(l["file"], l["text"]) for l in detail["logs"]] == [("compare.txt", "rule holds\n")]
+
+
+def test_built_scenes_are_listed_and_one_is_sent_with_its_points(tmp_path):
+    import numpy as np
+
+    from aomma.dashboard import _SCENE_POINTS, list_scenes, scene_detail
+
+    def scene(folder, scan):
+        folder.mkdir(parents=True)
+        box = {"centre": [0, 0, 0], "size": [1, 1, 1], "heading_deg": 0}
+        items = [{"id": "desk", "one_view": False, "box": box, "sightings": [], "reports": []},
+                 {"id": "shell", "one_view": True, "box": None, "sightings": [], "reports": []}]
+        (folder / "scene.json").write_text(json.dumps({"scan": scan, "shots": {"005": "r5", "006": "r6"}, "left_out": {}, "items": items}))
+        np.savez_compressed(folder / "points.npz", **{"005/desk": np.full((_SCENE_POINTS * 3, 3), 1.234, np.float32)})
+
+    scene(tmp_path / "20261126-noise-floor" / "scene-base" / "Scan-OfficeScan-1", "Scan-OfficeScan-1")
+    scene(tmp_path / "scene" / "Scan-KitchenScan-2", "Scan-KitchenScan-2")
+    (tmp_path / "20261126-noise-floor" / "scene-base" / "notes").mkdir()  # no scene.json: not listed
+
+    listed = {row["path"]: row for row in list_scenes(tmp_path)}
+    office = listed["20261126-noise-floor/scene-base/Scan-OfficeScan-1"]
+    assert (office["round"], office["step"], office["shots"]) == ("20261126-noise-floor", "base", ["005", "006"])
+    assert (office["items"], office["many"], office["no_box"]) == (2, 1, 1)
+    assert listed["scene/Scan-KitchenScan-2"]["round"] is None
+
+    detail = scene_detail(tmp_path / "scene" / "Scan-KitchenScan-2")
+    sent = detail["points_mm"]["005/desk"]
+    assert len(sent) == _SCENE_POINTS * 3 and sent[0] == 1234  # a sample, flat, in mm
+    assert detail["items"][0]["id"] == "desk"

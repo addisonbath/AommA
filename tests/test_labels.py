@@ -306,3 +306,60 @@ def test_the_shells_wall_confirm_takes_rejected_pieces_out_of_walls_and_adds_con
     assert labels[100, 180] == by_id["back_wall"]["value"]  # added
     assert labels[100, 280] == by_id["wall_confirmed_2"]["value"]
     assert (labels[:200, :60] != by_id["back_wall"]["value"]).all()  # rejected
+
+
+def _corner_points(seed=0):
+    """A wall 3 m away (with 5 mm of depth noise) up to column 200, then a surface square to it running toward the
+    camera from that edge (x fixed at the corner's), as a cabinet's side meets the wall behind it."""
+    depth = np.full((H, W), 3.0) + np.random.default_rng(seed).normal(0, 0.005, (H, W))
+    points = _points(depth)
+    u = np.arange(W, dtype=float)
+    x0 = (200 - W / 2) / W * 3.0
+    side = u > 200
+    d = x0 * W / (u[side] - W / 2)
+    v = np.arange(H, dtype=float)[:, None]
+    points[:, side, 0] = x0
+    points[:, side, 1] = (v - H / 2) / W * d[None, :]
+    points[:, side, 2] = d[None, :]
+    return points
+
+
+def test_a_planar_wall_grows_along_its_plane_but_not_round_a_corner(monkeypatch):
+    import aomma.labels as labels_module
+
+    monkeypatch.setattr(labels_module, "WALL_GROW_PLANAR", True)
+    labels = np.zeros((H, W), np.int32)
+    labels[:, :120] = 1
+    grown, _ = grow(labels, [RANK["wall"]], _corner_points())
+    assert (grown[:, 125:195] == 1).mean() > 0.95
+    assert (grown[:, 206:] == 1).sum() == 0
+
+
+def test_a_built_in_grows_round_its_box_and_a_wall_not_into_what_the_confirm_rejected():
+    labels = np.zeros((H, W), np.int32)
+    labels[:, :100] = 1  # a wall
+    labels[:, 150:200] = 2  # a built-in's front face
+    points = _points(np.full((H, W), 3.0))
+    box = np.full((H, W), np.inf)
+    box[:, 150:260] = 0.0  # its front and side lie on its box
+    rejected = np.zeros((H, W), bool)
+    rejected[:, 100:150] = True
+    grown, _ = grow(labels, [RANK["wall"], RANK["builtin"]], points, off_walls=rejected, boxes={2: box})
+    assert (grown[:, 200:260] == 2).all()  # round its corner, off the wall's plane or not
+    assert not (grown[:, 100:150] == 1).any()  # the wall may not take what the confirm rejected
+
+
+def test_a_wall_growing_near_only_reaches_just_past_its_own_pixels(monkeypatch):
+    """A flat wall 3 m away whose mask stops 140 rows short of the frame's foot: by its whole plane it fills the rest;
+    with `WALL_GROW_NEAR` it takes only the pixels its own lie near enough to judge (half a near window), no more."""
+    import aomma.labels as labels_module
+
+    depth = np.full((H, W), 3.0)
+    labels = np.zeros((H, W), np.int32)
+    labels[:100] = 1
+    grown, _ = grow(labels, [RANK["wall"]], _points(depth))
+    assert (grown == 1).all()
+    monkeypatch.setattr(labels_module, "WALL_GROW_NEAR", True)
+    grown, _ = grow(labels, [RANK["wall"]], _points(depth))
+    assert (grown[100:103] == 1).all()
+    assert (grown[115:] == 0).all()

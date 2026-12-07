@@ -166,7 +166,7 @@ def write_layer(run_dir: Path, project: Path) -> list[dict]:
     The run's own scene.usda is left as it is (Z up, the run's world), for the run's renders and scorers.
     """
     import numpy as np
-    from pxr import Gf, Usd, UsdGeom, Vt
+    from pxr import Gf, Usd, UsdGeom
 
     from aomma.capture import Scan
     from aomma.layout import SceneLayout

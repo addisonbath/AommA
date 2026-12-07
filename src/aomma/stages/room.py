@@ -620,7 +620,6 @@ def tidy_walls(walls: list[Proxy]) -> list[Proxy]:
 def wall_face(wall: Proxy, camera_position: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """A wall slab's room-facing face as (bottom-left corner, vector along it, unit normal into the room)."""
     yaw = np.radians(wall.yaw_deg)
-    along = np.array([np.cos(yaw), np.sin(yaw), 0.0])
     normal = np.array([-np.sin(yaw), np.cos(yaw), 0.0])
     centre = np.array(wall.translate)
     if normal @ (camera_position - centre) < 0:

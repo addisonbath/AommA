@@ -215,3 +215,143 @@ def test_a_round_never_brought_back_still_says_so(lab, monkeypatch):
     with pytest.raises(remote.Lost):
         remote.watch({"name": "jai"}, folder)
     assert notes and "--reattach" in notes[0][1] and f"Read {folder}/answers.txt" in notes[0][1]
+
+
+def _never_started(lab, monkeypatch):
+    """A round whose earlier try stopped before it started there, set up to be sent again."""
+    folder, calls = _ended_there(lab, monkeypatch)
+    (folder / remote.REMOTE).write_text(json.dumps({"host": "jai", "phase": "not started"}))
+    state = json.loads((folder / rounds.STATE).read_text())
+    state.update(outcome="stopped before it started on jai: Lost()")
+    (folder / rounds.STATE).write_text(json.dumps(state))
+    monkeypatch.setattr(remote.time, "sleep", lambda s: None)
+    return folder, calls
+
+
+def test_a_round_sent_again_goes_there_without_the_last_tries_end(lab, monkeypatch):
+    folder, calls = _never_started(lab, monkeypatch)
+    remote.run_on(folder, "jai")
+    assert calls["start"]["state"]["finished"] is None and calls["start"]["state"]["outcome"] is None
+
+
+def test_waiting_for_its_turn_outlasts_a_lost_connection(lab, monkeypatch):
+    folder, calls = _never_started(lab, monkeypatch)
+    answers = iter([remote.Lost("jai: timed out"), ["lab/other"], remote.Lost("jai: timed out"), []])
+
+    def running(machine):
+        answer = next(answers)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(remote, "running_rounds", running)
+    remote.run_on(folder, "jai")
+    assert calls["start"] and calls["watched"]
+    assert json.loads((folder / remote.REMOTE).read_text()).get("lost") is None
+
+
+def test_a_round_that_cannot_be_sent_says_so(lab, monkeypatch):
+    folder, calls = _never_started(lab, monkeypatch)
+    notes = []
+    monkeypatch.setattr(remote.background, "notify", lambda title, prompt: notes.append(title))
+    monkeypatch.setattr(remote, "memory_free_gb", lambda machine: (_ for _ in ()).throw(RuntimeError("vm_stat failed")))
+    with pytest.raises(RuntimeError):
+        remote.run_on(folder, "jai")
+    assert notes == ["aomma round stopped"]
+    assert json.loads((folder / remote.REMOTE).read_text())["phase"] == "not started"
+
+
+def _running_here(lab, name, priority=0, paused=False):
+    folder = _round(lab, name, running=True)
+    (folder / rounds.STATE).write_text(json.dumps({"code": {"commit": "abc"}, "started": 1.0,
+                                                   "paused": {"for": ["x"], "since": 1.0} if paused else None}))
+    rounds.set_priority(folder, priority)
+    return folder
+
+
+def test_a_higher_round_asks_the_lower_one_here_to_pause_and_takes_its_place(lab, monkeypatch):
+    monkeypatch.setattr(remote, "hosts", lambda: {})
+    lower = _running_here(lab, "lower")
+    folder = _round(lab, "urgent", running=True)
+    rounds.set_priority(folder, 1)
+    waits = []
+
+    def sleep(seconds):  # the lower round reaches the end of its step and pauses
+        waits.append(json.loads((folder / remote.REMOTE).read_text())["phase"])
+        state = json.loads((lower / rounds.STATE).read_text())
+        (lower / rounds.STATE).write_text(json.dumps({**state, "paused": {"for": ["urgent"], "since": 2.0}}))
+
+    monkeypatch.setattr(remote.time, "sleep", sleep)
+    assert remote.choose(folder) == remote.HERE
+    assert "asked lower" in waits[0]
+    assert (lower / rounds.YIELD / "urgent").exists()
+    # Once it ends, the lower round is let go.
+    remote.release(folder)
+    assert not (lower / rounds.YIELD / "urgent").exists() and not (folder / remote.ASKED).exists()
+
+
+def test_a_round_of_the_same_priority_is_not_asked_to_pause(lab, monkeypatch):
+    monkeypatch.setattr(remote, "hosts", lambda: {})
+    lower = _running_here(lab, "same")
+    folder = _round(lab, "new", running=True)
+    kind, why = remote.place(remote.HERE, folder, remote.under_way(), ask=True)
+    assert kind == "blocked" and "same" in why
+    assert not (lower / rounds.YIELD).exists()
+
+
+def test_a_higher_round_waiting_goes_before_a_lower_one(lab):
+    higher = _round(lab, "higher", running=True, host="jai")
+    rounds.set_priority(higher, 1)
+    folder = _round(lab, "new", running=True)
+    assert remote.place("jai", folder, remote.under_way(), ask=False)[0] == "blocked"
+    # Even waiting for jai itself, as `--on jai` does.
+    assert remote.place("jai", folder, remote.under_way(), ask=False, choosing=False)[0] == "blocked"
+
+
+def test_choosing_asks_only_one_machine_and_lets_the_other_go(lab, monkeypatch):
+    lower_there = _round(lab, "there", running=True, host="jai")
+    (lower_there / remote.REMOTE).write_text(json.dumps({"host": "jai", "started_there": 1.0}))
+    lower_here = _running_here(lab, "here")
+    folder = _round(lab, "urgent", running=True)
+    rounds.set_priority(folder, 1)
+    sent = []
+    monkeypatch.setattr(remote, "host", lambda name: {"name": name})
+    monkeypatch.setattr(remote, "ssh", lambda machine, command, **k: sent.append(command) or "")
+
+    def sleep(seconds):  # the round here pauses first (it was never asked); then the one on jai does
+        state = json.loads((lower_there / rounds.STATE).read_text())
+        (lower_there / rounds.STATE).write_text(json.dumps({**state, "paused": {"for": ["urgent"], "since": 2.0}}))
+
+    monkeypatch.setattr(remote.time, "sleep", sleep)
+    assert remote.choose(folder) == "jai"
+    # jai is asked (the faster machine); the round here never is.
+    assert any("lab/there/yield/urgent" in c for c in sent)
+    assert not (lower_here / rounds.YIELD).exists()
+    assert json.loads((folder / remote.ASKED).read_text()) == [["jai", "lab/there"]]
+
+
+def test_a_round_on_jai_with_other_packages_is_waited_for_not_paused(lab, monkeypatch):
+    lower = _round(lab, "there", running=True, host="jai")
+    (lower / remote.REMOTE).write_text(json.dumps({"host": "jai", "started_there": 1.0}))
+    folder = _round(lab, "urgent", running=True)
+    (folder / rounds.STATE).write_text(json.dumps({"code": {"commit": "def"}}))
+    rounds.set_priority(folder, 1)
+    sent = []
+    monkeypatch.setattr(remote, "host", lambda name: {"name": name})
+    monkeypatch.setattr(remote, "ssh", lambda machine, command, **k: sent.append(command) or "")
+    locks = {"abc": "lock-1", "def": "lock-2"}
+    monkeypatch.setattr(remote, "_lock_at", lambda commit: locks[commit])
+    kind, why = remote.place("jai", folder, remote.under_way(), ask=True)
+    assert kind == "blocked" and "uv.lock differs" in why and not sent
+    # The same packages: asked to pause.
+    locks["def"] = "lock-1"
+    assert remote.place("jai", folder, remote.under_way(), ask=True)[0] == "asked" and sent
+
+
+def test_a_round_sent_again_shows_as_waiting_not_ended(lab, monkeypatch):
+    folder, calls = _never_started(lab, monkeypatch)
+    seen = []
+    monkeypatch.setattr(remote, "running_rounds", lambda machine: seen.append(
+        {k: json.loads((folder / rounds.STATE).read_text())[k] for k in ("started", "finished", "outcome")}) or [])
+    remote.run_on(folder, "jai")
+    assert seen[0] == {"started": None, "finished": None, "outcome": None}

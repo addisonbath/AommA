@@ -225,7 +225,7 @@ def chamfered_corners(walls: list[Proxy], points: np.ndarray, eye: np.ndarray) -
             a, b = walls[i], walls[j]
             if abs((a.yaw_deg - b.yaw_deg) % 180 - 90) > 5:
                 continue
-            (corner_a, unit_a, normal_a), (corner_b, unit_b, normal_b) = faces[a.id], faces[b.id]
+            (corner_a, unit_a, _), (corner_b, unit_b, _) = faces[a.id], faces[b.id]
             meet = _meet(corner_a, unit_a, corner_b, unit_b)
             if meet is None or not on[a.id].any() or not on[b.id].any():
                 continue

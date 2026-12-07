@@ -27,6 +27,20 @@ def test_survey_ids_are_unique_across_walls_built_ins_and_openings():
     assert survey.kinds == {"cabinets": "base_cabinets", "counter": "counter", "cabinets_2": "window"}
 
 
+
+def test_an_entry_missing_a_needed_field_is_left_out_not_the_survey():
+    # As the local model replied for one Living3 photo: a doorway with no size and nothing it rests on.
+    reply = survey_reply(
+        walls=[{"id": "back_wall", "bbox_2d": [0, 0, 1000, 1000], "description": "white"}],
+        built_ins=[{"id": "shelves", "kind": "shelving", **ENTRY}],
+        openings=[{"id": "doorway", "kind": "doorway", "bbox_2d": [600, 0, 900, 800], "description": "open doorway"},
+                  {"id": "window", "kind": "window", **ENTRY, "on": "wall"}],
+    )
+    survey = parse_survey(reply)
+    assert [o.id for o in survey.openings] == ["window"]
+    assert survey.kinds == {"shelves": "shelving", "window": "window"}
+    assert survey.incomplete == {"doorway": ["size_m", "on"]}
+
 def test_scale_comes_from_standard_tops_and_is_refused_when_the_camera_would_be_unlikely():
     survey = parse_survey(survey_reply(
         built_ins=[{"id": "counter", "kind": "counter", **ENTRY}, {"id": "shelf", "kind": "shelving", **ENTRY}],

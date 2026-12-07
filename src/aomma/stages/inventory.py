@@ -99,6 +99,42 @@ def parse_inventory(text: str) -> Inventory:
     return inventory
 
 
+ASK_AGAIN = """
+
+Your last reply could not be used ({problem}). Reply again in full, with JSON only as above: every entry with every
+field asked for."""
+
+
+def _problem(error: Exception) -> str:
+    """What was wrong with a reply, short enough to say back to the model: pydantic's report without the values it
+    echoes and its links."""
+    lines = [line.strip() for line in str(error).splitlines() if line.strip() and not line.strip().startswith("For further")]
+    return "; ".join(re.sub(r"\s*\[type=.*", "", line) for line in lines)[:400]
+
+
+def ask_parsed(vlm: VLM, image_jpeg: bytes, prompt: str, schema: dict, parse, label: str, ledger: Ledger, kind: str):
+    """Ask, and parse the reply with `parse`; a reply that is not JSON or leaves out a field asked for is asked once
+    more, saying what was wrong. The local MLX runner does not hold the reply to the schema, and asked the same again at
+    temperature 0 the model says the same (Living3 005's survey: a doorway without `size_m` or `on`, in both draws).
+    Returns the parsed reply and the raw text, both replies when asked again."""
+    ledger.check_budget()
+    text, usage = vlm.ask(image_jpeg, prompt, schema, label=label)
+    ledger.record(kind, usage)
+    try:
+        return parse(text), text
+    except ValueError as error:  # pydantic's ValidationError and json's JSONDecodeError are ValueErrors
+        problem = _problem(error)
+    print(f"{label}: reply not usable ({problem}); asking again", flush=True)
+    ledger.check_budget()
+    again, usage = vlm.ask(image_jpeg, prompt + ASK_AGAIN.format(problem=problem), schema, label=f"{label}, again")
+    ledger.record(kind, usage)
+    try:
+        return parse(again), f"{text}\n\n--- asked again ({problem}) ---\n\n{again}"
+    except ValueError as error:
+        # The replies are lost otherwise: the stages keep the raw text only once it parses.
+        raise ValueError(f"{label}: reply not usable twice ({_problem(error)}): {again!r}") from error
+
+
 def take_inventory(image: Image.Image, vlm: VLM, ledger: Ledger) -> tuple[Inventory, str]:
     """Return the parsed inventory and the raw reply (kept for debugging)."""
     ledger.check_budget()

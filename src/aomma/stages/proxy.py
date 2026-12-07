@@ -72,8 +72,10 @@ def fit_proxies(
     masks: dict[str, np.ndarray],
     inventory: Inventory,
     camera_position: np.ndarray,
+    floor_placed: bool = True,
 ) -> list[Proxy]:
-    """Fit an upright box to each object; objects with too few 3D points are skipped."""
+    """Fit an upright box to each object; objects with too few 3D points are skipped. One listed on the floor is
+    stood on it (z = 0) only when `floor_placed`: with the floor out of view, its bottom is where its points end."""
     pixels = np.asarray(image).astype(np.float32) / 255
     valid = np.isfinite(points_world).all(axis=-1)
     proxies = []
@@ -85,7 +87,7 @@ def fit_proxies(
 
         # Percentiles throughout: depth at a mask's edge smears into the background.
         bottom, top = np.percentile(pts[:, 2], [2, 98])
-        if obj.on == "floor":
+        if obj.on == "floor" and floor_placed:
             bottom = 0.0
 
         # Footprint: the yaw whose bounding rectangle has the smallest area.

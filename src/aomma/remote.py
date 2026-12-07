@@ -17,6 +17,7 @@ capture check on them. The machines are named in `config/local.yaml` (not in git
         git: jai                        # the git remote here that reaches root's repository
 """
 
+import functools
 import json
 import re
 import shlex
@@ -45,7 +46,8 @@ NICE = 10
 _WHILE_RUNNING = ["--include=/round.json", "--include=/*.txt", "--include=/*.log", "--include=/logs/",
                   "--include=/logs/**", "--exclude=*"]
 # The other machine's own process files, never copied over this machine's.
-_THEIRS = ["--exclude=/run.pid", "--exclude=/run.log", f"--exclude=/{REMOTE}"]
+_THEIRS = ["--exclude=/run.pid", "--exclude=/run.log", f"--exclude=/{REMOTE}", f"--exclude=/{rounds.YIELD}/",
+           f"--exclude=/{rounds.PAUSED}", f"--exclude=/{rounds.PRIORITY}", "--exclude=/asked.json"]
 _PATH = "export PATH=/opt/homebrew/bin:/usr/local/bin:$PATH; "
 _AOMMA = ".venv/bin/python -c 'from aomma.cli import main; main()'"
 
@@ -205,9 +207,9 @@ def memory_free_gb(machine: dict) -> float:
 
 
 def running_rounds(machine: dict) -> list[str]:
-    """Round folders with a live process there."""
-    out = ssh(machine, "for p in lab/*/run.pid; do [ -f \"$p\" ] && kill -0 \"$(cat \"$p\")\" 2>/dev/null "
-                       "&& dirname \"$p\"; done; true")
+    """Round folders with a live process there, but for those paused to make way for a higher round."""
+    out = ssh(machine, f"for p in lab/*/run.pid; do [ -f \"$(dirname \"$p\")/{rounds.PAUSED}\" ] && continue; "
+                       "[ -f \"$p\" ] && kill -0 \"$(cat \"$p\")\" 2>/dev/null && dirname \"$p\"; done; true")
     return out.split()
 
 
@@ -312,21 +314,141 @@ def machine_of(folder: Path) -> str | None:
         return None
 
 
-def busy(lab_dir: Path = Path("lab")) -> dict[str, list[str]]:
-    """The rounds under way from here, by the machine each runs on (one still choosing is on none)."""
-    found: dict[str, list[str]] = {}
+def under_way(lab_dir: Path = Path("lab")) -> list[dict]:
+    """The rounds under way from here: each one's folder, the machine it runs on or waits for (None while choosing),
+    its priority, whether it has started there (else it waits its turn) and whether it is paused for a higher one."""
+    found = []
     for path in lab_dir.glob(f"*/{rounds.STATE}"):
         folder = path.parent
         if not background.alive(folder / background.PID):
             continue
         try:
-            if json.loads(path.read_text()).get("finished"):
-                continue
+            state = json.loads(path.read_text())
+            note = json.loads((folder / REMOTE).read_text()) if (folder / REMOTE).exists() else {}
         except (OSError, json.JSONDecodeError):
             continue
-        if (where := machine_of(folder)) is not None:
-            found.setdefault(where, []).append(str(folder))
+        if state.get("finished") and not (note.get("host") and not note.get("started_there")):
+            continue
+        where = machine_of(folder)
+        found.append({"folder": str(folder), "machine": where, "priority": rounds.priority(folder),
+                      "running": where == HERE or bool(note.get("started_there")), "paused": bool(state.get("paused"))})
     return found
+
+
+def busy(lab_dir: Path = Path("lab")) -> dict[str, list[str]]:
+    """The rounds under way from here, by the machine each runs on (one still choosing is on none)."""
+    found: dict[str, list[str]] = {}
+    for entry in under_way(lab_dir):
+        if entry["machine"] is not None:
+            found.setdefault(entry["machine"], []).append(entry["folder"])
+    return found
+
+
+# --- priority: a higher round waiting for a machine asks the lower ones running there to pause (rounds.py)
+
+ASKED = "asked.json"
+
+
+def place(name: str, folder: Path, rounds_now: list[dict], ask: bool, choosing: bool = False) -> tuple[str, str]:
+    """Whether the round in `folder` may take machine `name` now, as ("free" | "asked" | "blocked", why).
+
+    A higher round waiting for the machine (or still choosing one) goes first, and while this one is `choosing`, so
+    does one of the same priority already waiting for it; a round running there at the same priority or higher keeps
+    it; lower rounds running there are asked to pause (with `ask`), and the machine is free once they all have."""
+    mine = rounds.priority(folder)
+    others = [r for r in rounds_now if Path(r["folder"]).name != folder.name]
+    for r in others:
+        first = r["priority"] > mine or (choosing and r["priority"] == mine and r["machine"] == name)
+        if not r["running"] and first and r["machine"] in (None, name):
+            return "blocked", f"{Path(r['folder']).name} waits for {name} first (priority {r['priority']})"
+    there_now = [r for r in others if r["running"] and r["machine"] == name]
+    keeping = [r for r in there_now if r["priority"] >= mine]
+    if keeping:
+        return "blocked", f"{name} is running " + ", ".join(Path(r["folder"]).name for r in keeping)
+    lower = [r for r in there_now if r["priority"] < mine]
+    if name != HERE:
+        # Starting there syncs its one .venv to this round's uv.lock, and the paused round would carry on with those
+        # packages; so a round whose commit locks other packages is not paused, only waited for.
+        other_packages = [Path(r["folder"]).name for r in lower if _lock_of(r["folder"]) != _lock_of(folder)]
+        if other_packages:
+            return "blocked", (f"{name} is running {', '.join(other_packages)}, whose uv.lock differs from this round's: "
+                               "not paused, waited for")
+    if ask:
+        for r in lower:
+            _ask(name, folder, Path(r["folder"]))
+    pausing = [Path(r["folder"]).name for r in lower if not r["paused"]]
+    if pausing:
+        return "asked", f"asked {', '.join(pausing)} on {name} to pause after its current step"
+    return "free", ""
+
+
+def _lock_of(folder: str | Path) -> str | None:
+    """The git object of uv.lock at the commit a round is pinned to (None for the working tree, or not known)."""
+    try:
+        commit = (json.loads((Path(folder) / rounds.STATE).read_text()).get("code") or {}).get("commit")
+    except (OSError, json.JSONDecodeError):
+        return None
+    return _lock_at(commit) if commit else None
+
+
+@functools.cache
+def _lock_at(commit: str) -> str | None:
+    found = subprocess.run(["git", "-C", str(CODE_ROOT), "rev-parse", f"{commit}:uv.lock"], capture_output=True, text=True)
+    return found.stdout.strip() if found.returncode == 0 else None
+
+
+def _ask(name: str, folder: Path, other: Path) -> None:
+    """Ask the round in `other` (on machine `name`) to make way for this one, or renew the ask; noted in asked.json."""
+    ask = f"{other}/{rounds.YIELD}/{folder.name}"
+    try:
+        if name == HERE:
+            (other / rounds.YIELD).mkdir(exist_ok=True)
+            Path(ask).touch()
+        else:
+            ssh(host(name), f"mkdir -p {shlex.quote(str(other / rounds.YIELD))} && touch {shlex.quote(ask)}")
+    except (Lost, RuntimeError, OSError):
+        return
+    asked = _asked(folder)
+    if [name, str(other)] not in asked:
+        _write_asked(folder, asked + [[name, str(other)]])
+
+
+def _asked(folder: Path) -> list[list[str]]:
+    try:
+        return json.loads((folder / ASKED).read_text())
+    except (OSError, json.JSONDecodeError):
+        return []
+
+
+def _write_asked(folder: Path, asked: list) -> None:
+    if asked:
+        (folder / ASKED).write_text(json.dumps(asked))
+    else:
+        (folder / ASKED).unlink(missing_ok=True)
+
+
+def renew(folder: Path) -> None:
+    """Renew every ask this round has made, so the rounds it paused stay paused while it gets ready to start."""
+    for name, other in _asked(folder):
+        _ask(name, folder, Path(other))
+
+
+def release(folder: Path, keep: str | None = None) -> None:
+    """Take back this round's asks, but for those on machine `keep`: the rounds it paused carry on."""
+    kept = []
+    for name, other in _asked(folder):
+        if name == keep:
+            kept.append([name, other])
+            continue
+        ask = f"{other}/{rounds.YIELD}/{folder.name}"
+        try:
+            if name == HERE:
+                Path(ask).unlink(missing_ok=True)
+            else:
+                ssh(host(name), f"rm -f {shlex.quote(ask)}")
+        except (Lost, RuntimeError, OSError):
+            pass  # left to go stale there once this round has ended (rounds.holding)
+    _write_asked(folder, kept)
 
 
 def _free(name: str) -> bool:
@@ -352,17 +474,26 @@ def choose(folder: Path, poll_s: float = 60) -> str:
     while True:
         with _CHOOSING.open("w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            taken = busy()
+            now = under_way()
             # Another machine runs only committed code.
-            for name in hosts() if pinned else []:
-                if name not in taken and _free(name):
-                    _note(folder, host=name, phase="waiting for its turn")
-                    return name
-            if HERE not in taken:
-                (folder / REMOTE).unlink(missing_ok=True)
-                return HERE
-            others = ", ".join(f"{where}: {', '.join(Path(f).name for f in folders)}" for where, folders in taken.items())
-            _note(folder, phase=f"choosing a machine: all busy ({others})")
+            names = [*(hosts() if pinned else []), HERE]
+            why = []
+            # First a machine free as it is; then the first where lower rounds can be asked to make way.
+            for ask in (False, True):
+                for name in names:
+                    kind, text = place(name, folder, now, ask, choosing=True)
+                    if kind == "free" and (name == HERE or _free(name)):
+                        release(folder, keep=name)
+                        if name == HERE:
+                            (folder / REMOTE).unlink(missing_ok=True)
+                        else:
+                            _note(folder, host=name, phase="waiting for its turn")
+                        return name
+                    if ask:
+                        why.append(text or f"{name} is busy")
+                        if kind == "asked":
+                            break
+            _note(folder, phase=f"choosing a machine: {'; '.join(why)}")
         time.sleep(poll_s)
 
 
@@ -395,18 +526,24 @@ def run_on(folder: Path, name: str | None = None, reattach: bool = False, retry_
             raise SystemExit(f"{folder} was never started on {name}: run it with --on {name}")
         if not state.get("code"):
             raise SystemExit("a round on another machine runs committed code: prepare it without --working-tree")
+        rounds.cut_off(state)
+        # An earlier try's start and end, cleared while it waits too, or the dashboard shows it ended (offering no
+        # priority) or running; the round sets its start once it runs there.
+        state.update(started=None, finished=None, outcome=None)
+        rounds._save(folder, state)
         _note(folder, host=name, phase="waiting for its turn")
-        while busy := running_rounds(machine):
-            _note(folder, phase=f"waiting: {name} is running {', '.join(busy)}")
-            time.sleep(60)
-        while (free := memory_free_gb(machine)) < FREE_GB:
-            _note(folder, phase=f"waiting: {name} has {free:.0f} GB free, under {FREE_GB}")
-            time.sleep(60)
         try:
+            _wait_for_turn(machine, folder)
+            # An earlier try that stopped before starting left its end in the state: cleared before the state is
+            # copied there, or the watcher reads that end back and stops while the round runs.
+            state.update(finished=None, outcome=None)
+            rounds._save(folder, state)
             _note(folder, phase=f"sending code {state['code']['commit'][:12]}")
             push_code(machine, state["code"]["commit"])
             _note(folder, phase="copying its inputs")
             copied = copy_inputs(machine, state)
+            # The rounds it paused let go of an ask not renewed for half an hour; copying can take a while.
+            renew(folder)
             pid = start(machine, folder, retry_failed)
         except BaseException as error:
             # Stopped before it started there: said here, as a round that stops says it.
@@ -419,6 +556,37 @@ def run_on(folder: Path, name: str | None = None, reattach: bool = False, retry_
         note = _note(folder, phase="running", started_there=time.time(), pid_there=pid, copied=copied)
         print(f"started on {name} (process {pid}); copied {len(copied)} inputs and their refs", flush=True)
     return watch(machine, folder)
+
+
+def _wait_for_turn(machine: dict, folder: Path) -> None:
+    """Wait here until the other machine runs no round and has the memory free; a lost connection (this Mac asleep,
+    the network down) is waited out, not taken as an end."""
+    name = machine["name"]
+    lost_since = None
+    while True:
+        kind, text = place(name, folder, under_way(), ask=True)
+        if kind != "free":
+            _note(folder, phase=f"waiting: {text}")
+            time.sleep(60)
+            continue
+        try:
+            busy = running_rounds(machine)
+            free = None if busy else memory_free_gb(machine)
+        except Lost as error:
+            lost_since = lost_since or time.time()
+            _note(folder, lost=f"since {datetime.fromtimestamp(lost_since):%H:%M:%S}: {error}")
+            time.sleep(60)
+            continue
+        if lost_since:
+            _note(folder, lost=None)
+            lost_since = None
+        if busy:
+            _note(folder, phase=f"waiting: {name} is running {', '.join(busy)}")
+        elif free < FREE_GB:
+            _note(folder, phase=f"waiting: {name} has {free:.0f} GB free, under {FREE_GB}")
+        else:
+            return
+        time.sleep(60)
 
 
 def watch(machine: dict, folder: Path) -> dict:

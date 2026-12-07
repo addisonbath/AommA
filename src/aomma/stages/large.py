@@ -22,7 +22,7 @@ from scipy.ndimage import binary_fill_holes
 from aomma.backends.vlm import VLM
 from aomma.ledger import Ledger
 from aomma.stages.image import to_jpeg
-from aomma.stages.inventory import InventoryObject, parse_inventory
+from aomma.stages.inventory import InventoryObject, ask_parsed, parse_inventory
 from aomma.stages.pose import (
     _WALL_SLACK_M, Pose, Wall, _upright_faces_angle_deg, euler_xyz_deg, lowest, matrix_from_euler_xyz_deg, rotation_z,
 )
@@ -230,14 +230,9 @@ def take_large(
     """Return the parsed list of large items and the raw reply (kept for debugging)."""
     listed = "\n".join(f'- "{o.id}": {o.description}, box {[round(v) for v in o.bbox_2d]}' for o in built_ins) or "- none"
     prompt = PROMPT.format(room_type=room_type or "room", built_ins=listed, kinds=", ".join(f'"{k}"' for k in KINDS))
-    ledger.check_budget()
-    text, usage = vlm.ask(to_jpeg(image), prompt, SCHEMA, label="large items")
-    ledger.record("large items", usage)
-    try:
-        return parse_large(text, set(taken), {o.id for o in built_ins}), text
-    except json.JSONDecodeError as error:
-        # The reply is lost otherwise: debug/large_survey_raw.txt is written only once it parses.
-        raise ValueError(f"large items reply is not JSON ({error}): {text!r}") from error
+    ids = {o.id for o in built_ins}
+    return ask_parsed(vlm, to_jpeg(image), prompt, SCHEMA, lambda text: parse_large(text, set(taken), ids), "large items",
+                      ledger, "large items")
 
 
 def _place(pose: Pose, points: np.ndarray) -> np.ndarray:

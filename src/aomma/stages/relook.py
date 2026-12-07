@@ -38,7 +38,7 @@ from aomma.layout import SceneLayout
 from aomma.stages.proxy import Proxy
 from aomma.stages.room import sight_face
 from aomma.ledger import Ledger
-from aomma.stages.image import to_jpeg
+from aomma.stages.image import full_photo, to_jpeg
 from aomma.stages.inventory import Inventory, InventoryObject
 from aomma.stages.large import KINDS as LARGE_KINDS
 from aomma.stages.segment import segment
@@ -308,7 +308,7 @@ def relook(run_dir: Path, vlm, ledger: Ledger, comfy, off_wall_only: bool = Fals
     elif take_out_earlier(run_dir) or not (run_dir / "labels.json").exists():
         label_run(run_dir)
     image = Image.open(run_dir / "input.jpg").convert("RGB")
-    photo = Image.open(run_dir / "photo.jpg") if (run_dir / "photo.jpg").exists() else image
+    photo = full_photo(run_dir, image)
     if abs(photo.width / photo.height - image.width / image.height) > 0.01:
         photo = image
     room_type = json.loads((run_dir / "survey.json").read_text()).get("room_type", "room")
