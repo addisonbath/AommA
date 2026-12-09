@@ -5,11 +5,9 @@ import json
 import math
 from pathlib import Path
 
-from PIL import Image, ImageOps
+from PIL import ExifTags, Image, ImageOps
 from pydantic import BaseModel
 
-_EXIF_IFD = 0x8769
-_FOCAL_LENGTH_35MM = 0xA405
 # Diagonal of the 36x24mm frame that "35mm-equivalent" focal lengths refer to.
 _FULL_FRAME_DIAGONAL_MM = math.hypot(36.0, 24.0)
 # Used when the photo has no EXIF: a typical phone main camera.
@@ -41,7 +39,7 @@ def load_source(path: Path) -> Image.Image:
 def load_working_image(path: Path, max_side: int) -> tuple[Image.Image, Intrinsics]:
     """Return the photo rotated upright and downscaled, with its intrinsics."""
     raw = Image.open(path)
-    focal = raw.getexif().get_ifd(_EXIF_IFD).get(_FOCAL_LENGTH_35MM)
+    focal = raw.getexif().get_ifd(ExifTags.IFD.Exif).get(ExifTags.Base.FocalLengthIn35mmFilm)
     image = ImageOps.exif_transpose(raw).convert("RGB")
     image.thumbnail((max_side, max_side))
 

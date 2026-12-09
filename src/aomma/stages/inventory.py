@@ -8,7 +8,7 @@ from pydantic import BaseModel
 
 from aomma.backends.vlm import VLM
 from aomma.layout import Vec3
-from aomma.ledger import Ledger
+from aomma.vlm.ledger import Ledger
 from aomma.stages.image import to_jpeg
 
 PROMPT = """\
@@ -73,6 +73,33 @@ class Inventory(BaseModel):
     objects: list[InventoryObject]
 
 
+# Every box answer is held to the 0-1000 scale the prompts ask for. Qwen's models give relative boxes on that grid, and
+# qwen4 may overshoot 1000 a little on some prompts and aspect ratios (QwenLM's own advice is to clamp). In
+# 108 builds it also gave 6 of its replies wholly on a 0-1 scale, read as specks in the photo's corner, and twice a box
+# upside down, which crashed a run; qwen3.8 did neither in 364 boxes. On: clamp to the photo, and refuse an upside-down
+# box or an all-fractions reply so ask_parsed asks again, saying why. Off (`lab/without.py boxes_checked`): taken as
+# given. A good reply is unchanged either way.
+BOXES_CHECKED = True
+
+
+def check_boxes(inventory: Inventory) -> None:
+    """Clamp each box to the photo's 0-1000 frame; raise ValueError for a box with its far edge before its near one,
+    or for a reply whose every coordinate is at most 1. An honest 0-1000 reply has no box inside a thousandth of the
+    frame's corner, so all-fractions means the 0-1 scale (a lone box at the origin, [0, 0, 1, 1], could be either; a
+    reply needs some coordinate above 0 to count)."""
+    boxes = [obj.bbox_2d for obj in inventory.objects]
+    values = [v for box in boxes for v in box]
+    if values and max(abs(v) for v in values) <= 1 and max(values) > 0:
+        raise ValueError(f"every bbox_2d is between 0 and 1 (first: {list(boxes[0])}): boxes are whole numbers on the "
+                         "0-1000 scale, thousandths of the image, not fractions of 1")
+    for obj in inventory.objects:
+        x1, y1, x2, y2 = obj.bbox_2d
+        if x2 < x1 or y2 < y1:
+            raise ValueError(f"{obj.id}: bbox_2d {list(obj.bbox_2d)} is not [x1, y1, x2, y2] with x1 <= x2 and y1 <= y2, "
+                             "on the 0-1000 scale")
+        obj.bbox_2d = tuple(min(max(float(v), 0.0), 1000.0) for v in obj.bbox_2d)
+
+
 def parse_inventory(text: str) -> Inventory:
     """Parse a model reply, tolerating code fences and a bare top-level list."""
     match = re.search(r"[\[{].*[\]}]", text, re.DOTALL)
@@ -82,6 +109,9 @@ def parse_inventory(text: str) -> Inventory:
     if isinstance(data, list):
         data = {"objects": data}
     inventory = Inventory.model_validate(data)
+
+    if BOXES_CHECKED:
+        check_boxes(inventory)
 
     # Ids become USD prim names, so force them to be unique identifiers.
     renamed: dict[str, str] = {}

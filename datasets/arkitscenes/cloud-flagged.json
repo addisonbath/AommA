@@ -1,0 +1,17 @@
+{
+ "why": "Venues whose second laser reference (our registration of the laser scans, projected into the frames) disagrees with Apple's highres_depth beyond the 1-2 cm the audit's sample showed. Their projections are removed and no cloud reference is served for them (arkitscenes.cloud_depth) until each is investigated. Measured in lab/20261204-cloud-all (frames.jsonl per venue).",
+ "venues": [
+  {
+   "visit": "421009",
+   "video": "42444858",
+   "measured": "per-frame median against Apple's: 54 cm median over 24 frames, p90 113 cm, max 149 cm; bimodal (about half the frames within 1-4 cm, the rest 35-149 cm). Our registration's own scores looked normal (median 3.3 cm, 70% within 5 cm); overlap between its 6 scans 0.31, the lowest of the dev set.",
+   "todo": "Investigate: refetch the scans (11.4 GB, deleted after the round) and find whether one or more of the 6 scans is read in the wrong frame or misplaced; then find why the registration's own scores did not catch it."
+  },
+  {
+   "visit": "472065",
+   "video": "47895221",
+   "measured": "per-frame median against Apple's: 1.4 cm median over 74 frames, but frames 2-14 (consecutive, at the start of the video) are off by 5-24 cm; p90 9 cm, max 24 cm.",
+   "todo": "Investigate: refetch the scans (9.1 GB) and find whether the early frames' error is ARKit's trajectory drifting (Apple's poses) or one scan locally misplaced; decide whether the venue's good frames can be kept."
+  }
+ ]
+}

@@ -88,12 +88,13 @@ def test_a_noise_draw_is_sampled_with_its_seed(monkeypatch):
 def test_the_run_manifest_sets_a_noise_draw(tmp_path, monkeypatch):
     import json
 
-    from aomma import cli
+    from aomma.config import DEFAULT_CONFIG, load_config
+    from aomma.services import vlm_for
 
     (tmp_path / "run.json").write_text(json.dumps({"vlm_sampling": vlm.noise_sampling(5)}))
-    config = cli.load_config(cli.DEFAULT_CONFIG)
+    config = load_config(DEFAULT_CONFIG)
     if config.vlms[config.vlm].backend != "ollama":
         pytest.skip("the configured VLM is not local")
-    assert cli.vlm_for(config, None, tmp_path).options == {"temperature": vlm.NOISE_TEMPERATURE, "seed": 5}
+    assert vlm_for(config, None, tmp_path).options == {"temperature": vlm.NOISE_TEMPERATURE, "seed": 5}
     (tmp_path / "run.json").write_text("{}")
-    assert cli.vlm_for(config, None, tmp_path).options == {"temperature": 0}
+    assert vlm_for(config, None, tmp_path).options == {"temperature": 0}

@@ -1,6 +1,6 @@
 """`aomma judge-scene` (PLAN-multi-shot.md step 4): scene boxes judged by gate 4's matching, beside the shots' own."""
 
-from aomma.judgescene import judge
+from aomma.judges.judgescene import judge
 
 
 def box(x, size=(1.0, 0.8, 0.5), heading=0.0):

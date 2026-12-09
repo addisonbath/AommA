@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The rooms I never looked at</title>
+<style>
+  :root {
+    --bg: #f6f6f4; --card: #ffffff; --text: #1c1c1a; --muted: #6b6b66; --line: #e3e3de;
+    --accent: #2f6fde; --track: #e9e9e4;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #151614; --card: #1f201d; --text: #ecece8; --muted: #9a9a93; --line: #32332f;
+      --accent: #6ea2ff; --track: #2c2d29;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 24px 16px 64px; }
+  header { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 28px; }
+  header .home { font-size: 22px; font-weight: 700; color: var(--text); text-decoration: none; }
+  header nav a { color: var(--muted); text-decoration: none; font-weight: 500; margin-right: 12px; }
+  h1 { font-size: 28px; line-height: 1.25; margin: 0 0 6px; }
+  h2 { font-size: 19px; margin: 36px 0 8px; }
+  .meta { color: var(--muted); font-size: 14px; }
+  a { color: var(--accent); }
+  .table-wrap { overflow-x: auto; margin: 16px 0; }
+  table { border-collapse: collapse; width: 100%; font-size: 15px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-weight: 600; }
+  td.n, th.n { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  tr:last-child td { border-bottom: 0; }
+  tr.bad td { font-weight: 600; }
+  li { margin: 6px 0; }
+  .note { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin: 16px 0; }
+  .summary { background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 8px; padding: 4px 18px; margin: 20px 0; }
+  .summary p { margin: 12px 0; }
+  .series { font-size: 14px; color: var(--muted); margin: 0 0 20px; }
+  .series a, .series strong { white-space: nowrap; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <a class="home" href="../index.html">AommA</a>
+    <nav><a href="../index.html">Write-ups</a><a href="../results.html">Results</a></nav>
+  </header>
+
+  <p class="series">The pivot, in three parts: 1. <strong>What broke</strong> · 2. <a href="pivot-plan.html">Deciding the pivot</a> · 3. <a href="chapter2.html">Chapter 2: the plan</a></p>
+
+  <h1>The rooms I never looked at</h1>
+  <div class="meta">26 November – 4 December 2026 · two held-out rooms, 33 runs read as counts only · how the pipeline
+  turned out to fit the rooms it was built on</div>
+
+  <div class="summary">
+    <p><strong>In short.</strong> On the three rooms I developed on, AommA built the room's walls right on 85% of runs.
+    On two rooms I had never looked at, 36%. The box layout fell the same way, 81% to 33%. No constant was tuned to the
+    test rooms, but the choice of which fixes to make was, and that was enough. This is how the held-out rooms caught
+    it, and what caused it.</p>
+  </div>
+
+  <h2>The habit that caught it</h2>
+  <p>Since 26 November two scanned rooms, a dining room and a guest room, have been held out. They are run only to
+  confirm committed changes, read as pass counts, and never looked at: no pictures, no per-item results. If one of
+  their failures ever led to a fix, the room would become development data and be replaced. It was the last of the
+  <a href="evaluation.html">six evaluation habits</a>, and the one I expected to matter least.</p>
+  <p>On 3 December the room's shell milestone closed: gate 1, which judges the walls, floor and ceiling against the
+  phone's LiDAR and RoomPlan's room, met its bar (41 of the 45 runs it counted, over three builds), and I had
+  passed it by eye. The plan
+  said a closed milestone gets a held-out confirm. The expected result was written down before it ran: gate 1 at
+  70–85%, and no gate more than 15 points below development.</p>
+
+  <h2>What it showed</h2>
+  <p>Both held-out rooms were built from scratch, three times each (an import and two draws with the vision model's
+  sampling moved), 33 runs in all:</p>
+  <div class="table-wrap"><table>
+    <tr><th>Gate</th><th>What it judges</th><th class="n">Development</th><th class="n">Held out</th></tr>
+    <tr class="bad"><td>1</td><td>the shell: walls, floor, ceiling, openings</td><td class="n">41/48 (85%)</td><td class="n">12/33 (36%)</td></tr>
+    <tr><td>1b</td><td>the built-ins</td><td class="n">48/48 (100%)</td><td class="n">33/33 (100%)</td></tr>
+    <tr><td>2</td><td>the large items' masks</td><td class="n">39/48 (81%)</td><td class="n">33/33 (100%)</td></tr>
+    <tr><td>3</td><td>small items</td><td class="n">48/48 (100%)</td><td class="n">18/18 (100%)</td></tr>
+    <tr class="bad"><td>4</td><td>the box layout in 3D</td><td class="n">39/48 (81%)</td><td class="n">11/33 (33%)</td></tr>
+  </table></div>
+  <p class="meta">Development counts include three runs of one bedroom shot that the milestone's bar left out while its
+  pose was in doubt; they count as failures here, so gate 1 reads 41 of 48 rather than the bar's 41 of 45.</p>
+  <p>Gates 1 and 4 fell about 50 points, steady across the three builds (3 to 5 of 11 runs in each), so not noise.
+  The other gates held, and gate 2 came out above its expected range. What the vision model lists and masks carried
+  over to new rooms. The geometry built from it, where the walls stand and where the boxes go, did not.</p>
+  <p>The same week I scanned the kitchen again as new development data. It is the room I had worked on most, captured
+  a second time. Gate 1 passed 9 of 27 runs, and gate 4 also 9 of 27: the same as the held-out rooms, on a room I
+  knew well.</p>
+
+  <h2>Why</h2>
+  <p>Because the kitchen rescan was development data, I could read it run by run. Two of its clearest failures were
+  rules that assumed what a room usually looks like:</p>
+  <ul>
+    <li><strong>Scale from standard heights.</strong> A single photo's depth has no reliable scale, so the shell
+    rescaled it until the counters stood at 0.91 m and the doors at 2.03 m. On one shot the model listed a tall pantry
+    as a base cabinet, and in another build called cabinet doors room doors. The scale swung to 0.84, 1.32 and 1.04 over
+    three builds. The depth as measured was 0.96 of the LiDAR in every build. On the development rooms the rule had
+    bought nothing; on the new scan it cost a shot.</li>
+    <li><strong>A floor where none was in view.</strong> A close-up over the counter shows no floor. A small patch of
+    backsplash called "floor" was fitted as a floor tilted 30 degrees, the camera ended up 0.79 m off the ground
+    instead of about 1.5, and no wall was built at all.</li>
+  </ul>
+  <p>Neither was a constant tuned to the test rooms. Both were ordinary rules, written to fix a failure on a named shot,
+  and checked on the same shots. That is the deeper cause. Every bar and every fix had been chosen on 16 input shots
+  from three rooms in one home, over more than a hundred numbered experiments. Each fix was reasonable and made a
+  specific shot better. Together they described those shots.</p>
+  <p>The new rule since then: build only what is measured. Where the photo and its depth measure nothing, the shell
+  leaves it unbuilt rather than filling it in from an object's usual size or a room's usual shape. And a fix is argued
+  from that principle, then measured on rooms it wasn't read on, not on the shot that prompted it.</p>
+  <p>The same day it happened again, on a smaller scale. One open idea was to let a scan's shots share their walls:
+  a wall built too far back in one shot often stands right in another. On the development rooms, three or four shots
+  each, taking the nearest wall from all the shots fixed one failing shot and hurt none. Before running it as a
+  milestone, I ran the same offline check on the kitchen rescan, which has nine shots. There the same rule broke four
+  shots that had passed and fixed two: with more shots, one of them usually has a misplaced wall standing in front.
+  A different rule held on both sets (a shot keeps its own walls, and the others fill in only where it built none),
+  but I found it only after looking at the rescan, so nothing left could confirm it. I dropped the idea rather than
+  pick a rule after seeing the answer.</p>
+
+  <h2>What this says about the rules from "Losing the milestone"</h2>
+  <p>On 1 December I changed how I work with Claude Code (<a href="nested-drift.html">Losing the milestone</a>): bars
+  on milestones only, a fix goes in if it looks right by eye on its shot and the milestone gates are no worse, two
+  levels deep at most, a budget per thread. I wrote that the one thing that would count against those rules would
+  be a real fault let in by eye that a bar would have caught.</p>
+  <p>That isn't quite what happened. The rules did what they were for. Threads ended on time, the shell milestone
+  closed in two days, and dead ends were parked instead of chased. But a faster loop on the same 16 shots only fits
+  them faster. Neither my eye nor a per-fix bar would have caught it, because both looked at the same rooms. The only
+  thing that could was a room neither of us had seen.</p>
+  <p>The rules were about depth: how far to chase a problem. The held-out rooms were about breadth: whether what we
+  learned generalises. I had the first and assumed the second.</p>
+
+  <h2>What came next</h2>
+  <p>The fix the numbers point to is more rooms: many more, so that no single room decides a change. For a
+  photo-only pipeline that meant scanning dozens of homes myself. Instead, the project changed what it
+  builds and who improves it: a phone scan becomes an editable 3D twin of the room, and an agent proposes the changes
+  under a harness that accepts only gains that hold on rooms nobody has looked at. How that was decided is
+  <a href="pivot-plan.html">Deciding the pivot</a>; the plan and its rules are <a href="chapter2.html">Chapter 2</a>.
+  The first check in it is the one this page is about: whether the changes the loop accepts hold on held-out rooms.</p>
+
+  <h2>Lessons</h2>
+  <ul>
+    <li><strong>Hold rooms out before you need them.</strong> The held-out rooms cost nothing for a week and then
+    changed the project. Without them the development numbers would have looked like a finished milestone.</li>
+    <li><strong>"No tuned constants" isn't enough.</strong> Choosing which rule to write by reading failures on the
+    test shots fits the data just as well. A fix needs to be argued from a principle and measured on rooms it wasn't
+    read on.</li>
+    <li><strong>Speed and breadth are different problems.</strong> Rules that keep an AI collaborator from going too
+    deep make the loop faster. They don't make it generalise. Only new data does.</li>
+  </ul>
+</main>
+</body>
+</html>

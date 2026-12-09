@@ -1,8 +1,8 @@
 import threading
 import time
 
-from aomma import jobqueue, timings
-from aomma.jobqueue import JobQueue
+from aomma.ops import jobqueue, timings
+from aomma.ops.jobqueue import JobQueue
 
 
 def test_one_job_runs_at_a_time_in_each_lane(tmp_path, monkeypatch):

@@ -4,7 +4,7 @@ import tomllib
 
 import pytest
 
-from aomma import measures
+from aomma.loop import measures
 from aomma.config import CODE_ROOT
 
 

@@ -4,7 +4,8 @@ from aomma.layout import Camera
 from aomma.stages.inventory import Inventory, InventoryObject
 from aomma.stages.proxy import Proxy, depth_scale_correction
 from aomma.stages.score import project, silhouette
-from aomma.stages.world import fit_camera_to_world, fit_floor, to_world
+from aomma.stages import world
+from aomma.stages.world import BELOW_SEEN_M, fit_camera_to_world, fit_floor, to_world
 
 
 def test_floor_fit_recovers_camera_height_and_tilt():
@@ -21,7 +22,7 @@ def test_floor_fit_recovers_camera_height_and_tilt():
     np.testing.assert_allclose(fitted, camera.matrix, atol=1e-4)
 
 
-def test_with_the_up_known_only_the_floors_height_is_found_and_a_measured_floor_wins():
+def test_with_the_up_known_only_the_floors_height_is_found_and_a_measured_floor_wins(monkeypatch):
     # A camera 1.5 m up, pitched 30 degrees down. The point map's floor is tilted 3 degrees and 6 cm high,
     # as MoGe's can be; the up comes from the pose.
     camera = Camera.looking_at((0.0, 0.0, 1.5), (0.0, 1.5 / np.tan(np.radians(30)), 0.0))
@@ -41,9 +42,18 @@ def test_with_the_up_known_only_the_floors_height_is_found_and_a_measured_floor_
     fitted = fit_camera_to_world(points, floor, nothing, up=up, measured=(lidar, lidar))
     assert abs(fitted[2, 3] - 1.5) < 1e-3
 
-    # No floor mask: the lowest level that many points share, not the bed top above it.
+    # No floor mask: by default no floor is placed, and z = 0 is only the frame's origin, `BELOW_SEEN_M` under the
+    # lowest point measured (0.06 m up), its tilt still the pose's.
     level = np.concatenate([at(np.full_like(xs, 0.06)), at(np.full_like(xs, 0.5))])
-    fitted = fit_camera_to_world(level, np.zeros(level.shape[:2], bool), np.zeros(level.shape[:2], bool), up=up)
+    nowhere = np.zeros(level.shape[:2], bool)
+    found = fit_floor(level, nowhere, nowhere, up=up)
+    assert not found.seen
+    np.testing.assert_allclose(found.camera_to_world[2, :3], up, atol=1e-6)
+    assert abs(found.camera_to_world[2, 3] - (1.44 + BELOW_SEEN_M)) < 1e-3
+
+    # With floors placed out of view (the old behaviour, a switch): the lowest level many points share, not the bed top.
+    monkeypatch.setattr(world, "NO_FLOOR_OUT_OF_VIEW", False)
+    fitted = fit_camera_to_world(level, nowhere, nowhere, up=up)
     assert abs(fitted[2, 3] - 1.44) < 1e-3
 
 
@@ -283,7 +293,9 @@ def _risers(count: int) -> list[tuple[np.ndarray, np.ndarray, np.ndarray]]:
     return patches
 
 
-def test_without_a_floor_mask_the_floor_is_found_among_the_background_points():
+def test_without_a_floor_mask_the_floor_is_found_among_the_background_points(monkeypatch):
+    # The search that placed a floor out of view, kept behind the switch.
+    monkeypatch.setattr(world, "NO_FLOOR_OUT_OF_VIEW", False)
     camera = Camera.looking_at((0.0, 0.0, 1.5), (0.0, 3.0, 0.8))
     xs, ys = np.meshgrid(np.linspace(-1, 1, 30), np.linspace(1.0, 2.0, 30))
     # A little floor, and many upright faces whose edges a plane 45 degrees off level runs along: it passes within
@@ -296,8 +308,10 @@ def test_without_a_floor_mask_the_floor_is_found_among_the_background_points():
     assert not found.seen  # found, not shown by a mask: it may be a counter's top
 
 
-def test_a_floor_mask_on_a_wall_is_not_the_floor():
-    # KitchenScan 011: no floor in view, and the floor mask was the tiled backsplash.
+def test_a_floor_mask_on_a_wall_is_not_the_floor(monkeypatch):
+    # KitchenScan 011: no floor in view, and the floor mask was the tiled backsplash. The floor search it reaches places
+    # a floor out of view, kept behind the switch.
+    monkeypatch.setattr(world, "NO_FLOOR_OUT_OF_VIEW", False)
     camera = Camera.looking_at((0.0, 0.0, 1.5), (0.0, 3.0, 0.8))
     xs, ys = np.meshgrid(np.linspace(-1, 1, 30), np.linspace(1.0, 2.0, 30))
     wall_x, wall_z = np.meshgrid(np.linspace(-1, 1, 30), np.linspace(0.9, 1.4, 40))
@@ -314,6 +328,23 @@ def test_a_floor_mask_on_a_wall_is_not_the_floor():
     up = np.linalg.inv(camera.matrix)[:3, 2]
     found = fit_floor(points, on_wall, nothing, up=up)
     assert not found.seen and abs(found.camera_to_world[2, 3] - 1.5) < 1e-3
+
+
+def test_by_default_a_floor_out_of_view_is_not_placed():
+    # The same scene, the backsplash taken for floor: the up still comes from the level surface the photo shows, but
+    # z = 0 is `BELOW_SEEN_M` under the lowest point measured (the floor patch at z = 0 here), not a guessed floor.
+    camera = Camera.looking_at((0.0, 0.0, 1.5), (0.0, 3.0, 0.8))
+    xs, ys = np.meshgrid(np.linspace(-1, 1, 30), np.linspace(1.0, 2.0, 30))
+    wall_x, wall_z = np.meshgrid(np.linspace(-1, 1, 30), np.linspace(0.9, 1.4, 40))
+    points = _seen(camera, (xs, ys, np.zeros_like(xs)), (wall_x, np.full_like(wall_x, 2.4), wall_z))
+    on_wall = np.zeros(points.shape[:2], dtype=bool)
+    on_wall[30:] = True
+    nothing = np.zeros_like(on_wall)
+
+    found = fit_floor(points, on_wall, nothing)
+    assert not found.seen
+    np.testing.assert_allclose(found.camera_to_world[:3, :3], camera.matrix[:3, :3], atol=1e-3)
+    assert abs(found.camera_to_world[2, 3] - (1.5 + BELOW_SEEN_M)) < 1e-3
 
 
 def test_a_baseboard_on_a_wall_the_depth_map_bows_is_found_and_given_to_the_wall():

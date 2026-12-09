@@ -30,7 +30,7 @@ from scipy import ndimage
 from aomma.backends.comfy import ComfyClient
 from aomma.backends.vlm import VLM
 from aomma.layout import Camera
-from aomma.ledger import Ledger
+from aomma.vlm.ledger import Ledger
 from aomma.stages.image import to_jpeg
 from aomma.stages.inventory import InventoryObject, parse_inventory
 from aomma.stages.proxy import Proxy

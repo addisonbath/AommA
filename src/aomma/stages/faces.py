@@ -16,7 +16,7 @@ from PIL import Image
 from pydantic import BaseModel
 
 from aomma.backends.vlm import VLM
-from aomma.ledger import Ledger
+from aomma.vlm.ledger import Ledger
 from aomma.stages.image import to_jpeg
 from aomma.stages.inventory import Inventory, InventoryObject
 

@@ -4,7 +4,7 @@ import time
 import pytest
 from PIL import Image
 
-from aomma import eye
+from aomma.dashboard import eye
 
 
 def _picture(path, colour=(200, 10, 10)):

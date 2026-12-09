@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from aomma.posecheck import _inside_polygon, robust_shift
+from aomma.data.posecheck import _inside_polygon, robust_shift
 
 
 def _layer(rng, offset, n, spread=0.01):
@@ -34,7 +34,7 @@ def test_points_inside_a_floor_polygon():
 
 
 def test_the_bar_fails_a_shot_too_far_from_the_references_or_too_little_seen_by_them():
-    from aomma.posecheck import verdict
+    from aomma.data.posecheck import verdict
 
     def refs(error, views):
         return {"views": [{}] * views, "ratio": 1.03, "error_m": error}
@@ -45,7 +45,7 @@ def test_the_bar_fails_a_shot_too_far_from_the_references_or_too_little_seen_by_
 
 
 def test_points_hidden_behind_what_a_reference_sees_are_left_out_but_points_in_front_count():
-    from aomma.posecheck import shared
+    from aomma.data.posecheck import shared
 
     lidar = np.full((2, 3), 2.0)
     conf = np.full((2, 3), 2)
@@ -74,7 +74,7 @@ def _kitchen_refs(tmp_path):
 
 
 def test_a_shot_whose_pose_failed_is_left_out_of_the_usable_shots(tmp_path):
-    from aomma import scancheck
+    from aomma.data import scancheck
 
     refs, scan = _kitchen_refs(tmp_path)
     assert scancheck.usable_shots(scan, refs) == {"005", "009"}
@@ -87,7 +87,7 @@ def test_a_shot_whose_pose_failed_is_left_out_of_the_bank(tmp_path, monkeypatch)
     import json
     import sys
 
-    from aomma import scancheck
+    from aomma.data import scancheck
 
     refs, scan = _kitchen_refs(tmp_path)
     sys.path.insert(0, "lab")
@@ -107,7 +107,7 @@ def test_a_shot_whose_pose_failed_is_left_out_of_the_bank(tmp_path, monkeypatch)
 
 
 def test_a_shots_pose_source_and_move_are_reported_from_contract_0_7():
-    from aomma.scancheck import pose_facts
+    from aomma.data.scancheck import pose_facts
 
     assert pose_facts({"name": "003"}) == ({"source": "capture", "contract": "before 0.7"}, None)
     found, note = pose_facts({"poseSource": "anchor", "poseAnchor": "005",

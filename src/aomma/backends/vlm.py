@@ -8,7 +8,7 @@ from typing import Protocol
 import httpx
 
 from aomma.config import VLMConfig
-from aomma.jobqueue import JobQueue
+from aomma.ops.jobqueue import JobQueue
 
 # httpx times each phase of a request on its own, so a local question is capped by
 # their sum: five minutes, above the longest answer on record bar one 635 s outlier.
@@ -25,6 +25,33 @@ TIMEOUT_RETRIES = 2
 # MLX runner does not honour the seed (seed 1 asked twice gave two different lists), so a noise draw is a fresh random
 # draw that can't be replayed; the seed only names it.
 NOISE_TEMPERATURE = 0.8
+
+
+# Every prompt that asks for boxes says "normalised to 0-1000", and the schema, which says only "numbers", is not sent
+# to Ollama (its MLX runner rejects structured output). "Normalised" usually means fractions of 1, and qwen4 gave 6
+# replies wholly on a 0-1 scale in 108 builds; qwen3.8 none in 364 boxes. On: each such phrase asks for whole numbers
+# from 0 to 1000 and says never fractions of 1, and the schema's box coordinates are integers (held where a backend
+# enforces the schema). Off by default until a round measures it (`lab/with.py firm_box_wording`).
+FIRM_BOX_WORDING = False
+_BOX_SCALE = "normalised to 0-1000"
+_FIRM_BOX_SCALE = "in whole numbers from 0 to 1000, thousandths of the picture's width and height, never fractions of 1"
+
+
+def box_wording(prompt: str, schema: dict) -> tuple[str, dict]:
+    """The prompt and schema as asked: unchanged, or with the firm box wording when `FIRM_BOX_WORDING` is on."""
+    if not FIRM_BOX_WORDING:
+        return prompt, schema
+
+    def firm(node):
+        if isinstance(node, dict):
+            node = {k: firm(v) for k, v in node.items()}
+            box = node.get("properties", {}).get("bbox_2d")
+            if isinstance(box, dict) and box.get("type") == "array":
+                node["properties"]["bbox_2d"] = {**box, "items": {"type": "integer"}}
+            return node
+        return [firm(v) for v in node] if isinstance(node, list) else node
+
+    return prompt.replace(_BOX_SCALE, _FIRM_BOX_SCALE), firm(schema)
 
 
 @dataclass
@@ -67,6 +94,7 @@ class OllamaVLM:
     def ask(
         self, image_jpeg: bytes, prompt: str, schema: dict, label: str = "", ticket: int | None = None
     ) -> tuple[str, Usage]:
+        prompt, schema = box_wording(prompt, schema)
         if self.queue is None:
             return self._ask(image_jpeg, prompt)
         with self.queue.turn("vlm", label or "VLM question", self.run_name, ticket):
@@ -135,6 +163,7 @@ class AnthropicVLM:
         self, image_jpeg: bytes, prompt: str, schema: dict, label: str = "", ticket: int | None = None
     ) -> tuple[str, Usage]:
         # A cloud model does not use the shared machine, so it does not queue.
+        prompt, schema = box_wording(prompt, schema)
         start = time.monotonic()
         response = self._client.beta.messages.create(
             model=self.model,

@@ -1,14 +1,28 @@
 # Servers default to this machine. Put another machine's addresses in config/local.yaml (not in git), which is
 # laid over this file key by key.
 
-# Which entry under `vlms` the pipeline uses. Override with `--vlm <name>`.
-vlm: local
+# Which entry under `vlms` the pipeline uses. Override with `--vlm <name>`. qwen4 since 6 Dec (the user's decision): on
+# the 18 dev venues it scored within noise of qwen3.8 on both columns (lab/20261205-203134-e2e-dev-vlm-qwen4), and
+# the screen measured its asks at about 30 s a run against 95. Its answers vary at temperature 0 and now and then put
+# boxes on a 0-1 scale, which inventory.BOXES_CHECKED catches.
+vlm: qwen4
 
 vlms:
+  # qwen3.8, the pipeline's VLM until 6 Dec; kept for comparisons and older rounds.
   local:
     backend: ollama
     url: http://localhost:11434
     model: qwen3.8:27b
+  # Needs Ollama 0.40.21. The nvfp4 tag (MLX safetensors) is the build every qwen4 run so far used: the plain
+  # qwen4:35b-a3b tag was a list that Ollama resolved to it on Apple silicon, and it has since moved to a GGUF build,
+  # so pulling the plain tag again would change the weights. Both tags' manifests name the same 1,477 layers, config
+  # and template, and 34 of 35 recorded asks replayed to both gave identical text (the other was a model's first ask
+  # after loading).
+  qwen4:
+    backend: ollama
+    url: http://localhost:11434
+    model: qwen4:35b-a3b-nvfp4
+    same_weights: [qwen4:35b-a3b]
   opus:
     backend: anthropic
     model: claude-opus-5-5
@@ -32,13 +46,6 @@ min_free_memory_gb: 30
 # crop's background should be (black without it).
 image_to_3d_workflow: workflows/pixal3d_image_to_glb.json
 
-# An experiment may generate with any image-to-3D workflow in the same folder.
-# What is known about each, by file name, is told to the model that runs it.
-workflow_notes:
-  pixal3d_image_to_glb: best textures; 2 to 15 minutes per object at upsample resolution 1024, slowest on bulky ones
-  trellis2_image_to_glb: faster, but has given much worse textures
-  hunyuan3d_image_to_glb: Hunyuan3D 2.1; makes the shape only, so the model is plain grey with no texture
-
 # ComfyUI workflow that redraws a partly hidden object complete and alone, with
 # nodes "input_image", "input_prompt", "output_image" and "output_mask".
 repair_workflow: workflows/flux2_klein_isolate.json
@@ -49,15 +56,6 @@ floor_texture_workflow: workflows/flux2_klein_texture.json
 
 # Per-run cap on input + output tokens sent to billed (cloud) backends.
 max_billed_tokens: 50000
-
-# The review that follows a run compares the render with the photo, object by
-# object, and fixes what it can. It looks the scene over at most this many times,
-# and may generate at most this many models in all (each takes many minutes).
-review_rounds: 2
-review_generations: 6
-# A staged run's large items are reviewed alone, before anything is placed on them,
-# with a budget of their own.
-large_review_generations: 4
 
 # Longest side, in pixels, of the working copy of the image sent to models.
 image_max_side: 1024

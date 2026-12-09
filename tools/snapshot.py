@@ -2,12 +2,13 @@
 
 Runs are git-ignored and get rebuilt, so a result worth showing is copied into
 docs/showcase/<slug>/ and listed in docs/showcase/index.json, which the page at
-docs/index.html reads. The stages and their captions are the dashboard's, so a
-room on the site walks through the pipeline as the dashboard's run page does.
-Each entry records the commit that made it, so a picture on the site can always
-be traced back to its code. Snapshotting the same slug again replaces it.
+docs/results.html reads, under the chapter whose pipeline made the run. The
+stages and their captions are the dashboard's, so a room on the site walks
+through the pipeline as the dashboard's run page does. Each entry records the
+commit that made it, so a picture on the site can always be traced back to its
+code. Snapshotting the same slug again replaces it.
 
-Usage: uv run python tools/snapshot.py runs/<run> --title "Kitchen" [--slug kitchen]
+Usage: uv run python tools/snapshot.py runs/<run> --chapter 1 --title "Kitchen" [--slug kitchen]
 """
 
 import argparse
@@ -19,7 +20,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from aomma.dashboard import _STAGE_IMAGES, scene_glb
+from aomma.dashboard.dashboard import _STAGE_IMAGES, scene_glb
 
 ROOT = Path(__file__).resolve().parents[1]
 SHOWCASE = ROOT / "docs" / "showcase"
@@ -64,6 +65,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("run", type=Path)
     parser.add_argument("--title", required=True)
+    parser.add_argument("--chapter", type=int, choices=(1, 2), required=True,
+                        help="the chapter whose pipeline made the run; the site's Results tab groups venues by it")
     parser.add_argument("--slug", help="folder name on the site; the run's image name by default")
     args = parser.parse_args()
 
@@ -85,7 +88,7 @@ def main() -> None:
 
     index_path = SHOWCASE / "index.json"
     entries = json.loads(index_path.read_text()) if index_path.exists() else []
-    entry = {"slug": slug, "title": args.title, "date": date.today().isoformat(),
+    entry = {"slug": slug, "chapter": args.chapter, "title": args.title, "date": date.today().isoformat(),
              "commit": commit(), "run": run.name, "stages": shown}
     entries = [e for e in entries if e["slug"] != slug] + [entry]
     index_path.write_text(json.dumps(entries, indent=2) + "\n")

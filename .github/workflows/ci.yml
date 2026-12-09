@@ -1,0 +1,25 @@
+# The tests and the linter on every push to the public repo. On macOS because that is where the project is developed
+# and the suite is known to pass; the tests need no model servers, Blender or data (those that need the private
+# lab/ folder skip themselves).
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    # The private development repo carries this file too; its pushes are not checked here.
+    if: github.repository == 'addisonbath/AommA'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Install
+        run: uv sync --locked
+      - name: Tests
+        run: uv run pytest -q
+      - name: Lint
+        # Pinned to the version the tree is checked with; ruff.toml holds its rules.
+        run: uvx ruff@0.17.6 check src tests tools

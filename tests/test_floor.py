@@ -27,7 +27,7 @@ def test_floor_survey_puts_kinds_and_materials_by_unique_id():
 def test_floor_survey_listed_as_bare_names_is_asked_again(tmp_path):
     from PIL import Image
 
-    from aomma.ledger import Ledger
+    from aomma.vlm.ledger import Ledger
 
     good = {"floors": [{"id": "boards", "kind": "floor", "bbox_2d": [0, 600, 1000, 1000], "material": "oak boards"}]}
     replies = [json.dumps({"floors": ["wood floor"]}), json.dumps(good)]

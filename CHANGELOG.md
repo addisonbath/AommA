@@ -1,0 +1,47 @@
+# Changelog
+
+Each entry is one publish of this repository: a curated snapshot of the private development repository
+(`tools/publish.py`), so each is one commit here.
+
+## Chapter 2: a phone scan to an editable twin, improved by an agent loop (December 2026)
+
+- The code moves to chapter 2: a phone scan's frames, LiDAR depth, poses and mesh read through one input contract,
+  for our own scans and Apple's ARKitScenes alike, with its rooms split by room and frozen before any was opened.
+- Our ARKitScenes records (`datasets/arkitscenes/`): the frozen splits, shot roles and audit flags. Apple's own
+  files are not redistributed; the code downloads them from Apple and checks them against recorded checksums.
+- The end-to-end score (`specs/score.md`): the twin rendered at views the run never got and compared with the LiDAR
+  and a laser scanner's depth, implemented twice from one spec (`scoring/endtoend.py`, `scoring/score2.py`) and
+  agreeing on every value.
+- The loop's protocol written out as a spec (`specs/loop-protocol.md`), fixed before its first block.
+- The loop's rules as code with tests, in `loop/`: paired comparisons bootstrapped by room, the acceptance rule and
+  its numbers (`acceptance.py`, `config/protocol.json`), registered proposals and an append-only ledger
+  (`proposals.py`, `loopledger.py`), blocks and the stop rule (`blocks.py`), and a registry of every switch and
+  tunable the loop may change (`switches.py`, `tunables.py`, `config/tunables.json`); failure groups in
+  `scoring/failures.py`.
+- The code laid out by purpose: `cli.py` is the entry point only (82 lines, from 3,879), each command group's
+  arguments and handler are in `commands/`, building a run stage by stage is in `pipeline/`, and the modules are
+  grouped into packages (`data/`, `scoring/`, `loop/`, `ops/`, `vlm/`, `judges/`, `references/`, `dashboard/`).
+- The loop's dry run, a change that does nothing taken through the whole chain, and the two rules it brought: the
+  vision model's flipped answers are left out of dev's verdict, and a guard refuses a loss only at or above the
+  held-out rooms' noise (0.15 cm). `tools/flip_review.py` lists every flip between two builds for review.
+- Block 1 started on 8 December, at most one block a week; its first proposal, by a local Qwen model, registered
+  nothing.
+- CI: the tests and ruff on every push, with a badge in the README; the quick start says what each part needs.
+- Three write-ups on the pivot: what broke, how the new plan was decided, and chapter 2's plan; and two on how it is
+  built: the harness both chapters run on, and the open models it runs (none billed).
+- Dropped from chapter 1: RoomPlan as an input, the review loop inside the pipeline, and the experiment agent.
+
+## Chapter 1: one photo to a 3D scene, final (December 2026)
+
+- The photo pipeline as frozen on 4 December 2026, tagged `chapter-1`, with one fix: `aomma large` failed with an
+  UnboundLocalError (a name made local by another branch of the command dispatcher). Unused imports and variables
+  removed.
+
+## Shell work (2 December 2026)
+
+- Walls from depth confirmed by the vision model, piece by piece; a gate of their own for built-ins; rounds run on a
+  second machine.
+
+## First public version (29 November 2026)
+
+- One photo of a room to a 3D USD scene, with the project site: rooms stage by stage, and write-ups.

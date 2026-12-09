@@ -5,7 +5,7 @@ import sys
 
 import pytest
 
-from aomma import background
+from aomma.ops import background
 
 
 def test_a_folder_records_who_is_at_work_in_it_and_refuses_a_second(tmp_path):

@@ -6,9 +6,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from aomma import scanapi
-from aomma.capture import Y_UP_TO_Z_UP
-from aomma.dashboard import save_scan
+from aomma.data import scanapi
+from aomma.data.capture import Y_UP_TO_Z_UP
+from aomma.dashboard.dashboard import save_scan
 from aomma.layout import Camera, Placement, SceneLayout
 from aomma.usd.assets import write_proxy_box
 

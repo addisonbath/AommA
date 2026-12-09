@@ -1,8 +1,8 @@
 import numpy as np
 import pytest
 
-from aomma.refitems import box, merge
-from aomma.scoring import compare_boxes, depth_stats, heading_error_deg
+from aomma.references.refitems import box, merge
+from aomma.scoring.scoring import compare_boxes, depth_stats, heading_error_deg
 
 
 def slab(centre, length, width, height, heading_deg, count=4000, seed=0):
@@ -93,7 +93,7 @@ def test_depth_stats_count_a_missing_surface_apart_from_a_wrong_one():
 
 
 def test_a_model_covering_two_items_is_matched_to_one():
-    from aomma.scoring import match_items
+    from aomma.scoring.scoring import match_items
 
     # OfficeScan 006 after review: the redrawn sofa also covers the stool beside it.
     overlaps = {"green_sofa": {"green_sofa": 1.6, "plant_shelf": 0.1}, "stool": {"green_sofa": 0.3},
@@ -105,12 +105,12 @@ def test_a_generated_model_is_scored_by_its_surface_not_its_proxy(tmp_path, monk
     import json
     from types import SimpleNamespace
 
-    import aomma.cli
-    import aomma.scoring as scoring
+    import aomma.pipeline.runfiles as runfiles
+    import aomma.scoring.scoring as scoring
 
     # OfficeScan 005: the chair has a model and a proxy, the built-in shelf only a proxy.
     surface = np.array([[0.0, 0.0, 0.0], [0.5, 0.9, 0.5]])
-    monkeypatch.setattr(aomma.cli, "_placed_models", lambda run_dir, scene, samples: {"chair": surface})
+    monkeypatch.setattr(runfiles, "placed_models", lambda run_dir, scene, samples: {"chair": surface})
     scene = SimpleNamespace(objects=[SimpleNamespace(name=n, left_out=False) for n in ("chair", "shelf")])
     monkeypatch.setattr(scoring.SceneLayout, "model_validate_json", staticmethod(lambda text: scene))
     (tmp_path / "layout.json").write_text("{}")
@@ -124,12 +124,12 @@ def test_the_box_layout_scores_each_item_by_its_gate_4_box(tmp_path, monkeypatch
     import json
     from types import SimpleNamespace
 
-    import aomma.cli
-    import aomma.scoring as scoring
+    import aomma.pipeline.runfiles as runfiles
+    import aomma.scoring.scoring as scoring
 
     # A layout-only run: the chair's gate 4 box, not its proxy or any model; the built-in shelf by its proxy; the
     # stool's box is left out of the layout, so it isn't scored.
-    monkeypatch.setattr(aomma.cli, "_placed_models", lambda *a: pytest.fail("the box layout has no models"))
+    monkeypatch.setattr(runfiles, "placed_models", lambda *a: pytest.fail("the box layout has no models"))
     scene = SimpleNamespace(objects=[SimpleNamespace(name=n, left_out=n == "stool") for n in ("chair", "shelf", "stool")])
     read = []
     monkeypatch.setattr(scoring.SceneLayout, "model_validate_json", staticmethod(lambda text: read.append(text) or scene))
@@ -146,7 +146,7 @@ def test_the_box_layout_scores_each_item_by_its_gate_4_box(tmp_path, monkeypatch
 
 
 def test_a_box_of_one_face_is_partial_and_a_whole_one_is_not():
-    from aomma.refitems import partial
+    from aomma.references.refitems import partial
 
     # OfficeScan's cabinet: 0.11 m deep where it was listed 0.45, against the wall.
     assert partial([0.74, 0.47, 0.11], [1.0, 0.45, 0.8])
@@ -157,7 +157,7 @@ def test_a_box_of_one_face_is_partial_and_a_whole_one_is_not():
 
 
 def test_roomplan_boxes_pair_with_the_nearest_model_one_to_one():
-    from aomma.scoring import match_to_roomplan
+    from aomma.scoring.scoring import match_to_roomplan
 
     found = [{"category": "chair", "centre": [0.0, 0.0, 0.0]}, {"category": "table", "centre": [0.3, 0.0, 0.0]},
              {"category": "sofa", "centre": [5.0, 0.0, 0.0]}]
@@ -167,16 +167,8 @@ def test_roomplan_boxes_pair_with_the_nearest_model_one_to_one():
     assert paired == [("chair", "office_chair"), ("table", "desk"), ("sofa", None)]
 
 
-def test_runs_given_roomplan_are_not_judged_by_it():
-    from aomma.scoring import took_roomplan
-
-    assert not took_roomplan("photo") and not took_roomplan("depth") and not took_roomplan("shots")
-    assert not took_roomplan("depth+walls")  # given RoomPlan's walls, never its boxes
-    assert took_roomplan("depth+roomplan") and took_roomplan("depth+objects") and took_roomplan("shots+roomplan")
-
-
 def test_the_summary_names_the_model_of_an_item_whose_reference_is_a_face():
-    from aomma.scoring import summary
+    from aomma.scoring.scoring import summary
 
     rows = [
         {"measure": "item_box", "item": "cabinet", "kind": "cabinet", "model": "cabinet", "partial": True, "flagged": False},
@@ -189,7 +181,7 @@ def test_the_summary_names_the_model_of_an_item_whose_reference_is_a_face():
 
 
 def test_colour_difference_ignores_exposure_but_not_a_wrong_colour():
-    from aomma.scoring import _linear, colour_difference
+    from aomma.scoring.scoring import _linear, colour_difference
 
     def srgb(linear):
         return np.where(linear <= 0.0031308, linear * 12.92, 1.055 * linear ** (1 / 2.4) - 0.055)
@@ -209,14 +201,14 @@ def test_colour_difference_ignores_exposure_but_not_a_wrong_colour():
 
 
 def test_to_lab_gives_white_and_black_their_lightness():
-    from aomma.scoring import to_lab
+    from aomma.scoring.scoring import to_lab
 
     assert np.allclose(to_lab(np.array([1.0, 1.0, 1.0])), [100, 0, 0], atol=0.5)
     assert np.allclose(to_lab(np.array([0.0, 0.0, 0.0])), [0, 0, 0], atol=0.5)
 
 
 def test_shape_leaves_out_where_the_silhouette_was_placed():
-    from aomma.scoring import best_shift
+    from aomma.scoring.scoring import best_shift
 
     mask = np.zeros((60, 60), bool)
     mask[20:30, 20:40] = True
@@ -230,7 +222,7 @@ def test_shape_leaves_out_where_the_silhouette_was_placed():
 
 
 def test_texture_scores_a_matching_pattern_and_not_a_flat_surface_or_its_hue():
-    from aomma.scoring import texture_structure
+    from aomma.scoring.scoring import texture_structure
 
     rng = np.random.default_rng(0)
     pattern = rng.uniform(0.2, 0.8, (40, 40))
@@ -246,7 +238,7 @@ def test_texture_scores_a_matching_pattern_and_not_a_flat_surface_or_its_hue():
 def test_one_small_match_is_shared_by_every_scene_of_a_shot(tmp_path):
     import json
 
-    from aomma.scoring import joint_small_match
+    from aomma.scoring.scoring import joint_small_match
 
     def row(label, overlaps):
         return {"measure": "small_item", "scan": "Scan-A", "shot": "006", "label": label, "item": "foot_stool", "overlaps": overlaps}
@@ -260,7 +252,7 @@ def test_one_small_match_is_shared_by_every_scene_of_a_shot(tmp_path):
 
 
 def test_texture_strength_needs_no_lining_up():
-    from aomma.scoring import texture_strength
+    from aomma.scoring.scoring import texture_strength
 
     rng = np.random.default_rng(1)
     photo = np.repeat(rng.uniform(0.2, 0.8, (40, 40, 1)), 3, -1)
@@ -274,7 +266,7 @@ def test_texture_strength_needs_no_lining_up():
 def test_small_shape_counts_what_a_shape_misses_and_the_space_it_fills():
     from scipy.spatial import cKDTree
 
-    from aomma.smallshape import fit_shares
+    from aomma.judges.smallshape import fit_shares
 
     class Saw:  # a camera that saw past everything nearer than z = 1 and judged everything
         def judge(self, points):

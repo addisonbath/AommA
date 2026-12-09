@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deciding the pivot</title>
+<style>
+  :root {
+    --bg: #f6f6f4; --card: #ffffff; --text: #1c1c1a; --muted: #6b6b66; --line: #e3e3de;
+    --accent: #2f6fde; --track: #e9e9e4;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #151614; --card: #1f201d; --text: #ecece8; --muted: #9a9a93; --line: #32332f;
+      --accent: #6ea2ff; --track: #2c2d29;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 24px 16px 64px; }
+  header { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 28px; }
+  header .home { font-size: 22px; font-weight: 700; color: var(--text); text-decoration: none; }
+  header nav a { color: var(--muted); text-decoration: none; font-weight: 500; margin-right: 12px; }
+  h1 { font-size: 28px; line-height: 1.25; margin: 0 0 6px; }
+  h2 { font-size: 19px; margin: 36px 0 8px; }
+  .meta { color: var(--muted); font-size: 14px; }
+  a { color: var(--accent); }
+  .table-wrap { overflow-x: auto; margin: 16px 0; }
+  table { border-collapse: collapse; width: 100%; font-size: 15px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-weight: 600; }
+  td.n, th.n { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  tr:last-child td { border-bottom: 0; }
+  tr.bad td { font-weight: 600; }
+  li { margin: 6px 0; }
+  .note { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin: 16px 0; }
+  .summary { background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 8px; padding: 4px 18px; margin: 20px 0; }
+  .summary p { margin: 12px 0; }
+  .series { font-size: 14px; color: var(--muted); margin: 0 0 20px; }
+  .series a, .series strong { white-space: nowrap; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <a class="home" href="../index.html">AommA</a>
+    <nav><a href="../index.html">Write-ups</a><a href="../results.html">Results</a></nav>
+  </header>
+
+  <p class="series">The pivot, in three parts: 1. <a href="held-out.html">What broke</a> · 2. <strong>Deciding the pivot</strong> · 3. <a href="chapter2.html">Chapter 2: the plan</a></p>
+
+  <h1>Deciding the pivot: from a review of the project to a new plan</h1>
+  <div class="meta">4 December 2026 · a review of the project, the options weighed, and the plan it ended with</div>
+
+  <div class="summary">
+    <p><strong>In short.</strong> The held-out rooms showed that AommA fitted the rooms it was built on. Through a review of
+    the project with Claude Code I went from "fix that" to a different project: a phone scan becomes an editable USD twin,
+    improved by an agent under a harness that checks every gain on rooms it has never seen. This page is how that plan
+    was reached: what I asked, what was recommended, what I chose, and where the evidence changed my mind.</p>
+  </div>
+
+  <h2>1. A review, not a fix</h2>
+  <p>I asked for the project to be reviewed as an agent harness: which design choices were good, which were bad, and
+  how it would be built from scratch to improve itself. The good list was the evaluation: runs judged against data
+  they never see, bars set before fixes, a noise floor, held-out rooms, rounds pinned to a commit. The bad list was
+  mostly about how the work was done, not the code:</p>
+  <ul>
+    <li><strong>Fixes chosen on 16 shots.</strong> More than a hundred experiments, each fix aimed at a named shot and
+    judged on the same three rooms.</li>
+    <li><strong>I was the inner loop.</strong> The prompt with the most token spend in the project was "yes": 1,509
+    requests. Every fix waited for my eye.</li>
+    <li><strong>Rules piled up.</strong> 14 switches, a 3,944-line command module, rules that undid each other.</li>
+    <li><strong>The scan data was only used for judging.</strong> Every run was photo-only, while the failures were
+    scale, floor and wall depth: what the phone's LiDAR measures directly.</li>
+  </ul>
+
+  <h2>2. Start over, or start from the beginning of the pipeline?</h2>
+  <p>Three ways in. Starting from scratch would throw away the part that works: the job queue, pinned rounds,
+  provenance, remote runs, the capture contract, the dashboard. None of it caused the failure. Re-checking every
+  step of the pipeline from the start keeps the part that did: rules written for named shots, each to be re-judged by
+  eye. The plan took the middle: keep the harness, freeze today's pipeline as a baseline to beat, and rebuild the
+  stages against new data, upstream first.</p>
+
+  <h2>3. Where would new rooms come from?</h2>
+  <p>"More rooms" was the obvious fix, and scanning homes was already where my time went. Apple's
+  <a href="https://github.com/apple/ARKitScenes">ARKitScenes</a> has 5,047 LiDAR captures of 1,661 scenes, 2,257 of them
+  with depth from a stationary laser scanner: a measurement independent of the phone, better than my own references.
+  Its object boxes nearly match the large items AommA builds. What it lacks is any label for walls, floors or
+  openings, and its license is non-commercial, which suits a portfolio.</p>
+
+  <h2>4. What about synthetic data?</h2>
+  <p>Rendered rooms come with exact walls and every small object, the labels real data lacks.
+  <a href="https://structured3d-dataset.org/">Structured3D</a> even marks how far each wall runs behind the furniture, and
+  renders each room empty and furnished. Then I asked whether it suited a personal project on two Macs, and the
+  measured answer was no, not yet. The constraint wasn't compute for rendering. It was disk (12 GB free of 926),
+  evaluation time (vision-model calls about 12 s each, 23 hours of them so far) and my own hours for each new dataset's
+  adapter and audit. Synthetic scenes would compete with the real rooms that actually decide a change. It went into the
+  plan as future work.</p>
+
+  <h2>5. Was the goal still worth it?</h2>
+  <p>The question I should have asked earlier: who else is doing this? One image to a 3D scene of posed objects is now
+  crowded. <a href="https://arxiv.org/abs/2502.12894">CAST</a> is almost AommA's pipeline;
+  <a href="https://arxiv.org/abs/2412.03558">MIDI</a> does it in one model; <a href="https://arxiv.org/abs/2506.07491">SpatialLM</a>
+  turns a point cloud into walls and boxes; <a href="https://www.worldlabs.ai/blog/marble-world-model">Marble</a> sells
+  image-to-world. Three other goals were on the table:</p>
+  <div class="table-wrap"><table>
+    <tr><th>Option</th><th>What it is</th><th>Data needed</th></tr>
+    <tr><td>A. A benchmark</td><td>Score others' methods on real rooms in metres</td><td>Little: public captures plus my scans</td></tr>
+    <tr><td>B. The agent loop</td><td>An agent improves the pipeline; the harness decides; held-out rooms show whether it overfits</td><td>What I have plus public data</td></tr>
+    <tr><td>C. Scan to twin</td><td>A phone scan becomes an editable USD scene, reviewed in the headset</td><td>None to collect: a product, not a model</td></tr>
+  </table></div>
+  <p>I asked whether B and C could be combined. They fit: C is the system, B is how it gets better, and the headset
+  review closes the loop, since every correction I make there is a measured statement of what the pipeline got wrong.</p>
+
+  <h2>6. Drop RoomPlan</h2>
+  <p>This one was my call. RoomPlan runs only live on the device, so public recordings never have its output; and the
+  headset has no RoomPlan at all. Without it, my scans, ARKitScenes and visionOS all feed one input contract: frames,
+  poses, depth where there is any, and ARKit's mesh. The capture app also loses its second pass and the relocalising
+  between them. The cost: two of my references came from RoomPlan, and have to be replaced by depth at views the run
+  never got, the laser scans, and the headset corrections.</p>
+
+  <h2>7. The decisions</h2>
+  <div class="table-wrap"><table>
+    <tr><th>Question</th><th>Recommended</th><th>Chosen</th></tr>
+    <tr><td>The plan's order</td><td>Data, references, evaluation, baseline, rebuild, then the agent loop</td><td><strong>The agent loop earlier</strong>: it starts on the frozen pipeline and does the rebuilding itself</td></tr>
+    <tr><td>Open milestones</td><td>Read the last rounds, close them, freeze</td><td><strong>Finish one more idea first</strong> (shots sharing walls), then freeze</td></tr>
+    <tr><td>Headset capture</td><td>Capture on iPhone, review in the headset</td><td>The same</td></tr>
+    <tr><td>Object references on my scans</td><td>Depth at held-back views; boxes from ARKitScenes</td><td>The same</td></tr>
+    <tr><td>Telling the site</td><td>After the new baseline</td><td><strong>Now</strong></td></tr>
+  </table></div>
+
+  <h2>8. The last idea, and the same lesson again</h2>
+  <p>The idea I wanted to finish: let a scan's shots share their walls, since a wall built too far back in one shot
+  often stands right in another. On the development rooms, three or four shots each, taking the nearest wall from all
+  shots fixed one failing shot and hurt none. Before spending a round on it, the same offline check ran on the kitchen
+  rescan, nine shots:</p>
+  <div class="table-wrap"><table>
+    <tr><th>Rule</th><th class="n">Development, 39 shots</th><th class="n">Rescan, 27 shots</th></tr>
+    <tr><td>Each shot's own walls (before)</td><td class="n">35</td><td class="n">17</td></tr>
+    <tr class="bad"><td>Nearest wall from all shots (built)</td><td class="n">36</td><td class="n">15 (4 lost)</td></tr>
+    <tr><td>Own walls first, others fill gaps (median)</td><td class="n">36</td><td class="n">24 (none lost)</td></tr>
+  </table></div>
+  <p>Shots passing the wall-depth check. The rule chosen on a few shots per room failed with more shots: one shot's
+  misplaced wall usually stands in front. A better rule held on both, but I found it after seeing the rescan, so
+  nothing was left to confirm it. I dropped the idea and froze the pipeline. It was the held-out failure in miniature,
+  caught this time before it went in.</p>
+
+  <h2>How the work was split</h2>
+  <p>Claude Code reviewed the project, read the papers and dataset terms, measured the constraints (disk, timings, token
+  spend) and recommended. I asked the questions and made the calls, and twice chose against the recommendation. One
+  of those calls was reversed by the evidence a few hours later, which is how it should work: the plan says how a
+  decision gets checked, not just what it is.</p>
+
+  <div class="note"><strong>Not yet known.</strong> Whether the plan is right. Its first checks are whether a scan
+  closes the gap on new rooms, and whether changes an agent loop accepts hold on rooms it has never seen. The plan
+  itself, its rules and what is built so far: <a href="chapter2.html">Chapter 2</a>.</div>
+
+  <h2>Lessons</h2>
+  <ul>
+    <li><strong>Ask for a review, not a fix.</strong> The fix for the held-out failure was obvious and wrong: more of
+    the same work. A review of how the work was done found the cause.</li>
+    <li><strong>Measure your constraints before choosing a strategy.</strong> "Synthetic data" sounded right; 12 GB of
+    free disk and 23 hours of model calls said otherwise.</li>
+    <li><strong>Check the field when the answer is "much more effort".</strong></li>
+    <li><strong>Run the cheap check on new data before the expensive round.</strong> The shared-walls idea took one
+    offline run to drop.</li>
+  </ul>
+</main>
+</body>
+</html>

@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Open models, measured</title>
+<style>
+  :root {
+    --bg: #f6f6f4; --card: #ffffff; --text: #1c1c1a; --muted: #6b6b66; --line: #e3e3de;
+    --accent: #2f6fde; --track: #e9e9e4;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #151614; --card: #1f201d; --text: #ecece8; --muted: #9a9a93; --line: #32332f;
+      --accent: #6ea2ff; --track: #2c2d29;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 24px 16px 64px; }
+  header { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 28px; }
+  header .home { font-size: 22px; font-weight: 700; color: var(--text); text-decoration: none; }
+  header nav a { color: var(--muted); text-decoration: none; font-weight: 500; margin-right: 12px; }
+  h1 { font-size: 28px; line-height: 1.25; margin: 0 0 6px; }
+  h2 { font-size: 19px; margin: 36px 0 8px; }
+  .meta { color: var(--muted); font-size: 14px; }
+  a { color: var(--accent); }
+  .table-wrap { overflow-x: auto; margin: 16px 0; }
+  table { border-collapse: collapse; width: 100%; font-size: 15px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-weight: 600; }
+  td.n, th.n { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  tr:last-child td { border-bottom: 0; }
+  tr.bad td { font-weight: 600; }
+  li { margin: 6px 0; }
+  .note { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin: 16px 0; }
+  .summary { background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 8px; padding: 4px 18px; margin: 20px 0; }
+  .summary p { margin: 12px 0; }
+  .series { font-size: 14px; color: var(--muted); margin: 0 0 20px; }
+  .series a, .series strong { white-space: nowrap; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <a class="home" href="../index.html">AommA</a>
+    <nav><a href="../index.html">Write-ups</a><a href="../results.html">Results</a></nav>
+  </header>
+
+  <h1>Open models, measured: a pipeline that billed no tokens</h1>
+  <div class="meta">12 November – 7 December 2026 · every model the pipeline uses runs locally and was chosen by
+  measurement, like any other change</div>
+
+  <div class="summary">
+    <p><strong>In short.</strong> Every model call AommA's pipeline makes runs on an open model on two Macs: the
+    vision-language model that reads the photo, segmentation, depth, image-to-3D and image editing. Across every run
+    kept on either machine, tens of thousands of model calls are recorded, and not one was billed. Each model was
+    picked the same way the project picks a code change: tried against the alternatives on the same inputs, judged
+    by a measurement written down first. Development is different: I write the code with Claude Code, on a flat
+    subscription. This page is which models were tried for each job, how each was chosen, and what running them
+    locally taught.</p>
+  </div>
+
+  <h2>Why local</h2>
+  <ul>
+    <li><strong>The loop multiplies calls.</strong> Judging one change means building every development room in two
+    conditions, then confirming on held-out rooms: hundreds of builds, each asking the vision model dozens of
+    questions. Priced per token, every experiment would also be a budget decision.</li>
+    <li><strong>Results tied to exact code need exact models.</strong> A run records which model answered every call,
+    and the server's version is pinned and written down, so a result can be traced and repeated. A hosted model can change under the same name.</li>
+    <li><strong>The pictures stay home.</strong> The rooms are real homes, and some are held out from development:
+    their pictures never leave my own machines.</li>
+  </ul>
+  <p>A Claude backend has been there since the first day, behind a cap of 50,000 billed tokens per run, for a job no
+  local model could do. None has needed it.</p>
+
+  <h2>What was tried, and how each was chosen</h2>
+  <div class="table-wrap"><table>
+    <tr><th>Job</th><th>Tried</th><th>Chosen</th><th>How it was decided</th></tr>
+    <tr><td>Reading the photo (survey, "wall or thing?", re-looks)</td><td>Qwen 3.8 27B; Qwen 4 35B-A3B; a 125B
+    preview</td><td>Qwen 4 (from 6 December)</td><td>Qwen 4 against Qwen 3.8 on 108 builds: every difference in the
+    score within its interval, at about a third of the vision model's time per run on a six-room screen. The 125B
+    preview, on the wall-or-thing questions, kept fewer walls and passed at most 30 of 45 shots on the shell, against
+    the 27B's 37</td></tr>
+    <tr><td>Writing code (a second agent)</td><td>Qwen 3.8 27B; Qwen 3 Coder 30B; Qwen 4 35B-A3B</td><td>Qwen 4</td>
+    <td>Four tasks with known answers, through the same coding harness. Qwen 4 did all four, fastest, with two gaps on the fourth found in review; Qwen 3.8 was
+    right but too slow to finish the code within an hour; Qwen 3 Coder invented 8 of 9 values in one answer and claimed
+    success on code that was wrong</td></tr>
+    <tr><td>Depth from one photo</td><td>MoGe; Depth Pro 2 (three sizes)</td><td>MoGe</td><td>Both against the phone's
+    LiDAR on 16 shots: Depth Pro 2's best variant beat MoGe on both median and 90th-percentile error on 3 of them, and
+    every variant put the room too far away</td></tr>
+    <tr><td>Segmentation</td><td>SAM 3; SAM's automatic masks; Mask2Former</td><td>SAM 3, prompted</td><td>Covering
+    every pixel first and naming the pieces after was tested against a bar set in advance (12 of 16 shots): automatic
+    masks passed 8, Mask2Former 1, and the idea was dropped the same day</td></tr>
+    <tr><td>Image to 3D</td><td>TRELLIS 2; Pixal3D; Hunyuan3D 2.1</td><td>Pixal3D, at a lower resolution</td><td>Hunyuan
+    took about four minutes whatever the object, up to 5.6 times faster on bulky ones, but its shapes fitted the photo
+    worse on slim objects (0.08–0.11 lower) and this server could not texture them. Pixal3D at a lower upsampling
+    resolution ran 1.5 to 5 times faster with no loss beyond what seed-to-seed variation hides</td></tr>
+    <tr><td>Image editing</td><td>FLUX.2 klein</td><td>FLUX.2 klein</td><td>Redraws an object a shelf's contents hide,
+    whole and alone, before it is generated (a bookshelf's fit went from 0.40 to 0.79 with the measure fixed too), and
+    a floor as an even texture</td></tr>
+  </table></div>
+  <p>A model and its prompt are one switch, judged like any other change. The bigger model lost; the coding-tuned
+  model lost; the newest model won on speed with the score unchanged. None of that was predictable from the names.</p>
+
+  <h2>What running them locally taught</h2>
+  <ul>
+    <li><strong>Check every reply; the server may not.</strong> Ollama's Apple-silicon runner rejects a JSON schema,
+    so the schema can't be enforced while the model answers. Every reply is checked against a typed model before
+    anything acts on it, and a malformed one is asked again: Qwen 4 sometimes gave a box on a 0–1 scale instead of
+    0–1000 (6 replies in 108 builds), and the check catches it.</li>
+    <li><strong>Temperature 0 is not determinism.</strong> The same build twice repeated to within 0.3 cm on every
+    input but one, where the model once listed a table leg as an item of its own. And a second request in flight on
+    the same server changed an answer, so only one process asks the model server at a time, by a lock.</li>
+    <li><strong>Context is a setting, not a given.</strong> Ollama's default context is small, and a coding agent on a
+    short context silently loses parts of files. The coding model runs with 64,000 tokens, which took 76 GB of memory.</li>
+    <li><strong>A local agent needs small tasks with their own tests.</strong> Given the whole second scorer, Qwen 4
+    spent two hours and 375 turns re-reading the same seven files and wrote nothing. Split into parts, each with tests
+    and a known answer, it wrote the scorer's arithmetic, and the two implementations agree on every value. Claude
+    reviews its code before anything merges.</li>
+    <li><strong>One GPU, shared fairly.</strong> Every job takes a ticket from one queue, in two lanes, so a mask never
+    waits behind a 3D model; a 3D job waits for 30 GB of free memory; models loaded for an experiment are unloaded
+    before a round starts. A speed comparison counts only when nothing else shared the GPU: one that ran beside coding
+    agents was reported for its scores and never for its time.</li>
+  </ul>
+
+  <h2>Where the paid tokens went</h2>
+  <p>Into development, not the product. Claude Code plans, writes and reviews the code, on a flat subscription; its
+  usage is tracked by prompt, session, day and tool, which is how I know the prompt that cost the most was
+  "yes" (see <a href="pivot-plan.html">Deciding the pivot</a>). The pipeline itself, everything that turns a room into
+  a twin and everything that judges it, has billed nothing.</p>
+
+  <h2>Lessons</h2>
+  <ul>
+    <li><strong>Choose models the way you choose code.</strong> On the same inputs, against a measure written down
+    first, with the noise measured for each model.</li>
+    <li><strong>Bigger and newer are hypotheses.</strong> The 125B preview and the coding-tuned model both lost to
+    smaller, general ones.</li>
+    <li><strong>The harness carries the reliability.</strong> Checked replies, one asker at a time, small tasks with
+    tests: a local model is dependable inside a harness that doesn't trust it.</li>
+  </ul>
+</main>
+</body>
+</html>

@@ -35,7 +35,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 from scipy.ndimage import binary_opening, label as connected
 
-from aomma.ledger import Ledger
+from aomma.vlm.ledger import Ledger
 from aomma.stages.image import to_jpeg
 from aomma.stages.proxy import Proxy
 from aomma.stages.relook import close_up
@@ -43,11 +43,26 @@ from aomma.stages.room import _LAYER_M, tidy_walls, wall_face
 from aomma.stages.wallpoints import _SIDEWAYS_DEG
 from aomma.stages.world import facing, surface_normals
 
+# Depth proposes the walls and the VLM confirms each piece where depth and the survey disagree. On since its milestone
+# round was passed by eye: gate 1 36 -> 37 of 45, the pantry that had been built as wall right (wall IoU 0.46 -> 0.94),
+# gates 1b-4 no worse.
 WALL_CONFIRM = True
 # Pieces split by the depth wall each pixel lies on, so that one question is about one surface: on KitchenScan 010 a
 # cabinet's side and the backsplash, on two depth walls, joined under the wall cabinets into one piece the VLM called
 # wall; asked apart, the side was a cabinet. Off until judged in a round.
 SPLIT_BY_DEPTH_WALL = False
+# A wall stands upright, and the points say whether a surface does. On 42897863's input 340976.976 the camera looks 79
+# degrees down at a book on a level surface: the survey called that surface a wall, and depth's walls took it in too,
+# since `on_walls` places pixels by plan position alone; asked "the room's own wall, or a thing in front of one" about
+# a surface that is neither, qwen4 answered thing 7 times in 10 and wall 3, and that one answer moved the input's
+# score by 12-30 cm between builds. On: a piece most of whose measured points do not face sideways (the test
+# `envelope_samples` uses) is not asked about; where the survey called it wall it is taken out of the walls. Per piece,
+# not per pixel, since a wall's normals are noisy at its edges. Off until judged in a round (`lab/with.py
+# walls_upright`).
+WALLS_UPRIGHT = False
+# A piece is not upright when more than this share of its pixels with a measured normal do not face sideways: the
+# majority, with no finer number measured to prefer.
+NOT_UPRIGHT_SHARE = 0.5
 
 # The envelope: bearings this wide, each kept if it holds this many upright points, its deep layer measured from this
 # percentile of their reach (the farthest few are noise past the wall), above this height (the floor's own edge).
@@ -191,6 +206,21 @@ def depth_walls(world: np.ndarray, eye: np.ndarray, held: np.ndarray) -> tuple[n
     return which, walls
 
 
+def not_upright(world: np.ndarray) -> np.ndarray:
+    """Per pixel: 1 where the point's measured surface does not face sideways, 0 where it does, -1 where unmeasured."""
+    normals = surface_normals(world)
+    measured = np.isfinite(normals).all(-1)
+    out = np.full(world.shape[:2], -1, np.int8)
+    out[measured] = facing(normals[measured], np.array([0.0, 0.0, 1.0]), _SIDEWAYS_DEG)
+    return out
+
+
+def lies_level(mask: np.ndarray, level: np.ndarray) -> bool:
+    """Whether most of the piece's measured pixels do not face sideways (`NOT_UPRIGHT_SHARE`)."""
+    measured = mask & (level >= 0)
+    return bool(measured.any()) and float((level[measured] == 1).mean()) > NOT_UPRIGHT_SHARE
+
+
 def pieces(survey_wall: np.ndarray, depth_wall: np.ndarray, which: np.ndarray | None = None) -> list[tuple[str, np.ndarray]]:
     """The connected pieces, `MIN_SHARE` of the photo or more, of where both, depth only or the survey only call wall.
     Given `which` (the depth wall each pixel lies on, -1 for none), a piece is also split where it crosses from one
@@ -252,8 +282,18 @@ def confirm(run_dir: Path, photo: Image.Image, world: np.ndarray, eye: np.ndarra
     added: dict[str, np.ndarray] = {}
     report = []
     found = pieces(survey_wall, which >= 0, which if SPLIT_BY_DEPTH_WALL else None)
+    level = not_upright(world) if WALLS_UPRIGHT else None
     for n, (part, mask) in enumerate(found, start=1):
         key = _key(mask)
+        if level is not None and lies_level(mask, level):
+            done = "taken out of the walls" if part != "depth_only" else "nothing"
+            if part != "depth_only":
+                rejected |= mask
+            report.append({"n": n, "key": key, "part": part, "share": round(float(mask.mean()), 4),
+                           "answer": "not upright", "what": "measured: its points do not face sideways", "done": done})
+            print(f"wall confirm {n:02d} ({part}, {mask.mean():.1%} of the photo): not upright, not asked; {done}",
+                  flush=True)
+            continue
         if key in earlier:
             reply = {k: earlier[key][k] for k in ("answer", "what")}
         else:

@@ -3,7 +3,7 @@ import json
 import numpy as np
 from PIL import Image
 
-from aomma.labels import SETTLED_GROWN
+from aomma.stages.labels import SETTLED_GROWN
 from aomma.stages.relook import ROLES, SCHEMA, add_to_surveys, flags, parse, take_out_earlier
 
 

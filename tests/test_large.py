@@ -266,7 +266,7 @@ def test_only_an_item_the_side_edge_cuts_well_short_of_its_listed_size_is_cut_by
 
 
 def test_gate2_verdict_counts_small_items_toward_completeness():
-    from aomma.judgelarge import verdict
+    from aomma.judges.judgelarge import verdict
 
     box = lambda item, share, small, pixels=500: {"item": item, "share": share, "pixels": pixels,
                                                   "shares": {"large": share, "builtin": 0, "small": small, "unknown": 0, "shell": 0}}
@@ -279,7 +279,7 @@ def test_gate2_verdict_counts_small_items_toward_completeness():
 
 
 def test_gate2_box_held_by_one_small_item_is_listed():
-    from aomma.judgelarge import verdict
+    from aomma.judges.judgelarge import verdict
 
     r = {"boxes": {"chair_0": {"item": "wooden_box", "small_item": True, "share": 0.97, "pixels": 222,
                                "shares": {"large": 0, "builtin": 0, "small": 0.97, "unknown": 0, "shell": 0.03}}},

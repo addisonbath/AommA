@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chapter 2: a scan to an editable twin</title>
+<style>
+  :root {
+    --bg: #f6f6f4; --card: #ffffff; --text: #1c1c1a; --muted: #6b6b66; --line: #e3e3de;
+    --accent: #2f6fde; --track: #e9e9e4;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #151614; --card: #1f201d; --text: #ecece8; --muted: #9a9a93; --line: #32332f;
+      --accent: #6ea2ff; --track: #2c2d29;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 24px 16px 64px; }
+  header { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 28px; }
+  header .home { font-size: 22px; font-weight: 700; color: var(--text); text-decoration: none; }
+  header nav a { color: var(--muted); text-decoration: none; font-weight: 500; margin-right: 12px; }
+  h1 { font-size: 28px; line-height: 1.25; margin: 0 0 6px; }
+  h2 { font-size: 19px; margin: 36px 0 8px; }
+  .meta { color: var(--muted); font-size: 14px; }
+  a { color: var(--accent); }
+  .table-wrap { overflow-x: auto; margin: 16px 0; }
+  table { border-collapse: collapse; width: 100%; font-size: 15px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-weight: 600; }
+  td.n, th.n { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  tr:last-child td { border-bottom: 0; }
+  tr.bad td { font-weight: 600; }
+  li { margin: 6px 0; }
+  .note { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin: 16px 0; }
+  .summary { background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 8px; padding: 4px 18px; margin: 20px 0; }
+  .summary p { margin: 12px 0; }
+  .series { font-size: 14px; color: var(--muted); margin: 0 0 20px; }
+  .series a, .series strong { white-space: nowrap; }
+  figure.diagram { margin: 20px 0; }
+  figure.diagram svg { width: 100%; min-width: 640px; height: auto; display: block; }
+  .d-box { fill: var(--card); stroke: var(--line); stroke-width: 1.5; }
+  .d-band { fill: none; stroke: var(--line); stroke-width: 1.5; }
+  .d-dash { fill: none; stroke: var(--muted); stroke-width: 1.2; stroke-dasharray: 5 4; }
+  .d-title { fill: var(--text); font-weight: 600; font-size: 13px; }
+  .d-text { fill: var(--muted); font-size: 12px; }
+  .d-label { fill: var(--accent); font-weight: 600; font-size: 12px; }
+  .d-arrow { stroke: var(--accent); stroke-width: 2; fill: none; }
+  .d-head { fill: var(--accent); }
+  figcaption { color: var(--muted); font-size: 14px; margin-top: 6px; }
+  tr.best td { font-weight: 600; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <a class="home" href="../index.html">AommA</a>
+    <nav><a href="../index.html">Write-ups</a><a href="../results.html">Results</a></nav>
+  </header>
+
+  <p class="series">The pivot, in three parts: 1. <a href="held-out.html">What broke</a> · 2. <a href="pivot-plan.html">Deciding the pivot</a> · 3. <strong>Chapter 2: the plan</strong></p>
+
+  <h1>Chapter 2: a phone scan to an editable twin, improved by an agent that can't grade its own work</h1>
+  <div class="meta">4–8 December 2026 · the new goal, the rules a change must pass, and what is built so far</div>
+
+  <div class="summary">
+    <p><strong>In short.</strong> Chapter 1 turned one photo of a room into a 3D scene, and two rooms I had never
+    looked at showed that it had quietly fitted the rooms it was built on. Chapter 2 changes the input and who does the
+    improving. A phone scan (camera frames, LiDAR depth, poses and ARKit's mesh) becomes an editable USD twin of the
+    room. And the project moves from building an agent to building a loop that improves the pipeline itself: an AI
+    agent proposes the changes, and a harness decides which go in, accepting only gains that clear the measured noise
+    on development rooms and then hold on rooms no agent has seen. This page is the plan,
+    the rules a change must pass, what is built so far, and what hasn't happened yet.</p>
+  </div>
+
+  <h2>From an agent in the pipeline to a loop that improves it</h2>
+  <p>AommA has always been agentic. What changed is where the agent sits, and what it is allowed to decide.</p>
+  <div class="table-wrap"><table>
+    <tr><th>Stage</th><th>Where the agent sat</th><th>What measurement showed</th></tr>
+    <tr><td>A critic in the pipeline<br><span class="meta" style="white-space:nowrap">12–15 November</span></td><td>At run time: a vision model
+    and geometric checks named what was wrong with each object (behind a wall, colliding, the wrong size), and a fix
+    was tried, measured again and undone if the fit got worse</td><td>Of 12 fixes, 2 helped, both on objects already
+    fitting badly; none of 5 on objects fitting well. A model reviewing its own output added little, so it was left
+    out of the layout-first pipeline</td></tr>
+    <tr><td>An agent running experiments<br><span class="meta" style="white-space:nowrap">from 12 November</span></td><td>Beside the pipeline: a
+    local model was given a question, planned trials with three tools, and reported</td><td>Useful for bounded
+    questions, but one report's headline said the opposite of its own numbers, so its findings were always read
+    against the harness's table, never its summary</td></tr>
+    <tr><td>Me and Claude Code<br><span class="meta" style="white-space:nowrap">12 Nov – 4 Dec</span></td><td>Over the pipeline: Claude
+    Code proposed and wrote fixes, I approved each one by eye</td><td>The loop that actually improved the pipeline, over
+    more than a hundred experiments, and the one that fitted it to the rooms we looked at: 85% on those, 36% on new
+    rooms</td></tr>
+    <tr class="best"><td>A loop that improves the pipeline<br><span class="meta">chapter 2</span></td><td>Over the
+    pipeline, with a judge it can't edit: the agent proposes changes to the pipeline's own code, the harness accepts
+    them by rules written in advance, held-out rooms check them, and I audit a sample</td><td>To be measured: whether
+    what it accepts holds on rooms it never saw. That is the first thing the loop reports</td></tr>
+  </table></div>
+  <p>The lesson of the first three stages is the same: an agent's judgement of its own work, or of work it is steering,
+  is not a measurement. The agent that mattered most was never the one inside the pipeline. It was the one changing
+  it, and it was judged by the same rooms it learned from. Chapter 2 makes that loop the product: the agent moves from
+  run time into development, where it can do the most good, and the judging moves out of its reach. A self-improving
+  pipeline is only as good as the rule that decides what counts as an improvement, so most of what follows is that
+  rule.</p>
+
+  <h2>Two problems worth solving</h2>
+  <ul>
+    <li><strong>The system: a room's twin, end to end.</strong> Capture on iPhone or iPad; build in a <a href="harness.html">harness</a> that
+    coordinates a vision-language model, segmentation, depth and image-to-3D models and Blender; review the result in a
+    visionOS headset, laid over the real room. The output is USD with each wall, cabinet and chair a separate object
+    you can move, not a mesh or a cloud of splats. The whole pipeline runs on two Macs with <a href="open-models.html">open models</a>, and has billed no tokens.</li>
+    <li><strong>The method: an agent that improves a system without fooling itself.</strong> Agents increasingly write
+    and tune the systems they run in. They can overfit the way I did in chapter 1: not by tuning a constant, but by
+    choosing which fix to make after reading the failures. The question is how to let an agent improve a pipeline, and
+    to measure whether what it learned holds on rooms it never saw. Chapter 1 left a measured starting point: the walls
+    right on 85% of runs in the rooms I developed on, 36% in the rooms I never looked at.</li>
+  </ul>
+
+  <h2>What changes from chapter 1</h2>
+  <div class="table-wrap"><table>
+    <tr><th></th><th>Chapter 1</th><th>Chapter 2</th></tr>
+    <tr><td>Input</td><td>One photo; the scan only judged it</td><td>The scan: frames, LiDAR depth, poses, ARKit's mesh. One photo stays as a stretch goal, scored on the same benchmark</td></tr>
+    <tr><td>Rooms</td><td>Five rooms in one home, about 16 shots</td><td>Apple's ARKitScenes, split by room before any room was looked at, plus my own scans</td></tr>
+    <tr><td>Truth</td><td>The phone's LiDAR and RoomPlan</td><td>Depth at views the run never got, from the LiDAR and from a stationary laser scanner, a sensor independent of the phone</td></tr>
+    <tr><td>Score</td><td>Pass counts per stage</td><td>One continuous score in centimetres, compared with intervals bootstrapped by room</td></tr>
+    <tr><td>Who improves it</td><td>Me, fix by fix, judged by eye</td><td>An agent proposes; rules written in advance accept; I audit a sample</td></tr>
+    <tr><td>Held out</td><td>Two rooms, read as pass counts</td><td>35 rooms confirm every change; 34 more are scored only before a publish; 34 kept in reserve</td></tr>
+  </table></div>
+  <p>Apple's RoomPlan is gone too. It runs only live on the device, so public recordings and the headset never have
+  its output. Without it, my scans, ARKitScenes and visionOS all feed one input contract, and the shell is built from
+  what the sensors measured.</p>
+
+  <h2>Rooms, not shots</h2>
+  <p>Of ARKitScenes' roughly 1,660 rooms, 833 have both laser-scanner depth and full-resolution frames. They were split
+  by a seeded hash before any was opened, and the split is frozen: development and training rooms from Apple's
+  Training fold; validation (35 rooms), test (34) and a reserve (34) from its Validation fold, so a published number
+  stays comparable with others' results there. Which frames of a room are a run's inputs and which only judge it was
+  drawn the same way, and changing that draw counts as changing the measure.</p>
+  <p>The room is the unit of every statistic. Shots of one room share its walls, its LiDAR dropout and its tracking
+  errors; counting them as independent would overstate the sample about tenfold. So every comparison pairs the same
+  inputs in both arms and bootstraps over rooms.</p>
+  <p>The laser is a component under test, not a given. Apple projects its laser mesh into each frame; I also
+  registered the raw point clouds to the phone's trajectory myself and compared the two. On 16 of the 18 development
+  rooms they agree to 1.0–3.2 cm median. The other two were flagged and left out, counted: one had scans misplaced
+  though the registration's own scores looked normal, the other frames off by 5–24 cm.</p>
+
+  <h2>The score</h2>
+  <p>The twin is rendered from views the run was never given and its depth compared, pixel by pixel, with the LiDAR
+  and the laser there. Each pixel's error is capped at 50 cm, so one wild surface can't dominate, and a pixel with
+  nothing built counts at the cap. Acceptance leads on the pixels an input actually saw: the whole view rewards
+  guessing at surfaces no sensor measured, which is how chapter 1 got its floors placed out of view. The whole view
+  stays as a guard, so a change can't gain by building less.</p>
+  <p><strong>The grader is written twice.</strong> The score's specification, with hand-computed toy scenes as
+  fixtures, was implemented once by Claude and once, independently, by a Qwen model running locally. The two agree on
+  every value of 108 per-view rows, and on a comparison between two arms to 2×10<sup>-15</sup> cm. Getting there
+  taught me something about local agents: Qwen's first attempt spent two hours and 375 turns re-reading the same seven
+  files and wrote no code. Split into five parts, each with its own tests, it wrote the arithmetic; I had Claude write
+  the plumbing, and the review records what that costs in independence.</p>
+
+  <h2>How a change gets in</h2>
+  <p>Every rule below is committed in code with tests, and no change has been judged by them yet: the loop's first
+  block is next. From here, changing a rule is a decision of its own, judged on the baseline before and after, never
+  slipped into a fix.</p>
+  <figure class="diagram"><div class="table-wrap" style="border:0;margin:0">
+    <svg viewBox="0 0 830 320" role="img" aria-labelledby="loop-title loop-desc">
+      <title id="loop-title">How a change gets into the pipeline</title>
+      <desc id="loop-desc">Five steps left to right: failure groups, the agent registers a change, dev rooms judge it,
+      held-out val rooms confirm it, and I merge it with a sampled audit. Every three to five decided changes val is
+      re-measured with the accepted ones on; test rooms are scored only before a publish.</desc>
+      <defs><marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-head" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+      <text class="d-label" x="5" y="20">The agent chooses what to try</text>
+      <path class="d-dash" d="M5,28 H315"/>
+      <text class="d-label" x="345" y="20">The harness decides, by rules written in advance</text>
+      <path class="d-dash" d="M345,28 H655"/>
+      <text class="d-label" x="685" y="20">I keep the last word</text>
+      <path class="d-dash" d="M685,28 H825"/>
+
+      <rect class="d-box" x="5" y="44" width="140" height="124" rx="8"/>
+      <text class="d-title" x="17" y="70">Failure groups</text>
+      <text class="d-text" x="17" y="94">the score's error, split</text>
+      <text class="d-text" x="17" y="112">by what is wrong and</text>
+      <text class="d-text" x="17" y="130">where; ranked by what</text>
+      <text class="d-text" x="17" y="148">each costs</text>
+
+      <rect class="d-box" x="175" y="44" width="140" height="124" rx="8"/>
+      <text class="d-title" x="187" y="70">A change, registered</text>
+      <text class="d-text" x="187" y="94">target, hypothesis and</text>
+      <text class="d-text" x="187" y="112">expected gain, written</text>
+      <text class="d-text" x="187" y="130">first and hashed; two</text>
+      <text class="d-text" x="187" y="148">attempts at most</text>
+
+      <rect class="d-box" x="345" y="44" width="140" height="124" rx="8"/>
+      <text class="d-title" x="357" y="70">Dev rooms</text>
+      <text class="d-text" x="357" y="94">built with it, paired by</text>
+      <text class="d-text" x="357" y="112">room; 95% interval a</text>
+      <text class="d-text" x="357" y="130">gain past a floor;</text>
+      <text class="d-text" x="357" y="148">nothing else worse</text>
+
+      <rect class="d-box" x="515" y="44" width="140" height="124" rx="8"/>
+      <text class="d-title" x="527" y="70">35 held-out rooms</text>
+      <text class="d-text" x="527" y="94">one-sided interval a</text>
+      <text class="d-text" x="527" y="112">gain; the agent sees</text>
+      <text class="d-text" x="527" y="130">one aggregate, never</text>
+      <text class="d-text" x="527" y="148">a room or a picture</text>
+
+      <rect class="d-box" x="685" y="44" width="140" height="124" rx="8"/>
+      <text class="d-title" x="697" y="70">Merged, audited</text>
+      <text class="d-text" x="697" y="94">I run the merge, one</text>
+      <text class="d-text" x="697" y="112">change at a time; a</text>
+      <text class="d-text" x="697" y="130">seeded sample judged</text>
+      <text class="d-text" x="697" y="148">by eye, before/after</text>
+
+      <path class="d-arrow" d="M145,106 H173" marker-end="url(#head)"/>
+      <path class="d-arrow" d="M315,106 H343" marker-end="url(#head)"/>
+      <path class="d-arrow" d="M485,106 H513" marker-end="url(#head)"/>
+      <path class="d-arrow" d="M655,106 H683" marker-end="url(#head)"/>
+
+      <rect class="d-band" x="5" y="194" width="820" height="50" rx="8"/>
+      <text class="d-title" x="17" y="215">Every 3 to 5 decided changes: the held-out rooms re-measured with the accepted ones on.</text>
+      <text class="d-text" x="17" y="234">The loop stops if they kept less than half of what dev gained, or got worse beyond their own noise.</text>
+      <rect class="d-band" x="5" y="258" width="820" height="50" rx="8" style="stroke-dasharray:5 4"/>
+      <text class="d-title" x="17" y="279">34 test rooms: scored only just before a publish, at most monthly.</text>
+      <text class="d-text" x="17" y="298">The published number is that score, dated. Nothing chooses between test runs, and no agent sees one.</text>
+    </svg></div>
+    <figcaption>The loop's rules are code, each tested on cases worked out by hand. An agent reads a verdict; it never
+    writes one.</figcaption>
+  </figure>
+  <ul>
+    <li><strong>Registered before it runs.</strong> A proposal states the failure group it targets, why the change
+    should mend it, and which score should move by how much. The file is hashed into an append-only ledger, so
+    rewriting the expectation after seeing a result is caught. Two attempts, then it is in or out.</li>
+    <li><strong>The floor.</strong> A gain must clear the smallest effect the held-out rooms could confirm for a
+    typical change, never less than the run-to-run noise: 1.36 cm, set from the held-out rooms' baseline before any
+    change was tried. A number not yet set makes every verdict "undecided" rather than letting a change through.</li>
+    <li><strong>Why half, and why at block level.</strong> A change that just clears dev's bar has, by selection, a dev
+    gain inflated by noise, so a real change often keeps well under half of it on new rooms. Asking each change to keep
+    half would reject good ones; asking a block of changes to keep half of their summed gains averages that luck out
+    and still catches a loop that has started fitting dev.</li>
+    <li><strong>Two conditions.</strong> Each change is built from the scan with depth, which must gain, and from the
+    photo alone, which must not get worse, so the stretch goal can't quietly decay.</li>
+    <li><strong>The audit.</strong> I judge before and after side by side, never one alone, on rooms drawn by seed,
+    one of them from the change's target group. A change is reopened only on two "worse" verdicts of three, so one odd
+    room doesn't train me to rubber-stamp. A rejected change I judge better is recorded too: a rule too strict fails
+    silently otherwise.</li>
+  </ul>
+
+  <h2>What building it found (4–7 December)</h2>
+  <ul>
+    <li><strong>A vision model's noise comes in jumps.</strong> The same commit built twice, with the GPU to itself, at
+    temperature 0: every input repeated to within 0.3 cm but one, which moved 6–12 cm because the model once listed a
+    table leg as an item of its own. So the noise of one repeat says mostly whether a flip landed in it. Every run
+    now records each question it asked the model, so an answer can be replayed instead of a room rebuilt. A second
+    request in flight on the same server was seen to change an answer, so only one process asks it at a time, enforced
+    by a lock.</li>
+    <li><strong>Held-out hygiene has to be code.</strong> Building held-out rooms on one Mac sent their pictures to the
+    model server on the other, which keeps every image it is sent: 231 of them were still there. Each client now
+    deletes what it made on the server when it finishes, and held-out rooms are refused by the tools that copy data
+    between machines, matched by name without being opened.</li>
+    <li><strong>The phone's camera isn't a pinhole.</strong> My own scans check the LiDAR's scale against a printed
+    marker board. Near the frame's edge the board read up to 3.7% off; fitting the lens's radial distortion over each
+    scan's board views took the scale error from 1.3% to 0.3%. The capture app now locks focus, and the person no
+    longer picks which shots are inputs: code draws them, and any shot showing the board is never given to a run.</li>
+  </ul>
+
+  <h2 id="where-it-stands">Where it stands</h2>
+  <p class="meta">Updated 9 December 2026. This table is chapter 2's plan; it changes with each publish.</p>
+  <div class="table-wrap"><table>
+    <tr><th>Built (4–9 December)</th><th>Next</th></tr>
+    <tr><td>Splits frozen; ARKitScenes read through the same input contract as my scans, frames turned upright</td><td>Block 1's other two changes; whether Qwen or Claude proposes each is mine to choose</td></tr>
+    <tr><td>The score, twice, agreeing; paired comparison and the acceptance rule as code</td><td>What the loop misses by design, such as changes that only make the score less noisy: mine to look for</td></tr>
+    <tr><td>Laser references registered and audited; failure groups ranked by cost; the development baseline</td><td>5–8 test rooms scanned on my phone, in homes never scanned before</td></tr>
+    <tr><td>The 35 held-out rooms built and their run-to-run noise measured, seen by agents only in aggregate; the floor and val's noise set from them</td><td>The headset review on a real headset; "edits needed per scene" as a measure</td></tr>
+    <tr><td>The loop as commands over an append-only ledger: a change registered, tried on dev, confirmed on val, merged by me; blocks with the stop rule and the photo guard; the audit; a weekly digest</td><td>Builds in parallel, to shorten a dev attempt (four and a half hours on the dry run)</td></tr>
+    <tr><td>A dry run of the whole chain with a change that does nothing. Dev rejected it, and every difference traced to the vision model answering the same question differently between builds. Two rules came of it: those flipped answers are left out of dev's verdict, and a guarded score's loss counts only at or above the held-out rooms' noise. Every flip between two builds is now listed for review in the dashboard</td><td></td></tr>
+    <tr><td>Block 1 started (8 December). Its first proposer, the local Qwen model, chased the costliest failure group and registered nothing: the error had two causes, and the only fix it found for one was a constant tuned to the rooms, which the rules forbid</td><td></td></tr>
+  </table></div>
+  <p>Everything in the left column is in the <a href="https://github.com/addisonbath/AommA">repository</a> with its
+  tests: the loop's rules are <code>specs/loop-protocol.md</code>, the score's <code>specs/score.md</code>, the
+  numbers and the reason for each <code>config/protocol.json</code>, and the code <code>src/aomma/loop/</code>.</p>
+
+  <div class="note"><strong>No chapter-2 scores on this page, by rule.</strong> None will be published until the test
+  rooms scanned on my own phone are captured and scored, so the first number says how the twin does on a device and
+  rooms nobody developed on, not on the data the loop was steered by.</div>
+
+  <h2>What would show it works, and what would show it doesn't</h2>
+  <ul>
+    <li><strong>Works:</strong> block after block, the held-out rooms keep at least half of what dev gained; test
+    agrees with them; the edits a person makes in the headset get fewer.</li>
+    <li><strong>Doesn't:</strong> the stop rule fires, meaning dev gains that new rooms don't keep. Then the acceptance
+    rule is fixed before anything else is tried. Or the audit keeps finding changes that got in and look worse.</li>
+  </ul>
+
+  <h2>How the work is split</h2>
+  <p>I set the goals, the protocol's numbers and every decision the rules leave open, and audit what goes in. Claude
+  Code plans, writes most of the code and reviews the local model's code before it merges. A local Qwen model writes
+  well-bounded pieces with an independent check, such as the second scorer and the ledger, and proposed block 1's
+  first change. And the harness decides what is
+  accepted. None of us can do the others' part.</p>
+
+  <h2>Lessons so far</h2>
+  <ul>
+    <li><strong>Separate the grader from the student.</strong> Two implementations of the score, by two models from one
+    spec, and an acceptance rule no agent can edit.</li>
+    <li><strong>Count rooms, not pictures.</strong> Pictures of one room fail together.</li>
+    <li><strong>Write the stopping rule before the first change.</strong> A loop that can't fail has nothing to
+    show when it succeeds.</li>
+    <li><strong>Run the loop on a change that does nothing first.</strong> It showed where the noise comes from
+    before any real change could be credited with it.</li>
+    <li><strong>Noise isn't always a spread.</strong> Look at what moved before trusting a single number for it.</li>
+  </ul>
+</main>
+</body>
+</html>

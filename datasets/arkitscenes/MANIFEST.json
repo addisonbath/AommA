@@ -1,0 +1,17 @@
+{
+  "source": "https://github.com/apple/ARKitScenes",
+  "source_commit": "474aaa83d7b1c9080619d8485de2d7c885c01fc5",
+  "data_url": "https://docs-assets.developer.apple.com/ml-research/datasets/arkitscenes/v1",
+  "downloaded": "2026-12-04",
+  "license": "Apple's ARKitScenes licence: personal, non-commercial use; accepted by use, no consent step. Apple's files (metadata.csv, the laser scans' mapping, the recordings) are not redistributed here: they are fetched from data_url and checked against sha256. Check before any frame reaches the public site.",
+  "files": {
+    "metadata.csv": "raw/metadata.csv",
+    "laser_scanner_point_clouds_mapping.csv": "raw/laser_scanner_point_clouds/laser_scanner_point_clouds_mapping.csv",
+    "splits.json": "ours: aomma.arkitscenes.draw(20261204), frozen 4 Dec 2026 (the user)"
+  },
+  "license_url": "https://github.com/apple/ARKitScenes/blob/main/LICENSE",
+  "sha256": {
+    "metadata.csv": "ff4b3d3203525bdf12ebbb3fcaea0b9cf0bda5d584a48d42f21a096135c26621",
+    "laser_scanner_point_clouds_mapping.csv": "025f38165e7ccd009fef9560a77eeeda2b090968d0a4b98cfb8b7adacb62e467"
+  }
+}

@@ -5,7 +5,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from aomma import timings
+from aomma.ops import timings
 
 DEFAULT_BLENDER = "/Applications/Blender.app/Contents/MacOS/Blender"
 _SCRIPTS = Path(__file__).parent

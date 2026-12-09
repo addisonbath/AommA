@@ -1,10 +1,10 @@
 import json
 import os
 
-from aomma import background
+from aomma.ops import background
 import pytest
 
-from aomma.dashboard import (
+from aomma.dashboard.dashboard import (
     experiment_detail, experiment_status, job_owner, list_experiments, newest_experiment, open_actions, record_action,
     record_review, unreviewed,
 )
@@ -143,7 +143,7 @@ def test_a_queued_job_is_put_down_to_its_run_or_its_experiment_and_trial(tmp_pat
 def test_a_photo_that_is_not_a_picture_is_refused_before_anything_is_saved(tmp_path):
     import pytest
 
-    from aomma.dashboard import start_run
+    from aomma.dashboard.dashboard import start_run
 
     with pytest.raises(ValueError):
         start_run(b"not a picture", tmp_path)
@@ -156,7 +156,7 @@ def test_a_name_given_for_a_photo_is_cleaned_up_for_its_file(tmp_path, monkeypat
 
     from PIL import Image
 
-    from aomma import dashboard
+    from aomma.dashboard import dashboard
 
     seen = []
     monkeypatch.setattr(
@@ -179,7 +179,7 @@ def test_a_zipped_scan_is_unpacked_under_its_name_and_never_replaces_one(tmp_pat
 
     import pytest
 
-    from aomma.dashboard import save_scan
+    from aomma.dashboard.dashboard import save_scan
 
     archive = tmp_path / "scan.zip"
     with zipfile.ZipFile(archive, "w") as zipped:
@@ -234,8 +234,8 @@ def test_labelled_runs_are_listed_by_round_and_one_is_shown_with_its_pictures(tm
     import numpy as np
     from PIL import Image
 
-    from aomma.dashboard import labels_detail, list_labelled
-    from aomma.labels import label_run
+    from aomma.dashboard.dashboard import labels_detail, list_labelled
+    from aomma.stages.labels import label_run
 
     run = tmp_path / "20261122-084312-KitchenScan-006-depth+roomplan"
     (run / "masks").mkdir(parents=True)
@@ -266,7 +266,7 @@ def test_labelled_runs_are_listed_by_round_and_one_is_shown_with_its_pictures(tm
 
 
 def test_a_round_shows_its_write_up_plan_pictures_and_step_output(tmp_path):
-    from aomma.dashboard import round_detail
+    from aomma.dashboard.dashboard import round_detail
 
     folder = tmp_path / "lab" / "20261129-shape"
     steps = [{"id": "compare", "title": "Compare", "items": [{"phase": "done", "log": "lab/20261129-shape/compare.txt"}]},
@@ -276,19 +276,19 @@ def test_a_round_shows_its_write_up_plan_pictures_and_step_output(tmp_path):
     _write(tmp_path / "runs" / "r1" / "large.log", "a run's own log\n")
     (folder / "crops.jpg").write_bytes(b"jpg")
     _write(tmp_path / "lab" / "shape.toml", "# The question.\n#\n# The rule.\ntitle = \"Shape\"\n# not the notes\n")
-    _write(tmp_path / "EXPERIMENTS.md", "# Notes\n## 1. Other\nnothing\n## 2. Shape\nRuns: `lab/20261129-shape/`.\n## 3. Later\nmore\n")
+    _write(tmp_path / "archive" / "photo" / "EXPERIMENTS.md", "# Notes\n## 1. Other\nnothing\n## 2. Shape\nRuns: `lab/20261129-shape/`.\n## 3. Later\nmore\n")
     detail = round_detail(folder)
     assert detail["notes"] == "The question.\n\nThe rule."
     assert [w["heading"] for w in detail["write_ups"]] == ["2. Shape"]
     assert [p["path"] for p in detail["pictures"]] == ["20261129-shape/crops.jpg"]
     # Only the logs kept in the round's folder: a per-run step's stay with its runs.
-    assert [(l["file"], l["text"]) for l in detail["logs"]] == [("compare.txt", "rule holds\n")]
+    assert [(log["file"], log["text"]) for log in detail["logs"]] == [("compare.txt", "rule holds\n")]
 
 
 def test_built_scenes_are_listed_and_one_is_sent_with_its_points(tmp_path):
     import numpy as np
 
-    from aomma.dashboard import _SCENE_POINTS, list_scenes, scene_detail
+    from aomma.dashboard.dashboard import _SCENE_POINTS, list_scenes, scene_detail
 
     def scene(folder, scan):
         folder.mkdir(parents=True)
@@ -312,3 +312,23 @@ def test_built_scenes_are_listed_and_one_is_sent_with_its_points(tmp_path):
     sent = detail["points_mm"]["005/desk"]
     assert len(sent) == _SCENE_POINTS * 3 and sent[0] == 1234  # a sample, flat, in mm
     assert detail["items"][0]["id"] == "desk"
+
+
+def test_the_viewer_shows_the_scored_boxes_of_a_staged_build(tmp_path):
+    import os
+
+    from aomma.dashboard.dashboard import viewer_scene
+
+    run = tmp_path / "run"
+    run.mkdir()
+    (run / "scene.usda").write_text("shell")
+    assert viewer_scene(run) == run / "scene.usda"  # no boxes yet
+    (run / "boxes.usda").write_text("boxes")
+    os.utime(run / "scene.usda", (1, 1))  # the shell stage wrote it first
+    assert viewer_scene(run) == run / "boxes.usda"
+    assert viewer_scene(run, "built") == run / "scene.usda"
+    os.utime(run / "scene.usda", None)
+    os.utime(run / "boxes.usda", (1, 1))  # built on to its models after the boxes
+    assert viewer_scene(run) == run / "scene.usda"
+    assert viewer_scene(run, "boxes") == run / "boxes.usda"
+    assert viewer_scene(run, "nonsense") == run / "scene.usda"

@@ -5,7 +5,6 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AommA</title>
 <style>
-  /* The dashboard's run page, read-only: the same colours, cards and numbered steps. */
   :root {
     --bg: #f6f6f4; --card: #ffffff; --text: #1c1c1a; --muted: #6b6b66; --line: #e3e3de;
     --accent: #2f6fde; --track: #e9e9e4;
@@ -18,105 +17,68 @@
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text);
-         font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
-  main { max-width: 1100px; margin: 0 auto; padding: 24px 16px 48px; }
-  header { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
-  h1 { font-size: 22px; margin: 0; }
-  nav { display: flex; flex-wrap: wrap; gap: 4px; }
-  nav a { padding: 5px 12px; border-radius: 7px; color: var(--muted); text-decoration: none; font-weight: 500; border: 1px solid transparent; }
-  nav a.on { background: var(--card); color: var(--text); border-color: var(--line); }
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
-  .title { font-size: 17px; font-weight: 600; }
-  .meta { color: var(--muted); font-size: 13px; margin-top: 2px; }
-  .empty { color: var(--muted); }
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 16px; margin-top: 16px; }
-  .span-all { grid-column: 1 / -1; }
-  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: start; }
-  @media (max-width: 760px) { .pair { grid-template-columns: 1fr; } }
-  .step { font-weight: 600; font-size: 15px; display: flex; align-items: center; gap: 8px; }
-  .step .n { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%;
-             background: var(--accent); color: var(--card); font-size: 12px; flex: none; }
-  .caption { margin-bottom: 10px; }
-  img.shot { width: 100%; height: auto; display: block; border-radius: 6px; background: var(--track); }
-  iframe.viewer { width: 100%; height: min(70vh, 640px); border: 0; border-radius: 6px; display: block; background: var(--track); }
-  .wide { margin-top: 16px; }
+         font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 24px 16px 64px; }
+  header { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 28px; }
+  header .home { font-size: 22px; font-weight: 700; color: var(--text); text-decoration: none; }
+  header nav a { color: var(--muted); text-decoration: none; font-weight: 500; margin-right: 12px; }
+  h1 { font-size: 28px; line-height: 1.25; margin: 0 0 6px; }
+  h2 { font-size: 19px; margin: 36px 0 8px; }
+  .meta { color: var(--muted); font-size: 14px; }
   a { color: var(--accent); }
-  a.writeups { margin-left: auto; color: var(--muted); text-decoration: none; font-weight: 500; }
+  figure { margin: 20px 0; }
+  figure img { width: 100%; height: auto; display: block; border-radius: 8px; background: var(--track); }
+  figcaption { color: var(--muted); font-size: 14px; margin-top: 6px; }
+  .table-wrap { overflow-x: auto; margin: 16px 0; }
+  table { border-collapse: collapse; width: 100%; font-size: 15px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-weight: 600; }
+  td.n, th.n { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  tr:last-child td { border-bottom: 0; }
+  tr.best td { font-weight: 600; }
+  li { margin: 6px 0; }
+  .item { display: block; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin: 12px 0; color: var(--text); text-decoration: none; }
+  .item strong { color: var(--accent); }
 </style>
 </head>
 <body>
 <main>
   <header>
-    <h1>AommA</h1>
-    <nav id="rooms-nav"></nav>
-    <a class="writeups" href="writeups/index.html">Write-ups</a>
+    <a class="home" href="index.html">AommA</a>
+    <nav><a href="index.html" style="color:var(--text)">Write-ups</a><a href="results.html">Results</a></nav>
   </header>
-  <div id="room"><p class="empty">Loading…</p></div>
+  <h1>Write-ups</h1>
+  <p class="meta">Experiments from building AommA: what went wrong, how it was measured, and what changed.</p>
+
+  <h2>Chapter 2: a phone scan to an editable twin, improved by an agent loop</h2>
+  <p class="meta">From 4 December 2026. Two rooms I had never looked at showed chapter 1 had fitted the rooms it was
+  built on. Three pages on what broke, how the new plan was decided, and what the project builds now.</p>
+  <a class="item" href="writeups/held-out.html"><strong>1. The rooms I never looked at</strong>
+    <div class="meta">26 November – 4 December 2026 · the walls right on 85% of runs in the rooms I built on, 36% in two I never looked at, and why.</div></a>
+  <a class="item" href="writeups/pivot-plan.html"><strong>2. Deciding the pivot: from a review of the project to a new plan</strong>
+    <div class="meta">4 December 2026 · rebuild or start over, public and synthetic data, whether the goal was still worth it, and dropping RoomPlan.</div></a>
+  <a class="item" href="writeups/chapter2.html"><strong>3. Chapter 2: a phone scan to an editable twin, improved by an agent that can't grade its own work</strong>
+    <div class="meta">4–7 December 2026 · the new goal, the rules a change must pass before it goes in, and what is built so far.</div></a>
+
+  <h2>Both chapters: how it's built</h2>
+  <a class="item" href="writeups/harness.html"><strong>A harness, not a chat: how AommA coordinates its models</strong>
+    <div class="meta">12 November – 2 December 2026 · the design choices behind the pipeline, each from a problem it solved; chapter 2 runs on it.</div></a>
+  <a class="item" href="writeups/open-models.html"><strong>Open models, measured: a pipeline that billed no tokens</strong>
+    <div class="meta">12 November – 7 December 2026 · every model runs locally and was chosen by measurement: which were tried for each job, what won, and what local serving taught.</div></a>
+
+  <h2>Chapter 1: one photo to a 3D scene</h2>
+  <p class="meta">12 November – 4 December 2026, frozen as the <a href="https://github.com/addisonbath/AommA/releases/tag/chapter-1">chapter-1 release</a>.</p>
+  <a class="item" href="writeups/nested-drift.html"><strong>Losing the milestone: when every fix gets its own bar</strong>
+    <div class="meta">28 November – 2 December 2026 · nine experiments that ended where they began, and how I changed the way I work with an AI collaborator.</div></a>
+  <a class="item" href="writeups/phone-measures.html"><strong>Use what the phone measures: depth from LiDAR, walls from RoomPlan</strong>
+    <div class="meta">19–21 November 2026 · item placement error 0.23 → 0.15 m, the room's depth better in 95 of 96 comparisons, and the step that was set aside.</div></a>
+  <a class="item" href="writeups/evaluation.html"><strong>How AommA knows it's getting better</strong>
+    <div class="meta">12–29 November 2026 · six habits for measuring a pipeline you can't judge by eye, each from something that went wrong without it.</div></a>
+  <a class="item" href="writeups/bookshelf-holes.html"><strong>The bookshelf that couldn't fit: measuring the metric before fixing the model</strong>
+    <div class="meta">18 November 2026 · fit 0.40 → 0.79. The books left holes that capped a perfect model at 0.52.</div></a>
 </main>
-
-<script type="module">
-const box = document.getElementById("room");
-const nav = document.getElementById("rooms-nav");
-let entries = [];
-
-function el(tag, props = {}, ...children) {
-  const node = Object.assign(document.createElement(tag), props);
-  node.append(...children);
-  return node;
-}
-
-function renderRoom(entry) {
-  const base = `showcase/${entry.slug}/`;
-  let number = 0;
-  const step = (title, caption) => [
-    el("div", {className: "step"}, el("span", {className: "n", textContent: String(++number)}), title),
-    el("div", {className: "meta caption", textContent: caption}),
-  ];
-  const picture = (file, title) => el("a", {href: base + file, target: "_blank"},
-    el("img", {className: "shot", src: base + file, alt: `${entry.title}: ${title}`, loading: "lazy"}));
-
-  const grid = el("div", {className: "grid"});
-  for (const stage of entry.stages || []) {
-    const many = stage.pictures.length > 1;
-    grid.append(el("div", {className: "card" + (many ? " span-all" : "")}, ...step(stage.title, stage.caption),
-      many ? el("div", {className: "pair"}, ...stage.pictures.map((file) => picture(file, stage.title)))
-        : picture(stage.pictures[0], stage.title)));
-  }
-
-  const viewer = `viewer.html?scene=${encodeURIComponent(base + "scene.glb")}`;
-  box.replaceChildren(
-    el("div", {className: "card"}, el("div", {className: "title", textContent: entry.title}),
-      el("div", {className: "meta", textContent: entry.date})),
-    grid,
-    el("div", {className: "card wide"},
-      ...step("Result", "The photo (left) beside a render of the USD scene from the same camera (right)."),
-      picture("result.jpg", "photo and render")),
-    el("div", {className: "card wide"},
-      ...step("3D scene", "The same scene to look around in. Drag to orbit, scroll or pinch to zoom, right-drag or two fingers to pan."),
-      el("iframe", {className: "viewer", src: viewer, title: `${entry.title} in 3D`, loading: "lazy"}),
-      el("div", {className: "meta", style: "margin-top:6px"}, el("a", {href: viewer, target: "_blank", textContent: "Open full screen"}))));
-}
-
-function route() {
-  const slug = location.hash.slice(1);
-  const entry = entries.find((e) => e.slug === slug) || entries[0];
-  for (const link of nav.children) link.className = link.dataset.slug === entry.slug ? "on" : "";
-  renderRoom(entry);
-}
-
-try {
-  entries = await (await fetch("showcase/index.json")).json();
-  if (!entries.length) throw new Error("no rooms");
-  nav.replaceChildren(...entries.map((e) => {
-    const link = el("a", {href: `#${e.slug}`, textContent: e.title});
-    link.dataset.slug = e.slug;
-    return link;
-  }));
-  addEventListener("hashchange", route);
-  route();
-} catch {
-  box.replaceChildren(el("p", {className: "empty", textContent: "Nothing here yet."}));
-}
+<script>
+  if (/^#(ch\d|kitchen$|office$)/.test(location.hash)) location.replace("results.html" + location.hash);
 </script>
 </body>
 </html>

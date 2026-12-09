@@ -113,7 +113,7 @@ def test_depth_finds_the_back_wall_behind_a_cabinet():
 def test_a_spent_budget_stops_the_confirm_before_it_asks(tmp_path):
     import pytest
 
-    from aomma.ledger import BudgetExceeded, Ledger
+    from aomma.vlm.ledger import BudgetExceeded, Ledger
 
     ledger = Ledger(tmp_path / "usage.jsonl", 0)
     vlm = FakeVLM()

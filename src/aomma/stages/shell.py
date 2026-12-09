@@ -17,7 +17,7 @@ import numpy as np
 from pydantic import BaseModel
 
 from aomma.backends.vlm import VLM
-from aomma.ledger import Ledger
+from aomma.vlm.ledger import Ledger
 from aomma.stages.image import to_jpeg
 from aomma.stages.inventory import InventoryObject, ask_parsed, parse_inventory
 from aomma.stages.pose import Wall, through_openings

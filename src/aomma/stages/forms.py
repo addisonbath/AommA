@@ -22,7 +22,7 @@ from PIL import Image
 from pydantic import BaseModel
 from scipy.ndimage import binary_dilation, binary_fill_holes
 
-from aomma.labels import _MIN_OWN, _OWN_SPREAD_SHARE, _WINDOWS, _tolerance
+from aomma.stages.labels import _MIN_OWN, _OWN_SPREAD_SHARE, _WINDOWS, _tolerance
 from aomma.layout import Camera, Vec3
 from aomma.stages.proxy import Proxy
 from aomma.stages.room import wall_face

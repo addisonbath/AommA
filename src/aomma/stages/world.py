@@ -38,7 +38,7 @@ FLOOR_ON_ITS_PLANE = False
 # measures, as walls are carried past the photo's side edges: nothing is built there and no rule reads it as the floor
 # (`floor_unknown`). Before, the lowest level surface stood in for the floor and was lowered to the counter tops'
 # standard height: 15 of 75 runs read (kitchen close-ups) had a floor so placed, and KitchenNew 009's sat on its backsplash.
-NO_FLOOR_OUT_OF_VIEW = False
+NO_FLOOR_OUT_OF_VIEW = True
 BELOW_SEEN_M = 0.5
 
 

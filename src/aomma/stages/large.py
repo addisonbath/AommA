@@ -20,7 +20,7 @@ from pydantic import BaseModel
 from scipy.ndimage import binary_fill_holes
 
 from aomma.backends.vlm import VLM
-from aomma.ledger import Ledger
+from aomma.vlm.ledger import Ledger
 from aomma.stages.image import to_jpeg
 from aomma.stages.inventory import InventoryObject, ask_parsed, parse_inventory
 from aomma.stages.pose import (
@@ -171,7 +171,8 @@ class ShellMoves(BaseModel):
     cleared_m: float = 0.0
     # Moved back against a wall it nearly touched, in meters.
     backed_m: float = 0.0
-    # The move back it was not given, as it fit its outline worse there (see `cli._hold_to_shell`), in meters.
+    # The move back it was not given, as it fit its outline worse there (see `pipeline.placement._hold_to_shell`),
+    # in meters.
     not_backed_m: float = 0.0
     # It stood more than `CLEAR_WITHIN_M` past a wall, at the wrong distance: it is to be posed again.
     far_past: bool = False

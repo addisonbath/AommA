@@ -46,6 +46,9 @@ class VLMConfig(BaseModel):
     model: str
     url: str | None = None
     effort: str = "low"
+    # Other names for exactly this model: tags whose manifests name the same weights, config and template. Asks
+    # recorded under one of them may be replayed against `model` (askreplay); nothing else reads it.
+    same_weights: list[str] = []
 
 
 class ComfyServers(BaseModel):
@@ -63,21 +66,15 @@ class Config(BaseModel):
     vlms: dict[str, VLMConfig]
     comfy: ComfyServers
     min_free_memory_gb: float = 30
+    # Whether this machine is where held-out data lives (val is fetched and built only there). Set in a machine's
+    # own config/local.yaml, never in the default, so a machine holds held-out data only by saying so.
+    holds_held_out: bool = False
     image_to_3d_workflow: Path
-    # What is known about each image-to-3D workflow beside that one, by file name
-    # without its ending, for experiments that compare them (see lab.py).
-    workflow_notes: dict[str, str] = {}
     repair_workflow: Path
     # Redraws a top-down crop of a floor as a texture of it (see stages/floor.py).
     floor_texture_workflow: Path = Path("workflows/flux2_klein_texture.json")
     max_billed_tokens: int = 50000
     image_max_side: int = 1024
-    # The review after a run: how many times it looks the scene over, and how
-    # many models it may generate in all while fixing what it finds.
-    review_rounds: int = 2
-    review_generations: int = 6
-    # The review of a staged run's large items alone (`aomma review --stage large`), with its own budget.
-    large_review_generations: int = 4
 
 
 def load_config(path: Path = DEFAULT_CONFIG) -> Config:

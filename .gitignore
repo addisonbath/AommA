@@ -33,3 +33,7 @@ cache/
 config/local.yaml
 # The by-eye review queue (aomma eye-ask, the Review tab): copies of run pictures, kept local.
 eye/
+
+# ARKitScenes downloads (frames, depth, meshes): local and on jai only; the metadata, licence and splits are tracked.
+datasets/arkitscenes/data/
+datasets/arkitscenes/*.log

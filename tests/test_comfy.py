@@ -73,3 +73,79 @@ def test_a_queued_job_is_waited_for_and_a_hung_one_is_stopped(tmp_path, monkeypa
     # It outlasted its queue wait, and was then taken off the server: out of the queue and interrupted.
     assert seen["polls"] > 50
     assert seen["cancelled"] == [("/queue", {"delete": ["job"]}), ("/interrupt", {"prompt_id": "job"})]
+
+
+def _server(tmp_path, route=True):
+    """A fake server: uploads named back, one job whose outputs name two files, and the forget route."""
+    seen = {"forgot": []}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == "/upload/image":
+            return httpx.Response(200, json={"name": "aomma_run.jpg", "subfolder": ""})
+        if path == "/prompt":
+            return httpx.Response(200, json={"prompt_id": "job"})
+        if path == "/api/jobs":
+            return httpx.Response(200, json={"jobs": []})
+        if path == "/aomma/forget":
+            if not route:
+                return httpx.Response(404)
+            files = json.loads(request.content)["files"]
+            seen["forgot"].append(files)
+            return httpx.Response(200, json={"removed": len(files), "missing": 0, "refused": 0})
+        outputs = {"9": {"images": [{"filename": "mask_00001_.png", "subfolder": "", "type": "temp"}]},
+                   "12": {"result": [{"filename": "points.ply", "subfolder": "aomma", "type": "output"}], "text": ["x"]}}
+        return httpx.Response(200, json={"job": {"status": {"status_str": "success"}, "outputs": outputs}})
+
+    client = ComfyClient("http://comfy.test", tmp_path / "jobs.jsonl", files_log=tmp_path / "comfy_files.jsonl")
+    client._http = httpx.Client(base_url="http://comfy.test", transport=httpx.MockTransport(handler))
+    return client, seen
+
+
+def test_forget_deletes_the_uploads_and_every_output_a_job_listed(tmp_path):
+    client, seen = _server(tmp_path)
+    client.upload_image(b"jpeg", "aomma_run.jpg")
+    client.run({}, label="masks")
+    assert client.forget() == 3
+    assert seen["forgot"] == [[
+        {"type": "input", "filename": "aomma_run.jpg", "subfolder": ""},
+        {"type": "temp", "filename": "mask_00001_.png", "subfolder": ""},
+        {"type": "output", "filename": "points.ply", "subfolder": "aomma"},
+    ]]
+    assert client.forget() == 0  # nothing left to delete
+    lines = [json.loads(line) for line in (tmp_path / "comfy_files.jsonl").read_text().splitlines()]
+    assert [line.get("forgotten") for line in lines] == [None, None, None, 3]
+
+
+def test_inputs_stay_while_a_job_of_ours_is_still_on_the_server(tmp_path):
+    client, seen = _server(tmp_path)
+    client.upload_image(b"jpeg", "aomma_run.jpg")
+    client._in_flight = 1  # as left by a process interrupted while its job waited
+    assert client.forget() == 0 and seen["forgot"] == []
+
+
+def test_a_server_without_the_route_keeps_the_list_for_a_sweep(tmp_path, capsys):
+    client, _ = _server(tmp_path, route=False)
+    client.upload_image(b"jpeg", "aomma_run.jpg")
+    assert client.forget() == 0
+    assert "no /aomma/forget route" in capsys.readouterr().out
+    assert client._made  # still listed
+
+
+def test_the_sweep_sends_each_server_its_files(tmp_path, monkeypatch):
+    log = tmp_path / "comfy_files.jsonl"
+    log.write_text("\n".join(json.dumps(e) for e in [
+        {"server": "http://a", "file": {"type": "input", "filename": "x.jpg", "subfolder": ""}},
+        {"server": "http://b", "file": {"type": "output", "filename": "y.png", "subfolder": ""}},
+        {"server": "http://a", "forgotten": 1, "at": "then"},
+    ]) + "\n")
+    sent = {}
+
+    def fake_forget(request, files):
+        sent[request.__self__.base_url.host] = files
+        return len(files)
+
+    monkeypatch.setattr(comfy, "forget_files", fake_forget)
+    assert comfy.forget_logged(log) == {"http://a": 1, "http://b": 1}
+    assert sent == {"a": [{"type": "input", "filename": "x.jpg", "subfolder": ""}],
+                    "b": [{"type": "output", "filename": "y.png", "subfolder": ""}]}

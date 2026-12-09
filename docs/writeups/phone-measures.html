@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Use what the phone measures</title>
+<style>
+  :root {
+    --bg: #f6f6f4; --card: #ffffff; --text: #1c1c1a; --muted: #6b6b66; --line: #e3e3de;
+    --accent: #2f6fde; --track: #e9e9e4;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #151614; --card: #1f201d; --text: #ecece8; --muted: #9a9a93; --line: #32332f;
+      --accent: #6ea2ff; --track: #2c2d29;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 24px 16px 64px; }
+  header { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 28px; }
+  header .home { font-size: 22px; font-weight: 700; color: var(--text); text-decoration: none; }
+  header nav a { color: var(--muted); text-decoration: none; font-weight: 500; margin-right: 12px; }
+  h1 { font-size: 28px; line-height: 1.25; margin: 0 0 6px; }
+  h2 { font-size: 19px; margin: 36px 0 8px; }
+  .meta { color: var(--muted); font-size: 14px; }
+  a { color: var(--accent); }
+  figure { margin: 20px 0; }
+  figure img { width: 100%; height: auto; display: block; border-radius: 8px; background: var(--track); }
+  figcaption { color: var(--muted); font-size: 14px; margin-top: 6px; }
+  .table-wrap { overflow-x: auto; margin: 16px 0; }
+  table { border-collapse: collapse; width: 100%; font-size: 15px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-weight: 600; }
+  td.n, th.n { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  tr:last-child td { border-bottom: 0; }
+  tr.best td { font-weight: 600; }
+  li { margin: 6px 0; }
+  .note { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin: 16px 0; }
+</style>
+</head>
+<body>
+<body>
+<main>
+  <header>
+    <a class="home" href="../index.html">AommA</a>
+    <nav><a href="../index.html">Write-ups</a><a href="../results.html">Results</a></nav>
+  </header>
+
+  <h1>Use what the phone measures: depth from LiDAR, walls from RoomPlan</h1>
+  <div class="meta">19–21 November 2026 · 16 shots of 3 rooms, two noise draws · item placement error 0.23 → 0.15 m;
+  the room's depth better in 95 of 96 comparisons</div>
+
+  <div class="note"><strong>Since then.</strong> Chapter 2 takes this page's lesson all the way: the pipeline now
+  starts from the scan itself. It drops RoomPlan, though RoomPlan's shell won here, because RoomPlan runs only live on
+  the device, so public recordings and the headset never have its output (<a href="chapter2.html">Chapter 2</a>).</div>
+
+  <h2>The problem</h2>
+  <p>AommA started from a single photo. Everything about the room's geometry was inferred: a depth model (MoGe) guessed
+  how far away each pixel was, the scale came from the standard heights of counters and doors, and the walls were
+  fitted to whatever pixels a vision model said were wall.</p>
+  <p>By mid-November the errors that remained had a pattern. The scale was off by up to 7%. Walls stood in the wrong
+  place or ran the wrong way out of the photo. Furniture landed 0.2–1.0 m from where it really was. Each was a fact a
+  modern phone measures directly: LiDAR gives depth for every shot, and Apple's RoomPlan gives the room's walls,
+  doors and fixtures as boxes. So I built a capture app that sends whole scans, and tested in three steps how much of
+  the guesswork each measurement could replace. Each step had its expectations written down before it ran.</p>
+
+  <h2>Step 1: depth fitted to the LiDAR</h2>
+  <p>The depth model's shape is good but its scale and offset drift from shot to shot. So the run keeps MoGe's depth
+  map and fits it to the LiDAR on the pixels the LiDAR is sure of: one scale and one shift per shot, refitted three
+  times, leaving out points more than three robust deviations off. Each point then moves along its own ray. The fits
+  came out with scales of 0.92–1.05 and a median error of 0.7–3.8 cm.</p>
+  <p>The scale was now right on all 16 shots (within 1%), but the camera's height above the floor was within 3 cm on
+  only 8. A scale-and-shift fit corrects size, not tilt, and the floor was still found from MoGe's shape. Taking "up"
+  from the phone's pose and the floor's height from the LiDAR's own floor points fixed that: 15 of 16. The 16th shot
+  looks across a bed, and its LiDAR sees no floor at all.</p>
+
+  <div class="table-wrap"><table>
+    <tr><th>22 items matched in both, against RoomPlan</th><th class="n">photo only</th><th class="n">photo, rescaled to the truth</th><th class="n">depth fitted to LiDAR</th></tr>
+    <tr><td>centre error, median</td><td class="n">0.23 m</td><td class="n">0.17 m</td><td class="n">0.15 m</td></tr>
+    <tr><td>mesh surface distance, median</td><td class="n">8.2 cm</td><td class="n"></td><td class="n">5.2 cm</td></tr>
+    <tr><td>heading error, median</td><td class="n">8.2°</td><td class="n"></td><td class="n">6.8°</td></tr>
+  </table></div>
+  <p>Furniture placement error fell by a third. The middle column is the control: the photo-only run with its scale
+  corrected by hand. The fitted depth does a little better than that, so the gain is the scale plus a bit of shape.
+  It was largest in the office, where the photo's scale had been 6–7% off: a cabinet went from 0.35 m to 0.05 m off,
+  a desk from 0.18 to 0.06.</p>
+
+  <p><strong>The shot that got worse.</strong> On one kitchen shot, the share of the room built in front of where
+  the LiDAR saw it rose from 1.6% to 42.5%. The cause was not the depth. The wall mask on that side covered only a
+  20 cm sliver of an archway's edge, so the wall's direction was a guess. With the photo's depth the guess happened
+  to run along the room; with the more accurate depth it ran across it, through the doorway and in front of the
+  fridge. Better measurement had exposed a bad inference. The expectation "no worse than photo-only on any shot" was
+  not met on that one shot, and the fault went on the list for the shell rather than being hidden by keeping the
+  old depth.</p>
+
+  <h2>Step 2: the room's shell from RoomPlan</h2>
+  <p>If the walls were the weak inference, RoomPlan already had them. The shell now takes RoomPlan's walls, doors,
+  windows and fixtures, then moves each wall onto the shot's own LiDAR (at most 10 cm, from the median of the points
+  near its face), so the run stays true to its own photo. Kitchen cabinets come in as RoomPlan's boxes. One rule
+  needed care: RoomPlan calls both a dresser and a run of kitchen cabinets "storage". An early version told them
+  apart by height (counter height means built-in), but that is a typical value that would fail on the next room.
+  The rule built instead uses the scene itself: storage is built in when it touches another fixture (a sink, an oven,
+  another cabinet), and otherwise it's furniture.</p>
+  <p>Scored on the room's depth (the share of pixels within 10% of the LiDAR) on all 16 shots, two noise draws, and
+  three groups of views: the shot itself, held-back reference shots, and keyframes from the scan.</p>
+  <div class="table-wrap"><table>
+    <tr><th>Shot</th><th class="n">reference views, depth → RoomPlan</th><th class="n">keyframe views</th></tr>
+    <tr><td>Bedroom 005</td><td class="n">60.6 → 90.2%</td><td class="n">42.6 → 69.5%</td></tr>
+    <tr><td>Bedroom 008</td><td class="n">68.4 → 85.5%</td><td class="n">8.4 → 64.0%</td></tr>
+    <tr><td>Kitchen 008</td><td class="n">46.1 → 81.7%</td><td class="n">40.7 → 73.7%</td></tr>
+    <tr><td>Office 005</td><td class="n">77.4 → 86.5%</td><td class="n">71.8 → 92.9%</td></tr>
+    <tr><td>Kitchen 007, draw A</td><td class="n">50.2 → 46.0%</td><td class="n">53.9 → 60.0%</td></tr>
+  </table></div>
+  <p>The RoomPlan shell won in 95 of the 96 comparisons, by 2 to 55 points, where the two draws differ by under one
+  point. The biggest gains were out of the photo's view, where the inferred walls had run wrong (the bedroom
+  keyframes, median error 0.85–1.13 m → 0.08 m). The one loss is a kitchen reference view on one draw, where the share
+  within 10% fell but the median error still dropped from 0.31 to 0.11 m. Furniture placement barely moved: the gain
+  is all in the room, which is what this step was for.</p>
+
+  <h2>Step 3: RoomPlan's furniture boxes, set aside</h2>
+  <p>RoomPlan also boxes the beds, sofas, chairs and tables. The natural next step was to place each 3D model in its
+  RoomPlan box. The matching worked: 31 items paired with boxes, every pair right when checked by eye. The placement
+  did not. Of 18 items scored on both draws, one gained past the noise floor. A second round, after a fix, was worse
+  on the beds.</p>
+  <p>Working through one bedroom by hand showed why. A RoomPlan box is a bound, not a measurement of the object.
+  The bed's box was 2.02 × 2.19 m, the bed itself 1.95 × 1.34. A model kept at its own size and centred in the box
+  stood about 0.4 m from the real bed. The boxes did fix gross turns (a bed 88° off to 3°), but choosing among the
+  box's four sides also turned correct models wrong (3° to 35°). The step had a bar written before the run, missed
+  it twice, and was set aside. It stays in the project notes as a negative result.</p>
+
+  <h2>What it cost</h2>
+  <p>The scan path needs a phone with LiDAR and a walk round the room with the capture app. Photo-only runs still exist and are
+  scored the same way, but they carry the inferred-geometry errors this work removed. In a scan, the shot and
+  RoomPlan's map can also disagree: one bedroom shot's pose sits about 5 cm off RoomPlan's room. Snapping walls to
+  the shot's own LiDAR keeps that shot consistent with itself but doesn't fix the pose.</p>
+
+  <h2>What I'd do differently</h2>
+  <p>Step 3 tested RoomPlan's box as a full placement. A narrower use was left untested: the box only choosing which
+  way a model faces and bounding where it may stand, with the model's size still taken from its own measured points.
+  That would keep the one thing the boxes did well (gross turns) without their size. I set the step aside rather
+  than spend a third round on it, because the room, not the furniture, was where the remaining error was.</p>
+  <p>Step 1's results are from one draw of 16 shots. The noise floor came later; the step 2 comparison has it.</p>
+
+  <h2>Lessons</h2>
+  <ul>
+    <li><strong>Measure before inferring.</strong> When a sensor measures a quantity directly, inferring it from a
+    photo is the wrong default. Each step here replaced one guess with a measurement and checked the effect on its
+    own.</li>
+    <li><strong>A better input exposes bad inference downstream.</strong> The kitchen shot that got worse was a wall
+    built from a 20 cm sliver, which the old depth happened to hide. The fix belongs where the fault is, not in
+    keeping the old input.</li>
+    <li><strong>A bounding box is not a measurement.</strong> RoomPlan's walls are measured surfaces; its furniture
+    boxes are bounds around objects. The same scan gave one step a 95-of-96 win and the other a miss, because the two
+    are different kinds of data.</li>
+    <li><strong>Include the ideal fix as a control.</strong> Rescaling the photo-only run to the true scale showed
+    how much of step 1's gain was scale alone (most of it) and how much was shape.</li>
+  </ul>
+</main>
+</body>
+</html>

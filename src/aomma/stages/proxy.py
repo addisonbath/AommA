@@ -7,7 +7,11 @@ from pydantic import BaseModel
 from aomma.layout import Vec3
 from aomma.stages.inventory import Inventory
 
+# An object with fewer 3D points than this gets no box: the 2nd and 98th percentiles its box is cut at mean
+# nothing over a handful of points.
 _MIN_POINTS = 50
+# The footprint's heading is searched over a quarter turn in steps this size (a rectangle repeats every quarter
+# turn), so it is at most 1.5 degrees off: about 3 cm at the ends of a 2 m side.
 _YAW_STEP_DEG = 3
 
 

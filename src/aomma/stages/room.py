@@ -12,8 +12,14 @@ from aomma.stages.proxy import Opening, Proxy
 from aomma.stages.score import project
 from aomma.stages.world import facing, surface_normals
 
+# The most walls fitted in one photo: from inside a box-shaped room a camera sees at most three of its walls, and a
+# fourth allows for a jog or a short return.
 _MAX_WALLS = 4
+# Walls are found in a random sample of this many background points, not the whole point map: a wall covering 1% of
+# the background still has about 200 points in the sample.
 _SAMPLE = 20000
+# Lines tried per wall, each through two points drawn at random: the chance that no trial draws both points from a
+# wall holding 10% of the points left is (1 - 0.1^2)^400, about 2%.
 _TRIALS = 400
 # Points within this distance of a wall's plane belong to it, in meters.
 _INLIER_M = 0.04

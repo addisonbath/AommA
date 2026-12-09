@@ -17,7 +17,7 @@ import numpy as np
 from PIL import Image
 from pydantic import BaseModel
 
-from aomma.labels import SAME_DEPTH_M
+from aomma.stages.labels import SAME_DEPTH_M
 from aomma.stages.inventory import Inventory, InventoryObject
 from aomma.stages.proxy import Proxy, fit_proxies
 from aomma.stages.world import facing, surface_normals

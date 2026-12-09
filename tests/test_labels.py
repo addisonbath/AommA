@@ -3,7 +3,7 @@ import json
 import numpy as np
 from PIL import Image
 
-from aomma.labels import RANK, SETTLED_LAYER, grow, label_run, layer_map, relations, resolve
+from aomma.stages.labels import RANK, SETTLED_LAYER, grow, label_run, layer_map, relations, resolve
 
 # Photos the size of a run's (1024 x 768) would be slow; a quarter of that keeps the windows a dozen pixels and more.
 H, W = 240, 320
@@ -250,7 +250,7 @@ def test_growth_goes_to_the_claimant_whose_plane_the_pixel_lies_on():
 
 
 def test_an_item_mostly_a_layer_gives_its_kept_pixels_to_the_surface_it_lies_on():
-    from aomma.labels import SETTLED_BY_DEPTH, SETTLED_LAYER, flat_items
+    from aomma.stages.labels import SETTLED_BY_DEPTH, SETTLED_LAYER, flat_items
 
     wall, tiles = np.ones((10, 10), bool), np.zeros((10, 10), bool)
     tiles[2:8, 2:8] = True
@@ -271,7 +271,7 @@ def test_an_item_mostly_a_layer_gives_its_kept_pixels_to_the_surface_it_lies_on(
 
 
 def test_an_item_mostly_its_own_keeps_its_pixels():
-    from aomma.labels import flat_items
+    from aomma.stages.labels import flat_items
 
     labels = np.ones((10, 10), np.uint8)
     labels[2:8, 2:8] = 2  # a clock: its own pixels, standing off the wall
@@ -325,7 +325,7 @@ def _corner_points(seed=0):
 
 
 def test_a_planar_wall_grows_along_its_plane_but_not_round_a_corner(monkeypatch):
-    import aomma.labels as labels_module
+    import aomma.stages.labels as labels_module
 
     monkeypatch.setattr(labels_module, "WALL_GROW_PLANAR", True)
     labels = np.zeros((H, W), np.int32)
@@ -352,7 +352,7 @@ def test_a_built_in_grows_round_its_box_and_a_wall_not_into_what_the_confirm_rej
 def test_a_wall_growing_near_only_reaches_just_past_its_own_pixels(monkeypatch):
     """A flat wall 3 m away whose mask stops 140 rows short of the frame's foot: by its whole plane it fills the rest;
     with `WALL_GROW_NEAR` it takes only the pixels its own lie near enough to judge (half a near window), no more."""
-    import aomma.labels as labels_module
+    import aomma.stages.labels as labels_module
 
     depth = np.full((H, W), 3.0)
     labels = np.zeros((H, W), np.int32)

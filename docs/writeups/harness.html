@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A harness, not a chat</title>
+<style>
+  :root {
+    --bg: #f6f6f4; --card: #ffffff; --text: #1c1c1a; --muted: #6b6b66; --line: #e3e3de;
+    --accent: #2f6fde; --track: #e9e9e4;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #151614; --card: #1f201d; --text: #ecece8; --muted: #9a9a93; --line: #32332f;
+      --accent: #6ea2ff; --track: #2c2d29;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 24px 16px 64px; }
+  header { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 28px; }
+  header .home { font-size: 22px; font-weight: 700; color: var(--text); text-decoration: none; }
+  header nav a { color: var(--muted); text-decoration: none; font-weight: 500; margin-right: 12px; }
+  h1 { font-size: 28px; line-height: 1.25; margin: 0 0 6px; }
+  h2 { font-size: 19px; margin: 36px 0 8px; }
+  .meta { color: var(--muted); font-size: 14px; }
+  a { color: var(--accent); }
+  figure { margin: 20px 0; }
+  figure img { width: 100%; height: auto; display: block; border-radius: 8px; background: var(--track); }
+  figcaption { color: var(--muted); font-size: 14px; margin-top: 6px; }
+  .table-wrap { overflow-x: auto; margin: 16px 0; }
+  table { border-collapse: collapse; width: 100%; font-size: 15px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-weight: 600; }
+  td.n, th.n { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  tr:last-child td { border-bottom: 0; }
+  tr.best td { font-weight: 600; }
+  li { margin: 6px 0; }
+  .note { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin: 16px 0; }
+</style>
+</head>
+<body>
+<body>
+<main>
+  <header>
+    <a class="home" href="../index.html">AommA</a>
+    <nav><a href="../index.html">Write-ups</a><a href="../results.html">Results</a></nav>
+  </header>
+
+  <h1>A harness, not a chat: how AommA coordinates its models</h1>
+  <div class="meta">12 November – 2 December 2026 · the design choices behind the pipeline, each from a problem it
+  solved</div>
+
+  <div class="note"><strong>Chapter 1's harness, and chapter 2's.</strong> This is the structure the photo pipeline
+  was built on. Chapter 2 kept all of it, dropped the two places where a model judged its own work (below), and put an
+  agent loop on top that the harness, not the agent, decides for (<a href="chapter2.html">Chapter 2</a>).</div>
+
+  <h2>The problem</h2>
+  <p>AommA coordinates several models to turn a photo into a 3D scene. A vision-language model (Qwen, run locally,
+  or Claude) lists and describes what's in the room. Model servers on a GPU machine run segmentation (SAM 3), depth
+  (MoGe) and image-to-3D generation. Headless Blender renders the result so it can be compared with the photo and with
+  the phone's LiDAR.</p>
+  <p>The obvious way to build this is as an agent in a conversation: give one model the tools and let it work. I
+  didn't, because I needed every result to be checkable, repeatable and tied to exact code, and to run unattended
+  overnight. This write-up is about the structure that makes that possible. Each choice below came from something
+  that went wrong without it.</p>
+
+  <h2>State lives in files, not in a conversation</h2>
+  <p>Every model call is stateless: one image, one narrow prompt, and a JSON schema the reply must match before
+  anything acts on it. A reply that doesn't parse changes nothing and is recorded as an error. Each stage writes typed
+  files (<code>survey.json</code>, <code>inventory.json</code>, <code>labels.png</code>, <code>layout.json</code>), and
+  the next stage reads only those.</p>
+  <p>So any stage can be rerun on its own, a run left halfway picks up where it stopped, and any experiment can copy a
+  run and change exactly one thing. Most comparisons in the project are built that way: the same survey, masks and
+  models, with only the condition under test different. A long conversation can't be forked like that, and a model
+  can't quietly carry a mistaken belief from one step into the next.</p>
+
+  <h2>One queue for the GPU, in two lanes</h2>
+  <p>Early on, two runs and a review would each send jobs straight to the model servers. They fought over one GPU,
+  jobs ran many times slower, and a caller sometimes gave up on a job that hadn't even started. Now every job takes a
+  ticket from one queue shared by all processes. There are two lanes, one job running in each: quick jobs (a model
+  call, a mask, a depth map, seconds each) and 3D generation (minutes each). A new photo's first stages never wait
+  behind someone else's 3D model.</p>
+
+  <h2>Everything is recorded, and the budget is enforced</h2>
+  <p>Each run records every model call and its tokens, every review step, and the commit and patch behind every file
+  it wrote. One file across all runs records every GPU and Blender job: what it was, how long it waited and how long
+  it ran. A hard cap on billed tokens is checked before each model call and stops the run once it's spent.</p>
+  <p>The timing file ended up deciding the architecture. Its median 3D job of 468 seconds is what showed that
+  generation had to come last, after everything cheaper had been checked: no 3D model is generated until the room's
+  layout has passed as plain boxes.</p>
+
+  <h2>Rounds: experiments as plans, pinned to a commit</h2>
+  <p>An experiment over many runs (import shots, build them under two conditions, judge, score, compare) started as a
+  shell script. The plan lived only in the script, and runs passed between steps as printed text, so one stray line
+  of output once became a "run". Now a round is a TOML plan: its steps, the decision it informs, and the expected
+  result written before it runs. Runs pass between steps as data. The dashboard shows each round from the start, and a
+  round that stops can be resumed.</p>
+  <p>A round runs the code it was started on, from its own copy of that commit, never the working tree. That rule came
+  from a round that nearly picked up an uncommitted change halfway through. Every result now ties to exact code, and
+  I can keep editing while a round runs overnight.</p>
+
+  <h2>Two machines, the same answer</h2>
+  <p>Rounds that only need the CPU can run on the GPU machine instead, which is faster and often idle. The round is
+  prepared here, its commit and inputs are sent over, and it runs there at low priority. A watcher copies its state
+  back every 30 seconds, so the dashboard shows it as if it ran locally.</p>
+  <p>Before any result was allowed to depend on where it ran, I checked that it doesn't. The same scoring step at the
+  same commit gave all 36 rows identical in all 25 fields on both machines. Renders differed until both machines ran
+  the same Blender version; after that they matched bit for bit. That check also turned up a real break: Blender 5
+  had removed the compositor API the depth renders used.</p>
+
+  <h2>Rules in code, not in memory</h2>
+  <p>The rules that keep results honest are enforced by the harness rather than remembered:</p>
+  <ul>
+    <li>A round refuses to touch the held-out rooms, except for capture checks or confirming committed code.</li>
+    <li>A gate's measure can only change through a recorded step, with the pass counts before and after. Two
+    reasonable-looking measure changes once moved a gate from 11 to 13 of 16 after its failures had been seen.</li>
+    <li>A round that builds or judges a scene must also score the whole scene, so a gain at one gate that costs the
+    whole room shows up.</li>
+    <li>The public repository gets only curated snapshots. A pre-push hook refuses any branch but the snapshot, and
+    any commit containing lab notes or private files.</li>
+  </ul>
+  <p>The reasons behind most of these are in <a href="evaluation.html">How AommA knows it's getting better</a>.</p>
+
+  <h2>A model's report was checked against the harness's numbers</h2>
+  <p>Chapter 1 had a lab that let the local model plan and run its own trials, for example of generation settings,
+  and report what it found. The harness measured every trial itself and showed its own table beside the model's
+  conclusions. That mattered early. One report said stretching a model onto its box "helps" an object, while the
+  report's own numbers showed that removing the stretch helped (fit 0.85 → 0.91). The numbers were right and the
+  headline was inverted. From then on the model's findings were read against the table, never taken from the
+  summary.</p>
+  <p>The pipeline's own review loop had the same weakness. A vision model and geometric checks named what was wrong
+  with each object and tried a fix, undoing it if the fit got worse. Measured, 2 of its 12 fixes helped, both on
+  objects already fitting badly, so it was left out of the layout-first pipeline. Chapter 2 removed both: a change is
+  now registered before it runs and judged by fixed rules, never by a model's account of it.</p>
+
+  <h2>A person in the loop, in one place</h2>
+  <p>Some results are judged by eye: whether a wall stands where the photo's wall is. Those go to a Review tab in
+  the dashboard. A finished round appears on its own, with each shot's photo beside the before and after. I give
+  pass, fail or unsure with a note. The verdict is recorded with the round, and the collaborator reads verdicts only
+  when I tell it to, so a judgement isn't acted on before I've finished making it.</p>
+
+  <h2>What it cost</h2>
+  <p>Structure is slower to build than a prompt. The queue, rounds, pinning, remote runs and review tab are a large
+  share of the code, and none of them makes a better scene by itself. Typed files mean every new piece of information
+  needs a place to live. And a strict harness can be strict about the wrong thing: a code review on 2 December found
+  that a stage rebuilding the shell quietly dropped a newer step's edits, because the rebuild hadn't been updated with
+  it.</p>
+
+  <h2>What I'd do differently</h2>
+  <p>I'd build the queue, the timing file and pinned rounds on day one. Each came after a specific failure, and the
+  failures cost days. The determinism check between machines should have come with the second machine, not after
+  rounds were already running there.</p>
+
+  <h2>Lessons</h2>
+  <ul>
+    <li><strong>Small, stateless model calls with checked replies.</strong> They make a pipeline you can rerun,
+    fork and inspect a step at a time.</li>
+    <li><strong>Record cost from the start.</strong> One timing file did more for the architecture than any design
+    discussion.</li>
+    <li><strong>Pin results to code.</strong> A result you can't tie to a commit is a story, not a result.</li>
+    <li><strong>Enforce the rules in the harness.</strong> A rule that relies on remembering it will be broken on a
+    busy night.</li>
+    <li><strong>Check a model's conclusions against your own measurements.</strong> The report can be wrong even
+    when its numbers are right.</li>
+  </ul>
+</main>
+</body>
+</html>

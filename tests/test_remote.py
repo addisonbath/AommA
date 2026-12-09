@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from aomma import remote, rounds
+from aomma.ops import remote, rounds
 
 
 def _state(commands: list[str], held_out=None) -> dict:

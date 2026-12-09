@@ -4,7 +4,7 @@ import numpy as np
 from PIL import Image
 
 from aomma.backends.comfy import ComfyClient
-from aomma.glb import read_vertex_attributes
+from aomma.stages.glb import read_vertex_attributes
 
 MOGE_MODEL = "moge_2_vitl_normal_fp16.safetensors"
 

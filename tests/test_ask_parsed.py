@@ -6,7 +6,7 @@ import pytest
 from PIL import Image
 
 from aomma.backends.vlm import Usage
-from aomma.ledger import Ledger
+from aomma.vlm.ledger import Ledger
 from aomma.stages.inventory import ask_parsed
 from aomma.stages.shell import take_survey
 

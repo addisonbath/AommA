@@ -4,8 +4,8 @@ from pathlib import Path
 
 import numpy as np
 
-from aomma.capture import View
-from aomma.scene import Shot, cross_looks, match, scene_items
+from aomma.data.capture import View
+from aomma.pipeline.scene import Shot, cross_looks, match, scene_items
 
 SIZE = (160, 120)
 

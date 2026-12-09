@@ -1,0 +1,1474 @@
+[
+ {
+  "name": "backends.vlm.FIRM_BOX_WORDING",
+  "kind": "switch",
+  "value": false,
+  "reason": "Every prompt that asks for boxes says \"normalised to 0-1000\", and the schema, which says only \"numbers\", is not sent to Ollama (its MLX runner rejects structured output). \"Normalised\" usually means fractions of 1, and qwen4 gave 6 replies wholly on a 0-1 scale in 108 builds; qwen3.8 none in 364 boxes. On: each such phrase asks for whole numbers from 0 to 1000 and says never fractions of 1, and the schema's box coordinates are integers (held where a backend enforces the schema). Off by default until a round measures it (`lab/with.py firm_box_wording`)."
+ },
+ {
+  "name": "pipeline.photo.MIN_OBJECT_SHARE",
+  "kind": "constant",
+  "value": 0.002,
+  "reason": "An object must cover at least this share of the photo to be worth an entry of its own."
+ },
+ {
+  "name": "pipeline.placement.MIN_PLACED_FIT",
+  "kind": "constant",
+  "value": 0.05,
+  "reason": "A pose fitting the outline worse than this is no pose (see `pose`). The garage's right slipper, posed from a mask of scraps, got 0.00; the lowest of 200 other poses was a pillow at 0.09."
+ },
+ {
+  "name": "pipeline.room_assets._ON_FLOOR_M",
+  "kind": "constant",
+  "value": 0.03,
+  "reason": "A pixel shows the floor if its point is within this distance of the floor plane, in meters."
+ },
+ {
+  "name": "pipeline.scene.MIN_POINTS",
+  "kind": "constant",
+  "value": 30,
+  "reason": "A box from fewer points than this says nothing (`refitems._MIN_POINTS`)."
+ },
+ {
+  "name": "pipeline.scene.MIN_SEEN",
+  "kind": "constant",
+  "value": 20,
+  "reason": "Fewer seen points than this in another shot say nothing of what that shot labels there (gate 4's `MIN_PIXELS`)."
+ },
+ {
+  "name": "pipeline.shell.OPENINGS_DONT_PUSH_WALLS",
+  "kind": "switch",
+  "value": true,
+  "reason": "A built-in's pixels inside one of the survey's openings don't set a wall back: they are what the opening shows, behind the wall. On by default since its milestone round (BedroomScan 005: wall_depth 0.31 -> 1.0, nothing else moved, passed by eye)."
+ },
+ {
+  "name": "pipeline.shell.PHOTO_GRAVITY",
+  "kind": "switch",
+  "value": false,
+  "reason": "A photo run takes the world's up from the phone's gravity, as a depth run takes it from its pose, so only the floor's height is left to find. Without it a run with no floor in view assumed a level camera: 10 of the 54 dev photo runs had their up more than 10 degrees off ARKit's gravity (7 over 30, up to 86), and those 7 scored 34.6 cm seen against 19.7 for the rest; on one, a book on a level surface seen from above became a wall, and qwen4's answer about it moved the input's score by 12-30 cm between builds. Off until judged in a round (`lab/with.py photo_gravity`)."
+ },
+ {
+  "name": "pipeline.shell.SCALE_FROM_HEIGHTS",
+  "kind": "switch",
+  "value": false,
+  "reason": "The depth map scaled from the tops of counters, base cabinets and doors at their standard heights. Off by default: a scale is measured (the LiDAR) or left as the depth model gives it, never assumed from what heights things usually have. MoGe's depth is within 2-3% of the LiDAR (median) on the development runs either way, while on KitchenNew 014 the tops disagreed (a tall pantry listed as base cabinets, cabinet doors as doors) and the scale swung 0.84, 1.32 and 1.04 across builds, 27% off the LiDAR at worst against 4% as measured."
+ },
+ {
+  "name": "pipeline.shell._CEILING_MIN_M",
+  "kind": "constant",
+  "value": 2.0,
+  "reason": "A ceiling pixel stands at least this high; OfficeScan 007's ceiling is 2.56 m up. Starting value."
+ },
+ {
+  "name": "pipeline.shell._OWN_WALL_MIN_HEIGHT_M",
+  "kind": "constant",
+  "value": 0.25,
+  "reason": "A wall segmented from its own box need only be this tall: a backsplash may be all that shows of it."
+ },
+ {
+  "name": "pipeline.shell._OWN_WALL_MIN_SHARE",
+  "kind": "constant",
+  "value": 0.1,
+  "reason": "A wall whose mask is less than this share its own (not a built-in's, an opening's or floor) is placed behind its built-ins, or without them is not fitted."
+ },
+ {
+  "name": "stages.ceiling.HEIGHT_M",
+  "kind": "constant",
+  "value": [
+   2.0,
+   4.5
+  ],
+  "reason": "And only between these heights above the floor."
+ },
+ {
+  "name": "stages.ceiling.MIN_POINTS",
+  "kind": "constant",
+  "value": 300,
+  "reason": "A ceiling is built from at least this many points on it, and this share of the photo's pixels: under it, what shows is a glimpse past the room more often than its own ceiling (the office's hallway, through the doorway at the photo's edge, 0.27% of it; the kitchen's ceiling, 5.5%), and adds little to the render."
+ },
+ {
+  "name": "stages.ceiling.MIN_SHARE",
+  "kind": "constant",
+  "value": 0.01,
+  "reason": "A ceiling is built from at least this many points on it, and this share of the photo's pixels: under it, what shows is a glimpse past the room more often than its own ceiling (the office's hallway, through the doorway at the photo's edge, 0.27% of it; the kitchen's ceiling, 5.5%), and adds little to the render."
+ },
+ {
+  "name": "stages.ceiling.ON_CEILING_M",
+  "kind": "constant",
+  "value": 0.12,
+  "reason": "A ceiling's points lie within this of its height."
+ },
+ {
+  "name": "stages.ceiling.THICKNESS_M",
+  "kind": "constant",
+  "value": 0.02,
+  "reason": "The slab's thickness, above its underside."
+ },
+ {
+  "name": "stages.collision.REPORT_SHARE",
+  "kind": "constant",
+  "value": 0.05,
+  "reason": "A pair is reported when the overlap is at least this share of the smaller solid."
+ },
+ {
+  "name": "stages.collision.VOXEL",
+  "kind": "constant",
+  "value": 0.03,
+  "reason": "Side of a voxel, in meters."
+ },
+ {
+  "name": "stages.collision._CLOSING",
+  "kind": "constant",
+  "value": 2,
+  "reason": "Gaps between surface samples up to this many voxels wide are closed before a model is filled."
+ },
+ {
+  "name": "stages.collision._TOUCHING",
+  "kind": "constant",
+  "value": 1,
+  "reason": "Solids are shrunk by this many voxels before they are compared, so that things resting on or against each other (a pillow on a bed, a book against a shelf) do not count."
+ },
+ {
+  "name": "stages.depth.LIDAR_SURE",
+  "kind": "constant",
+  "value": 2,
+  "reason": "ARKit's confidence in a LiDAR depth it is sure of."
+ },
+ {
+  "name": "stages.depth._MIN_LIDAR_PIXELS",
+  "kind": "constant",
+  "value": 500,
+  "reason": "A fit needs at least this many sure LiDAR pixels that MoGe also has."
+ },
+ {
+  "name": "stages.depthcheck.AGREE",
+  "kind": "constant",
+  "value": 1.1,
+  "reason": "A pixel agrees when the scene's distance is within this factor of the measured one either way."
+ },
+ {
+  "name": "stages.faces._VIEW",
+  "kind": "constant",
+  "value": 1.5,
+  "reason": "How much of the photo around the built-in's box the VLM is shown, as a multiple of the box (as `split_entry`'s)."
+ },
+ {
+  "name": "stages.flat.MAX_DEPTH_M",
+  "kind": "constant",
+  "value": 0.06,
+  "reason": "Wall objects no deeper than this are built as slabs, and slabs are this thin at least."
+ },
+ {
+  "name": "stages.flat._BEVEL",
+  "kind": "constant",
+  "value": 1.5,
+  "reason": "How steeply the frame's bevel tilts the surface it is drawn on."
+ },
+ {
+  "name": "stages.flat._FRAME_REACH",
+  "kind": "constant",
+  "value": 0.25,
+  "reason": "Frame relief. A frame's inner edge is looked for within this share of the picture's shorter side, skipping the outermost sliver, where the mask's ragged outline lets the wall show."
+ },
+ {
+  "name": "stages.flat._FRAME_SKIP",
+  "kind": "constant",
+  "value": 0.015,
+  "reason": "Frame relief. A frame's inner edge is looked for within this share of the picture's shorter side, skipping the outermost sliver, where the mask's ragged outline lets the wall show."
+ },
+ {
+  "name": "stages.flat._MAX_TEXTURE",
+  "kind": "constant",
+  "value": 2048,
+  "reason": "Spurs on the mask's edge thinner than this share of its shorter side are ignored."
+ },
+ {
+  "name": "stages.flat._MIN_DEPTH_M",
+  "kind": "constant",
+  "value": 0.01,
+  "reason": "Wall objects no deeper than this are built as slabs, and slabs are this thin at least."
+ },
+ {
+  "name": "stages.flat._MIN_STEP",
+  "kind": "constant",
+  "value": 0.12,
+  "reason": "The edge must be a colour step at least this strong (0-1) on every side, at widths that agree to within this share of their median."
+ },
+ {
+  "name": "stages.flat._SNAP_MIN_STEP",
+  "kind": "constant",
+  "value": 0.15,
+  "reason": "Snapping the outline to the photo: each side may move by this share of the shorter side, to the outermost colour step at least this strong (0-1) and this large a share of the strongest."
+ },
+ {
+  "name": "stages.flat._SNAP_REACH",
+  "kind": "constant",
+  "value": 0.07,
+  "reason": "Snapping the outline to the photo: each side may move by this share of the shorter side, to the outermost colour step at least this strong (0-1) and this large a share of the strongest."
+ },
+ {
+  "name": "stages.flat._SNAP_SHARE",
+  "kind": "constant",
+  "value": 0.25,
+  "reason": "Snapping the outline to the photo: each side may move by this share of the shorter side, to the outermost colour step at least this strong (0-1) and this large a share of the strongest."
+ },
+ {
+  "name": "stages.flat._SPUR",
+  "kind": "constant",
+  "value": 0.03,
+  "reason": "Spurs on the mask's edge thinner than this share of its shorter side are ignored."
+ },
+ {
+  "name": "stages.flat._WIDTH_SPREAD",
+  "kind": "constant",
+  "value": 0.4,
+  "reason": "The edge must be a colour step at least this strong (0-1) on every side, at widths that agree to within this share of their median."
+ },
+ {
+  "name": "stages.floor.COVERING_M",
+  "kind": "constant",
+  "value": 0.01,
+  "reason": "A covering is this thick: it lies on the floor, and its top is drawn this far above it."
+ },
+ {
+  "name": "stages.floor._BLEND",
+  "kind": "constant",
+  "value": 0.25,
+  "reason": "A texture is made to tile by blending it, over this share of its side from each edge, with itself shifted by half."
+ },
+ {
+  "name": "stages.floor._CELL_M",
+  "kind": "constant",
+  "value": 0.004,
+  "reason": "The texture's source square: at most this side, and at least this, from where the photo sees the material nearest (sharpest), on a grid of this cell size."
+ },
+ {
+  "name": "stages.floor._MAX_CUT",
+  "kind": "constant",
+  "value": 0.02,
+  "reason": "A wall's plane does not bound the floor if it would cut away more than this share of the floor the photo shows."
+ },
+ {
+  "name": "stages.floor._MAX_TILE_M",
+  "kind": "constant",
+  "value": 1.0,
+  "reason": "The texture's source square: at most this side, and at least this, from where the photo sees the material nearest (sharpest), on a grid of this cell size."
+ },
+ {
+  "name": "stages.floor._MIN_COVERING_M2",
+  "kind": "constant",
+  "value": 0.1,
+  "reason": "A covering is kept if the photo shows at least this much of it, in square meters; less is taken as the floor."
+ },
+ {
+  "name": "stages.floor._MIN_TILE_M",
+  "kind": "constant",
+  "value": 0.25,
+  "reason": "The texture's source square: at most this side, and at least this, from where the photo sees the material nearest (sharpest), on a grid of this cell size."
+ },
+ {
+  "name": "stages.floor._ON_FLOOR_M",
+  "kind": "constant",
+  "value": 0.05,
+  "reason": "A cell of the source square is clean if the photo's point there lies within this of the floor."
+ },
+ {
+  "name": "stages.floor._REACH_M",
+  "kind": "constant",
+  "value": 8.0,
+  "reason": "The floor reaches this far from the camera's foot where no wall stops it."
+ },
+ {
+  "name": "stages.floor._SNAP_DEG",
+  "kind": "constant",
+  "value": 10.0,
+  "reason": "A floor's grain within this many degrees of a wall's heading is turned to it (boards laid square to the room)."
+ },
+ {
+  "name": "stages.forms.SHEET_LIFT_M",
+  "kind": "constant",
+  "value": 0.003,
+  "reason": "A sheet's front is lifted this far off its surface, only so the renderer draws it over the surface rather than through it (a rendering offset, below any depth source's precision; it decides nothing)."
+ },
+ {
+  "name": "stages.forms._MAX_TEXTURE",
+  "kind": "constant",
+  "value": 2048,
+  "reason": "A sheet's front is lifted this far off its surface, only so the renderer draws it over the surface rather than through it (a rendering offset, below any depth source's precision; it decides nothing)."
+ },
+ {
+  "name": "stages.image._FALLBACK_FOCAL_35MM",
+  "kind": "constant",
+  "value": 26.0,
+  "reason": "Used when the photo has no EXIF: a typical phone main camera."
+ },
+ {
+  "name": "stages.inventory.BOXES_CHECKED",
+  "kind": "switch",
+  "value": true,
+  "reason": "Every box answer is held to the 0-1000 scale the prompts ask for. Qwen's models give relative boxes on that grid, and qwen4 may overshoot 1000 a little on some prompts and aspect ratios (QwenLM's own advice is to clamp). In 108 builds it also gave 6 of its replies wholly on a 0-1 scale, read as specks in the photo's corner, and twice a box upside down, which crashed a run; qwen3.8 did neither in 364 boxes. On: clamp to the photo, and refuse an upside-down box or an all-fractions reply so ask_parsed asks again, saying why. Off (`lab/without.py boxes_checked`): taken as given. A good reply is unchanged either way."
+ },
+ {
+  "name": "stages.inventory.SPLIT_UP_TO",
+  "kind": "constant",
+  "value": 6,
+  "reason": "An entry covering this many things or fewer is listed thing by thing; a larger mass stays one entry."
+ },
+ {
+  "name": "stages.inventory._SPLIT_VIEW",
+  "kind": "constant",
+  "value": 1.5,
+  "reason": "How much of the photo around a lumped entry's box the VLM is shown, as a multiple of the box."
+ },
+ {
+  "name": "stages.labels.BUILTIN_GROW_BOX",
+  "kind": "switch",
+  "value": false,
+  "reason": "A built-in is a box, not a plane: it may grow round its corners, onto any face of its box. With this on, a built-in the shell fitted a box to (`proxies.json`) grows onto the pixels lying on that box's surface, within how far its own inside pixels lie from it. Built-ins with no box grow as before. Off until judged in a round."
+ },
+ {
+  "name": "stages.labels.ON_BUILT_WALLS",
+  "kind": "switch",
+  "value": false,
+  "reason": "A pixel no mask claims and growth did not reach, whose point lies on a wall the shell built (and clearly off every other), is that wall: the survey's masks follow the paint, and growth stops at a corner (KitchenScan 008's wall above its left window, on the shell's wall but beside only a wall at the bay's other angle). Off until judged in a round."
+ },
+ {
+  "name": "stages.labels.OPENINGS_DONT_GROW",
+  "kind": "switch",
+  "value": false,
+  "reason": "An opening is a hole in its wall, not a surface: its blind or glass lies in the wall's plane, so grown it takes the wall around it (KitchenScan 008: a window grew 10,699 px up over its wall, winning on rank). With this off, openings keep to their masks and the wall grows there instead. Off until judged in a round."
+ },
+ {
+  "name": "stages.labels.REJECTED_NOT_WALL",
+  "kind": "switch",
+  "value": false,
+  "reason": "What the shell's wall confirm called a thing (`masks/wall_confirm/rejected.png`) is decided not to be wall: growth may give it to another claimant but not to a wall (KitchenScan 010: the cabinet side the confirm took out was grown back into two walls). Off until judged in a round."
+ },
+ {
+  "name": "stages.labels.SAME_DEPTH_M",
+  "kind": "constant",
+  "value": 0.03,
+  "reason": "Two claimants whose surfaces near a pixel lie closer than this cannot be told apart by depth: the depth map's own spread on one flat surface (`provenance.json` puts the LiDAR fit's median error at 0.5-2 cm) with room to spare."
+ },
+ {
+  "name": "stages.labels.UNKNOWN_BAR",
+  "kind": "constant",
+  "value": 0.1,
+  "reason": "The share of the photo `unknown` may take (gate 3)."
+ },
+ {
+  "name": "stages.labels.WALL_GROW_NEAR",
+  "kind": "switch",
+  "value": false,
+  "reason": "A wall grows only where its own pixels lie near enough to show its surface there (the near window), never by a plane carried in from further off: a wall's whole plane says nothing about whether the surface by a pixel is still the wall (KitchenScan 010: 98% of the wall pixels judged by the whole plane were a cabinet's side). Off until judged."
+ },
+ {
+  "name": "stages.labels.WALL_GROW_PLANAR",
+  "kind": "switch",
+  "value": false,
+  "reason": "A wall is one flat surface. With this on, a wall grows step by step along the plane its pixels show near each step (never the plane through all of its pixels, which carried across the photo passes a surface square to it where they cross), within its depth noise (how far its inside lies off its own local plane: its edge straddles whatever stands against it, which gave a small wall by a hood a tolerance of 0.88 m), and only where the surface round a pixel lies on that plane too, not just its point (KitchenScan 010: a cabinet's side, ~70 degrees off the wall, was taken by two walls). Off until judged in a round."
+ },
+ {
+  "name": "stages.labels._ALL_BUT_STRAYS_SHARE",
+  "kind": "constant",
+  "value": 0.99,
+  "reason": "A wall's growth holds each point to as near its plane as all but the strays of its own inside lie (`_wall_grow`): a statistic of its own noise, set high so a flat wall's own points are not left out as holes."
+ },
+ {
+  "name": "stages.labels._LINE_SHARE",
+  "kind": "constant",
+  "value": 0.01,
+  "reason": "Points whose second spread is under this share of their first lie along a line, which fixes no plane (a conditioning limit of the fit, not a property of rooms)."
+ },
+ {
+  "name": "stages.labels._MIN_OWN",
+  "kind": "constant",
+  "value": 10,
+  "reason": "Fewer of a claimant's own pixels than this in a window fit no plane."
+ },
+ {
+  "name": "stages.labels._MIN_RAY_COS",
+  "kind": "constant",
+  "value": 0.05,
+  "reason": "A gap along the camera ray is the gap square to the plane over the cosine between them; a plane seen exactly edge-on would make it endless. The cosine is held to this at least (a plane within 3 degrees of the ray: a gap 20 times the square one), which only keeps the division finite."
+ },
+ {
+  "name": "stages.labels._MIN_TOLERANCE_M",
+  "kind": "constant",
+  "value": 0.0001,
+  "reason": "The least tolerance: on exactly flat depth (a rendered or synthetic map) a claimant's own edge lies off its plane by rounding alone, which a pixel just past it may not match. A tenth of a millimetre is below any depth source's precision, so it decides nothing on a real map."
+ },
+ {
+  "name": "stages.labels._OWN_SPREAD_SHARE",
+  "kind": "constant",
+  "value": 0.9,
+  "reason": "How near its own surface a pixel must lie to be grown into: as near as this share of the claimant's own edge lies to the plane through its inside (\"most of them\"; a statistic of the claimant's own spread, not a distance)."
+ },
+ {
+  "name": "stages.labels._WINDOWS",
+  "kind": "constant",
+  "value": [
+   0.03,
+   0.1
+  ],
+  "reason": "The windows a claimant's own surface is read in, as shares of the image's width: near first, then wider, then (past these) all of its own pixels."
+ },
+ {
+  "name": "stages.large.BACK_WITHIN_M",
+  "kind": "constant",
+  "value": 0.15,
+  "reason": "A model whose back is within this distance of a wall is moved back against it."
+ },
+ {
+  "name": "stages.large.BEYOND_SHARE",
+  "kind": "constant",
+  "value": 0.5,
+  "reason": "An item more than this share of whose own depth points stand past a wall is in another room."
+ },
+ {
+  "name": "stages.large.BOTTOM_SHORT",
+  "kind": "constant",
+  "value": 0.1,
+  "reason": "A floor-standing item's mask that stops short of its box's bottom by more than this share of the box's height has its bottom hidden, and is redrawn whole: the office desk's mask stopped at its drawers, 0.22 short, leaving out the leg the box reaches; every other large item on the floor came within 0.04."
+ },
+ {
+  "name": "stages.large.CLEAR_WITHIN_M",
+  "kind": "constant",
+  "value": 0.3,
+  "reason": "A model further than this past a wall is not pushed out sideways: its distance from the camera is wrong (the floor placed it from a bottom the photo hides), so it is posed again, held to the depth map. Bringing it nearer along the line of sight, shrunk to keep its outline, did not work: the office desk came out at 0.61 of its size and dropped 0.42 m to the floor (fit 0.87 -> 0.08), the fridge 0.27 m."
+ },
+ {
+  "name": "stages.large.CONTENTS_SHARE",
+  "kind": "constant",
+  "value": 0.2,
+  "reason": "Holes enclosed by such an item's mask are its contents once they are at least this share of its outline. The low bookshelf's books left 0.48; real openings elsewhere (a stool's handle, a treadmill's frame) 0.05-0.07."
+ },
+ {
+  "name": "stages.large.CUT_BOX_SHARE",
+  "kind": "constant",
+  "value": 0.75,
+  "reason": "An item the photo's side edge cuts, whose measured box's longest side is under this share of its listed one, is not stretched onto that box: the box is cut too. The office desk's was 0.63 (0.95 m of 1.5), and stretched onto it the redrawn desk came out 1.03 m long. It is posed with at least `CUT_SIZE_WEIGHT` on its listed size."
+ },
+ {
+  "name": "stages.large.CUT_SIZE_WEIGHT",
+  "kind": "constant",
+  "value": 1.0,
+  "reason": "An item the photo's side edge cuts, whose measured box's longest side is under this share of its listed one, is not stretched onto that box: the box is cut too. The office desk's was 0.63 (0.95 m of 1.5), and stretched onto it the redrawn desk came out 1.03 m long. It is posed with at least `CUT_SIZE_WEIGHT` on its listed size."
+ },
+ {
+  "name": "stages.large.OFF_DEPTH_MIN_PIXELS",
+  "kind": "constant",
+  "value": 50,
+  "reason": "The fewest of its mask's pixels the model must cover for that ratio to count."
+ },
+ {
+  "name": "stages.large.OFF_DEPTH_RATIO",
+  "kind": "constant",
+  "value": 1.06,
+  "reason": "A model on the floor whose seen surface stands further than the depth map puts its pixels, or nearer, by more than this ratio is at the wrong distance too, and is posed again the same way: a model wider in view than the item, fitted to its outline and stood on the floor, stands further back. OfficeScan 007's office chair, ~13% wider than the real one, stood at 1.07-1.12 of the depth map's distance and 0.22-0.26 m too far. Every item the re-pose helped read 1.07 or more (0.90 the other way); items placed right up to 1.050 (006's desk, moved 7 cm wrong at 1.05)."
+ },
+ {
+  "name": "stages.large.OVER_SHARE",
+  "kind": "constant",
+  "value": 0.6,
+  "reason": "A built-in stands over an item when its bottom is no lower than this below the item's box top, nor higher than `OVER_WITHIN_M` above it, and `OVER_SHARE` of the item's depth points lie within its width. Close above, as the kitchen's cabinet over the fridge (0.12 m above its box): the Garage's plank, 0.35 m over the dryer, is on the wall, not boxing it in."
+ },
+ {
+  "name": "stages.large.OVER_SLACK_M",
+  "kind": "constant",
+  "value": 0.15,
+  "reason": "A built-in stands over an item when its bottom is no lower than this below the item's box top, nor higher than `OVER_WITHIN_M` above it, and `OVER_SHARE` of the item's depth points lie within its width. Close above, as the kitchen's cabinet over the fridge (0.12 m above its box): the Garage's plank, 0.35 m over the dryer, is on the wall, not boxing it in."
+ },
+ {
+  "name": "stages.large.OVER_WITHIN_M",
+  "kind": "constant",
+  "value": 0.25,
+  "reason": "A built-in stands over an item when its bottom is no lower than this below the item's box top, nor higher than `OVER_WITHIN_M` above it, and `OVER_SHARE` of the item's depth points lie within its width. Close above, as the kitchen's cabinet over the fridge (0.12 m above its box): the Garage's plank, 0.35 m over the dryer, is on the wall, not boxing it in."
+ },
+ {
+  "name": "stages.large.REPOSE_DEPTH_WEIGHT",
+  "kind": "constant",
+  "value": 1.0,
+  "reason": "How much the search that poses a model again counts against a candidate: the |log| ratio of its distance to the depth map's, the share of it behind a wall, and the |log| of its size over the listed size. Depth 1 with size 1 got the office desk's distance right (1.02 of the photo's), but shrank it to 0.63."
+ },
+ {
+  "name": "stages.large.REPOSE_SIZE_WEIGHT",
+  "kind": "constant",
+  "value": 0.5,
+  "reason": "How far the search may turn the model from the heading that turns the side painted from the photo to the camera: not at all. A box's outline from the side fits as well as from the front, and the outline drew the kitchen's fridge away from it every time: searched over every heading, side-on; near the heading it was solved with, its front 45 degrees from the camera; within 15 degrees of the painted side, to the edge of that, 15 degrees away."
+ },
+ {
+  "name": "stages.large.REPOSE_TURN_WITHIN_DEG",
+  "kind": "constant",
+  "value": 0.0,
+  "reason": "How far the search may turn the model from the heading that turns the side painted from the photo to the camera: not at all. A box's outline from the side fits as well as from the front, and the outline drew the kitchen's fridge away from it every time: searched over every heading, side-on; near the heading it was solved with, its front 45 degrees from the camera; within 15 degrees of the painted side, to the edge of that, 15 degrees away."
+ },
+ {
+  "name": "stages.large.REPOSE_WALL_WEIGHT",
+  "kind": "constant",
+  "value": 2.0,
+  "reason": "How far the search may turn the model from the heading that turns the side painted from the photo to the camera: not at all. A box's outline from the side fits as well as from the front, and the outline drew the kitchen's fridge away from it every time: searched over every heading, side-on; near the heading it was solved with, its front 45 degrees from the camera; within 15 degrees of the painted side, to the edge of that, 15 degrees away."
+ },
+ {
+  "name": "stages.large.SEEN_MIN_CELLS",
+  "kind": "constant",
+  "value": 500,
+  "reason": "An item's faces in the photo say how it is turned (see `seen_turn_deg`) only if they agree on a heading this well, over this many depth cells. Square items read 0.2-5.2 deg off the walls at 0.74-0.96, the office cabinet 35.2 at 0.97; round things, and the right nightstand, 53 cells seen, 0.12-0.46."
+ },
+ {
+  "name": "stages.large.SEEN_SHARE",
+  "kind": "constant",
+  "value": 0.6,
+  "reason": "An item's faces in the photo say how it is turned (see `seen_turn_deg`) only if they agree on a heading this well, over this many depth cells. Square items read 0.2-5.2 deg off the walls at 0.74-0.96, the office cabinet 35.2 at 0.97; round things, and the right nightstand, 53 cells seen, 0.12-0.46."
+ },
+ {
+  "name": "stages.large.SQUARED_DEPTH_WITHIN",
+  "kind": "constant",
+  "value": 1.6,
+  "reason": "A box squared to a built-in is kept only if its depth comes out within this factor of the listed depth."
+ },
+ {
+  "name": "stages.large.SQUARED_MAX_STRETCH",
+  "kind": "constant",
+  "value": 2.5,
+  "reason": "How far a model may be stretched onto a box squared to a built-in, per dimension. Measured on every side, the box is trusted further than one measured from what shows: the kitchen's fridge model is 1.61 m deep, its alcove 0.67, and the 1.6 limit left it 0.95 deep, through the wall behind and out past its doors."
+ },
+ {
+  "name": "stages.large.SQUARE_WITHIN_DEG",
+  "kind": "constant",
+  "value": 10.0,
+  "reason": "A model whose upright faces are within this angle of a wall's direction is turned square to it, unless the photo shows the item standing at an angle; and an item whose faces in the photo are this near it stands square."
+ },
+ {
+  "name": "stages.large.UNDO_FIT_DROP",
+  "kind": "constant",
+  "value": 0.3,
+  "reason": "Holding a model to the shell that loses more than this of the fit it had before (judged with no walls in the way) is undone, and the model left out: the wall or the model is wrong, and the review decides which."
+ },
+ {
+  "name": "stages.large._SEEN_ERODE_PX",
+  "kind": "constant",
+  "value": 6,
+  "reason": "An item's faces in the photo say how it is turned (see `seen_turn_deg`) only if they agree on a heading this well, over this many depth cells. Square items read 0.2-5.2 deg off the walls at 0.74-0.96, the office cabinet 35.2 at 0.97; round things, and the right nightstand, 53 cells seen, 0.12-0.46."
+ },
+ {
+  "name": "stages.large._SEEN_STEP_PX",
+  "kind": "constant",
+  "value": 4,
+  "reason": "An item's faces in the photo say how it is turned (see `seen_turn_deg`) only if they agree on a heading this well, over this many depth cells. Square items read 0.2-5.2 deg off the walls at 0.74-0.96, the office cabinet 35.2 at 0.97; round things, and the right nightstand, 53 cells seen, 0.12-0.46."
+ },
+ {
+  "name": "stages.occlusion._NEARER",
+  "kind": "constant",
+  "value": 0.02,
+  "reason": "An occluder must be at least this much nearer the camera, as a fraction of distance."
+ },
+ {
+  "name": "stages.occlusion._REACH_PX",
+  "kind": "constant",
+  "value": 4,
+  "reason": "How far apart, in pixels, two masks may be and still count as touching."
+ },
+ {
+  "name": "stages.pose.PoseSettings.depth_weight",
+  "kind": "setting",
+  "value": 0.0,
+  "reason": "How much the pose search of a partly hidden object counts against a candidate, as the typical |log| of the ratio, how far its visible surface is from where the depth map puts it."
+ },
+ {
+  "name": "stages.pose.PoseSettings.size_weight",
+  "kind": "setting",
+  "value": 0.0,
+  "reason": "How much the same search counts against a candidate, as the |log| of the ratio, how far its size is from the size the VLM estimated for the object."
+ },
+ {
+  "name": "stages.pose.PoseSettings.turn_deg",
+  "kind": "setting",
+  "value": 0.0,
+  "reason": "Degrees about the vertical by which the search's starting heading, and the limit on how far the front may turn from the camera, are turned. A redraw drawn from another angle than the photo gives a model whose \"front\" is not the object's front: the garage's dryer was posed side-on, its plain side to the camera, and turned 90 degrees it faced the camera."
+ },
+ {
+  "name": "stages.pose.PoseSettings.wall_weight",
+  "kind": "setting",
+  "value": 0.0,
+  "reason": "How much the share of a partly hidden object's model that a wall hides counts against its silhouette overlap while its pose is searched for. 0 ignores walls."
+ },
+ {
+  "name": "stages.pose._COARSE_YAW_DEG",
+  "kind": "constant",
+  "value": 15,
+  "reason": "Side of the small window, in pixels, in which candidates are rendered and compared."
+ },
+ {
+  "name": "stages.pose._COLOR_WEIGHT",
+  "kind": "constant",
+  "value": 0.5,
+  "reason": "How much colour disagreement (0-1) counts against silhouette overlap (0-1)."
+ },
+ {
+  "name": "stages.pose._FINE_YAW_DEG",
+  "kind": "constant",
+  "value": 3,
+  "reason": "Side of the small window, in pixels, in which candidates are rendered and compared."
+ },
+ {
+  "name": "stages.pose._GRID",
+  "kind": "constant",
+  "value": 96,
+  "reason": "Side of the small window, in pixels, in which candidates are rendered and compared."
+ },
+ {
+  "name": "stages.pose._HIDDEN_OK",
+  "kind": "constant",
+  "value": 0.02,
+  "reason": "A point counts as hidden by a wall only if it is this far beyond the wall's face, in meters, and a model is clear of the walls when no more than this share of it is hidden."
+ },
+ {
+  "name": "stages.pose._LEVEL_IOU_COST",
+  "kind": "constant",
+  "value": 0.15,
+  "reason": "Levelling is kept unless it costs more overlap than this: then the surface was not really a level one."
+ },
+ {
+  "name": "stages.pose._LEVEL_SPREAD_DEG",
+  "kind": "constant",
+  "value": 10,
+  "reason": "Levelling: a flat surface says which way is up if it holds this share of the model's area, counting triangles within this angle of one another as one surface."
+ },
+ {
+  "name": "stages.pose._MAX_PULL",
+  "kind": "constant",
+  "value": 0.5,
+  "reason": "Pulling a model clear of a wall may bring it at most this share of the way to the camera."
+ },
+ {
+  "name": "stages.pose._MAX_SETTLE_DEG",
+  "kind": "constant",
+  "value": 30,
+  "reason": "Settling may tip an object by at most this much, and may cost at most this much overlap."
+ },
+ {
+  "name": "stages.pose._MAX_STRETCH",
+  "kind": "constant",
+  "value": 1.6,
+  "reason": "Fitting a model to its measured box may stretch any one dimension by at most this factor either way."
+ },
+ {
+  "name": "stages.pose._MAX_TURN_DEG",
+  "kind": "constant",
+  "value": 90,
+  "reason": "A model generated from the photo is never posed with its front turned further than this from the camera. The outline alone barely tells a box's front from its back, and a search free to turn it all the way round put a media console's closed back, and a row of books' page edges, to the camera."
+ },
+ {
+  "name": "stages.pose._MIN_LEVEL_SHARE",
+  "kind": "constant",
+  "value": 0.08,
+  "reason": "Levelling: a flat surface says which way is up if it holds this share of the model's area, counting triangles within this angle of one another as one surface."
+ },
+ {
+  "name": "stages.pose._RESEAT_MIN_M",
+  "kind": "constant",
+  "value": 0.02,
+  "reason": "A floor-standing model whose lowest point is higher than this, in meters, floats and may be re-seated."
+ },
+ {
+  "name": "stages.pose._SETTLE_IOU_COST",
+  "kind": "constant",
+  "value": 0.05,
+  "reason": "Settling may tip an object by at most this much, and may cost at most this much overlap."
+ },
+ {
+  "name": "stages.pose._TRIM_SHARE",
+  "kind": "constant",
+  "value": 0.01,
+  "reason": "With `contact=\"trim\"`, this share of a model's surface, its lowest, does not count when it is stood on a surface: a generated mesh can have a stray spike hanging below it."
+ },
+ {
+  "name": "stages.pose._WALL_SLACK_M",
+  "kind": "constant",
+  "value": 0.03,
+  "reason": "A point counts as hidden by a wall only if it is this far beyond the wall's face, in meters, and a model is clear of the walls when no more than this share of it is hidden."
+ },
+ {
+  "name": "stages.proxy._MIN_POINTS",
+  "kind": "constant",
+  "value": 50,
+  "reason": "An object with fewer 3D points than this gets no box: the 2nd and 98th percentiles its box is cut at mean nothing over a handful of points."
+ },
+ {
+  "name": "stages.proxy._YAW_STEP_DEG",
+  "kind": "constant",
+  "value": 3,
+  "reason": "The footprint's heading is searched over a quarter turn in steps this size (a rectangle repeats every quarter turn), so it is at most 1.5 degrees off: about 3 cm at the ends of a 2 m side."
+ },
+ {
+  "name": "stages.relook.DIM",
+  "kind": "constant",
+  "value": 0.6,
+  "reason": "what lies outside the outline, dimmed to this, still seen as the setting"
+ },
+ {
+  "name": "stages.relook.EDGE_PX",
+  "kind": "constant",
+  "value": 4,
+  "reason": "Its edge is read this many pixels out: a monocular depth map blends an edge over about two pixels (read two out, KitchenScan 007's hood is stepped round 0.20 of its edge; four or eight out, 0.67 and 0.66)."
+ },
+ {
+  "name": "stages.relook.MIN_SHARE",
+  "kind": "constant",
+  "value": 0.001,
+  "reason": "a segment under 0.1% of the photo is not read"
+ },
+ {
+  "name": "stages.relook.MIN_VIEW",
+  "kind": "constant",
+  "value": 0.25,
+  "reason": "... and at least this share of the photo's longer side, so a small flag is seen in its setting"
+ },
+ {
+  "name": "stages.relook.OFF_WALL_BASE",
+  "kind": "constant",
+  "value": 10000,
+  "reason": "Off-wall flags are numbered from here, clear of the panoptic segmenter's own segment numbers."
+ },
+ {
+  "name": "stages.relook.OUTLINE",
+  "kind": "constant",
+  "value": [
+   255,
+   0,
+   255
+  ],
+  "reason": "magenta, the colour the prompt names; rare enough in rooms to stand out"
+ },
+ {
+  "name": "stages.relook.SAME_THING",
+  "kind": "constant",
+  "value": 0.5,
+  "reason": "as `stages.small`"
+ },
+ {
+  "name": "stages.relook.SMOOTH_PERCENTILE",
+  "kind": "constant",
+  "value": 99,
+  "reason": "What a wall's own surface changes between neighbouring pixels at most (this percentile of the neighbour gaps where its pixels stand on the wall built for them): a jump past it, per pixel apart, is a step."
+ },
+ {
+  "name": "stages.relook.STEPPED",
+  "kind": "constant",
+  "value": 0.5,
+  "reason": "An off-wall flag is stepped where the depth jumps round more than this share of its edge: most of it."
+ },
+ {
+  "name": "stages.relook.UNCLAIMED",
+  "kind": "constant",
+  "value": 0.5,
+  "reason": "half or more unknown before growth"
+ },
+ {
+  "name": "stages.relook.VIEW",
+  "kind": "constant",
+  "value": 1.5,
+  "reason": "the close-up is this multiple of the segment's box, as `inventory.split_entry`"
+ },
+ {
+  "name": "stages.repair.REPAIR_THRESHOLD",
+  "kind": "constant",
+  "value": 0.25,
+  "reason": "Objects whose outline is cut by occluders for at least this share are repaired."
+ },
+ {
+  "name": "stages.repair._CONTEXT_PADDING",
+  "kind": "constant",
+  "value": 1.3,
+  "reason": "Objects whose outline is cut by occluders for at least this share are repaired."
+ },
+ {
+  "name": "stages.repair._HOLE_MARK",
+  "kind": "constant",
+  "value": [
+   255,
+   0,
+   255
+  ],
+  "reason": "The colour the holes are painted in a cut-out sent to `fill_contents`: plain black would read as background."
+ },
+ {
+  "name": "stages.repair._LIGHT",
+  "kind": "constant",
+  "value": 0.75,
+  "reason": "Mean brightness (0-1) of a redrawn object above which it is drawn again on black."
+ },
+ {
+  "name": "stages.repair._REACH",
+  "kind": "constant",
+  "value": 0.03,
+  "reason": "How far past where the object can be a redrawn one may reach, as a share of the mask's longer side: the redraw can come back a little shifted or larger."
+ },
+ {
+  "name": "stages.room.BASEBOARD_THICKNESS_M",
+  "kind": "constant",
+  "value": 0.015,
+  "reason": "A baseboard is looked for in the band this high above the floor, in 1 cm steps, among points this close to the wall's surface (it may stand up to this far behind the slab's face). It is this thick, and between these heights."
+ },
+ {
+  "name": "stages.room.ONE_SURFACE_NOT_THROUGH",
+  "kind": "switch",
+  "value": true,
+  "reason": "A region the photo shows as one unbroken surface with the wall is the wall, wherever the depth map puts it: near the photo's edge the depth bends a wall's own surface away behind its face (OfficeScan 005: 0.33 m behind; the LiDAR there sees no opening). Unbroken: joined to pixels on the wall's face (within `_ON_FACE_M`) through pixels whose colour changes less than the photo's median (`_SMOOTH_PCT`), for more than `_SAME_SURFACE_SHARE` of its own such pixels. What shows through an opening is bounded by the opening's outline: none of KitchenScan 008's or 006's was joined to its wall's face."
+ },
+ {
+  "name": "stages.room._AROUND_OPENING",
+  "kind": "constant",
+  "value": 0.05,
+  "reason": "An opening's wall is the one the wall pixels within this share of the photo's width of it stand on: the office's door frame keeps its door 11 pixels (1%) from the wall's."
+ },
+ {
+  "name": "stages.room._BASEBOARD_BAND_M",
+  "kind": "constant",
+  "value": 0.3,
+  "reason": "A baseboard is looked for in the band this high above the floor, in 1 cm steps, among points this close to the wall's surface (it may stand up to this far behind the slab's face). It is this thick, and between these heights."
+ },
+ {
+  "name": "stages.room._BASEBOARD_BEHIND_M",
+  "kind": "constant",
+  "value": 0.05,
+  "reason": "A baseboard is looked for in the band this high above the floor, in 1 cm steps, among points this close to the wall's surface (it may stand up to this far behind the slab's face). It is this thick, and between these heights."
+ },
+ {
+  "name": "stages.room._BASEBOARD_CONTRAST",
+  "kind": "constant",
+  "value": 30.0,
+  "reason": "A step of the band is baseboard if its median colour is this far (sRGB, 0-255) from the wall's, and the photo tells whether there is one only from this many points spread over this share of the wall's length."
+ },
+ {
+  "name": "stages.room._BASEBOARD_HEIGHT_M",
+  "kind": "constant",
+  "value": [
+   0.04,
+   0.25
+  ],
+  "reason": "A baseboard is looked for in the band this high above the floor, in 1 cm steps, among points this close to the wall's surface (it may stand up to this far behind the slab's face). It is this thick, and between these heights."
+ },
+ {
+  "name": "stages.room._BASEBOARD_MIN_POINTS",
+  "kind": "constant",
+  "value": 60,
+  "reason": "Up its height a baseboard changes colour by less than this from one step to the next (the bookshelf's: 66, where it meets the floor); from a white baseboard to the wall above, the colour jumps by more (140 there)."
+ },
+ {
+  "name": "stages.room._BASEBOARD_NEAR_M",
+  "kind": "constant",
+  "value": 0.04,
+  "reason": "A baseboard is looked for in the band this high above the floor, in 1 cm steps, among points this close to the wall's surface (it may stand up to this far behind the slab's face). It is this thick, and between these heights."
+ },
+ {
+  "name": "stages.room._BASEBOARD_SPREAD",
+  "kind": "constant",
+  "value": 0.2,
+  "reason": "Up its height a baseboard changes colour by less than this from one step to the next (the bookshelf's: 66, where it meets the floor); from a white baseboard to the wall above, the colour jumps by more (140 there)."
+ },
+ {
+  "name": "stages.room._BASEBOARD_STEP_CHANGE",
+  "kind": "constant",
+  "value": 80.0,
+  "reason": "Up its height a baseboard changes colour by less than this from one step to the next (the bookshelf's: 66, where it meets the floor); from a white baseboard to the wall above, the colour jumps by more (140 there)."
+ },
+ {
+  "name": "stages.room._BASEBOARD_STEP_M",
+  "kind": "constant",
+  "value": 0.01,
+  "reason": "A baseboard is looked for in the band this high above the floor, in 1 cm steps, among points this close to the wall's surface (it may stand up to this far behind the slab's face). It is this thick, and between these heights."
+ },
+ {
+  "name": "stages.room._CORNER_REACH_M",
+  "kind": "constant",
+  "value": 1.0,
+  "reason": "Two walls whose ends are both within this distance of where their lines cross share a corner there."
+ },
+ {
+  "name": "stages.room._END_ABOVE_FLOOR_M",
+  "kind": "constant",
+  "value": 0.15,
+  "reason": "Points a wall's or a built-in's own pixels are read from stand at least this high (the floor's edge bleeds into masks)."
+ },
+ {
+  "name": "stages.room._END_MIN_POINTS",
+  "kind": "constant",
+  "value": 200,
+  "reason": "Fewer of its own points than this say nothing of where a mask lies."
+ },
+ {
+  "name": "stages.room._END_SPREAD",
+  "kind": "constant",
+  "value": [
+   5,
+   95
+  ],
+  "reason": "Of a mask's points, these lowest and highest shares are its spread's noise, not its extent."
+ },
+ {
+  "name": "stages.room._FRAME_CONTRAST",
+  "kind": "constant",
+  "value": 40.0,
+  "reason": "A window's frame is looked for in 1 cm steps across each side of its cut, from this far inside it to this far out, against the wall's colour this far out. The frame's outer edge is where the wall starts: the first step from which on the photo is within `_FRAME_CONTRAST` of the wall's colour (8-bit RGB), and it must stand within `_FRAME_EDGE_M` of the cut, since the window's mask takes in some of its frame (OfficeScan 005, the bedroom: the edge 0-2 cm out); a side that reads otherwise (shading, a lamp beside it: the office) is not counted. Only the photo pixels whose points stand within `_FRAME_NEAR_M` of the wall's face show it."
+ },
+ {
+  "name": "stages.room._FRAME_EDGE_M",
+  "kind": "constant",
+  "value": 0.05,
+  "reason": "A window's frame is looked for in 1 cm steps across each side of its cut, from this far inside it to this far out, against the wall's colour this far out. The frame's outer edge is where the wall starts: the first step from which on the photo is within `_FRAME_CONTRAST` of the wall's colour (8-bit RGB), and it must stand within `_FRAME_EDGE_M` of the cut, since the window's mask takes in some of its frame (OfficeScan 005, the bedroom: the edge 0-2 cm out); a side that reads otherwise (shading, a lamp beside it: the office) is not counted. Only the photo pixels whose points stand within `_FRAME_NEAR_M` of the wall's face show it."
+ },
+ {
+  "name": "stages.room._FRAME_INSIDE_M",
+  "kind": "constant",
+  "value": 0.12,
+  "reason": "A window's frame is looked for in 1 cm steps across each side of its cut, from this far inside it to this far out, against the wall's colour this far out. The frame's outer edge is where the wall starts: the first step from which on the photo is within `_FRAME_CONTRAST` of the wall's colour (8-bit RGB), and it must stand within `_FRAME_EDGE_M` of the cut, since the window's mask takes in some of its frame (OfficeScan 005, the bedroom: the edge 0-2 cm out); a side that reads otherwise (shading, a lamp beside it: the office) is not counted. Only the photo pixels whose points stand within `_FRAME_NEAR_M` of the wall's face show it."
+ },
+ {
+  "name": "stages.room._FRAME_NEAR_M",
+  "kind": "constant",
+  "value": 0.3,
+  "reason": "A window's frame is looked for in 1 cm steps across each side of its cut, from this far inside it to this far out, against the wall's colour this far out. The frame's outer edge is where the wall starts: the first step from which on the photo is within `_FRAME_CONTRAST` of the wall's colour (8-bit RGB), and it must stand within `_FRAME_EDGE_M` of the cut, since the window's mask takes in some of its frame (OfficeScan 005, the bedroom: the edge 0-2 cm out); a side that reads otherwise (shading, a lamp beside it: the office) is not counted. Only the photo pixels whose points stand within `_FRAME_NEAR_M` of the wall's face show it."
+ },
+ {
+  "name": "stages.room._FRAME_OUTSIDE_M",
+  "kind": "constant",
+  "value": 0.15,
+  "reason": "A window's frame is looked for in 1 cm steps across each side of its cut, from this far inside it to this far out, against the wall's colour this far out. The frame's outer edge is where the wall starts: the first step from which on the photo is within `_FRAME_CONTRAST` of the wall's colour (8-bit RGB), and it must stand within `_FRAME_EDGE_M` of the cut, since the window's mask takes in some of its frame (OfficeScan 005, the bedroom: the edge 0-2 cm out); a side that reads otherwise (shading, a lamp beside it: the office) is not counted. Only the photo pixels whose points stand within `_FRAME_NEAR_M` of the wall's face show it."
+ },
+ {
+  "name": "stages.room._FRAME_STEP_M",
+  "kind": "constant",
+  "value": 0.01,
+  "reason": "A window's frame is looked for in 1 cm steps across each side of its cut, from this far inside it to this far out, against the wall's colour this far out. The frame's outer edge is where the wall starts: the first step from which on the photo is within `_FRAME_CONTRAST` of the wall's colour (8-bit RGB), and it must stand within `_FRAME_EDGE_M` of the cut, since the window's mask takes in some of its frame (OfficeScan 005, the bedroom: the edge 0-2 cm out); a side that reads otherwise (shading, a lamp beside it: the office) is not counted. Only the photo pixels whose points stand within `_FRAME_NEAR_M` of the wall's face show it."
+ },
+ {
+  "name": "stages.room._FRAME_WALL_M",
+  "kind": "constant",
+  "value": [
+   0.15,
+   0.25
+  ],
+  "reason": "A window's frame is looked for in 1 cm steps across each side of its cut, from this far inside it to this far out, against the wall's colour this far out. The frame's outer edge is where the wall starts: the first step from which on the photo is within `_FRAME_CONTRAST` of the wall's colour (8-bit RGB), and it must stand within `_FRAME_EDGE_M` of the cut, since the window's mask takes in some of its frame (OfficeScan 005, the bedroom: the edge 0-2 cm out); a side that reads otherwise (shading, a lamp beside it: the office) is not counted. Only the photo pixels whose points stand within `_FRAME_NEAR_M` of the wall's face show it."
+ },
+ {
+  "name": "stages.room._INLIER_M",
+  "kind": "constant",
+  "value": 0.04,
+  "reason": "Points within this distance of a wall's plane belong to it, in meters."
+ },
+ {
+  "name": "stages.room._IN_FRONT_SLACK_M",
+  "kind": "constant",
+  "value": 0.03,
+  "reason": "A wall's face stands behind its layer, and is moved further back, by at most this much, until the objects' own depth points within its span are in front of it: the photo shows them, so no wall hides them. Points further behind are seen through an opening (a doorway or window; see `cut_openings`)."
+ },
+ {
+  "name": "stages.room._LAYER_M",
+  "kind": "constant",
+  "value": 0.25,
+  "reason": "The depth map smears a wall into a layer thicker than that (15 cm on the bedroom's blue wall); every point this close to a found wall's plane is part of it, so the layer is not fitted again as more walls."
+ },
+ {
+  "name": "stages.room._MAX_PUSH_M",
+  "kind": "constant",
+  "value": 0.3,
+  "reason": "A wall's face stands behind its layer, and is moved further back, by at most this much, until the objects' own depth points within its span are in front of it: the photo shows them, so no wall hides them. Points further behind are seen through an opening (a doorway or window; see `cut_openings`)."
+ },
+ {
+  "name": "stages.room._MAX_TEXTURE",
+  "kind": "constant",
+  "value": 2048,
+  "reason": "Photo textures: texels per meter, and the largest texture side."
+ },
+ {
+  "name": "stages.room._MAX_WALLS",
+  "kind": "constant",
+  "value": 4,
+  "reason": "The most walls fitted in one photo: from inside a box-shaped room a camera sees at most three of its walls, and a fourth allows for a jog or a short return."
+ },
+ {
+  "name": "stages.room._MIN_HEIGHT_M",
+  "kind": "constant",
+  "value": 0.5,
+  "reason": "A wall must hold at least this share of the background points and be this tall."
+ },
+ {
+  "name": "stages.room._MIN_SHARE",
+  "kind": "constant",
+  "value": 0.06,
+  "reason": "A wall must hold at least this share of the background points and be this tall."
+ },
+ {
+  "name": "stages.room._ON_FACE_M",
+  "kind": "constant",
+  "value": 0.05,
+  "reason": "A region the photo shows as one unbroken surface with the wall is the wall, wherever the depth map puts it: near the photo's edge the depth bends a wall's own surface away behind its face (OfficeScan 005: 0.33 m behind; the LiDAR there sees no opening). Unbroken: joined to pixels on the wall's face (within `_ON_FACE_M`) through pixels whose colour changes less than the photo's median (`_SMOOTH_PCT`), for more than `_SAME_SURFACE_SHARE` of its own such pixels. What shows through an opening is bounded by the opening's outline: none of KitchenScan 008's or 006's was joined to its wall's face."
+ },
+ {
+  "name": "stages.room._ON_SURFACE_M",
+  "kind": "constant",
+  "value": 0.08,
+  "reason": "A photo pixel shows the surface if its 3D point is within this distance of it, in meters."
+ },
+ {
+  "name": "stages.room._PAST_FRAME_M",
+  "kind": "constant",
+  "value": 0.5,
+  "reason": "How far past the photo's edge a wall it shows running off the frame is carried (see `reach_frame`)."
+ },
+ {
+  "name": "stages.room._PLAIN_CONTRAST",
+  "kind": "constant",
+  "value": 15.0,
+  "reason": "A wall has no baseboard only if the photo shows its bottom over this share of its length, this close (sRGB, 0-255) to its colour just above."
+ },
+ {
+  "name": "stages.room._PLAIN_SPREAD",
+  "kind": "constant",
+  "value": 0.4,
+  "reason": "A wall has no baseboard only if the photo shows its bottom over this share of its length, this close (sRGB, 0-255) to its colour just above."
+ },
+ {
+  "name": "stages.room._REVEAL_ACROSS",
+  "kind": "constant",
+  "value": 0.3,
+  "reason": "A reveal's surfaces stand across the wall: their normals within this of square to its face's (|cos| below it)."
+ },
+ {
+  "name": "stages.room._REVEAL_EDGE_PCT",
+  "kind": "constant",
+  "value": 95,
+  "reason": "Of the reveal's depths behind the face, this percentile is its far edge: the depth map rounds the edge off."
+ },
+ {
+  "name": "stages.room._ROOM_HEIGHT_M",
+  "kind": "constant",
+  "value": 2.4,
+  "reason": "Walls are drawn at least this tall, since photos rarely show the ceiling."
+ },
+ {
+  "name": "stages.room._SAME_LINE_DEG",
+  "kind": "constant",
+  "value": 5,
+  "reason": "Two walls this near parallel, each end of the shorter this close to the longer's line, are one wall (see `merge_walls`). Less than a chimney breast stands out (30 cm and more). Starting values."
+ },
+ {
+  "name": "stages.room._SAME_LINE_M",
+  "kind": "constant",
+  "value": 0.15,
+  "reason": "Two walls this near parallel, each end of the shorter this close to the longer's line, are one wall (see `merge_walls`). Less than a chimney breast stands out (30 cm and more). Starting values."
+ },
+ {
+  "name": "stages.room._SAME_SURFACE_SHARE",
+  "kind": "constant",
+  "value": 0.5,
+  "reason": "A region the photo shows as one unbroken surface with the wall is the wall, wherever the depth map puts it: near the photo's edge the depth bends a wall's own surface away behind its face (OfficeScan 005: 0.33 m behind; the LiDAR there sees no opening). Unbroken: joined to pixels on the wall's face (within `_ON_FACE_M`) through pixels whose colour changes less than the photo's median (`_SMOOTH_PCT`), for more than `_SAME_SURFACE_SHARE` of its own such pixels. What shows through an opening is bounded by the opening's outline: none of KitchenScan 008's or 006's was joined to its wall's face."
+ },
+ {
+  "name": "stages.room._SAMPLE",
+  "kind": "constant",
+  "value": 20000,
+  "reason": "Walls are found in a random sample of this many background points, not the whole point map: a wall covering 1% of the background still has about 200 points in the sample."
+ },
+ {
+  "name": "stages.room._SMOOTH_PCT",
+  "kind": "constant",
+  "value": 50,
+  "reason": "A region the photo shows as one unbroken surface with the wall is the wall, wherever the depth map puts it: near the photo's edge the depth bends a wall's own surface away behind its face (OfficeScan 005: 0.33 m behind; the LiDAR there sees no opening). Unbroken: joined to pixels on the wall's face (within `_ON_FACE_M`) through pixels whose colour changes less than the photo's median (`_SMOOTH_PCT`), for more than `_SAME_SURFACE_SHARE` of its own such pixels. What shows through an opening is bounded by the opening's outline: none of KitchenScan 008's or 006's was joined to its wall's face."
+ },
+ {
+  "name": "stages.room._SQUARE_UP_DEG",
+  "kind": "constant",
+  "value": 8,
+  "reason": "Walls within this angle of square to the largest wall are made exactly square."
+ },
+ {
+  "name": "stages.room._SURFACE_RUN_M",
+  "kind": "constant",
+  "value": 0.2,
+  "reason": "The wall's surface a baseboard stands on is measured in runs this long along the wall, from at least this many of the wall's own points up to twice the band's height."
+ },
+ {
+  "name": "stages.room._SURFACE_RUN_MIN_POINTS",
+  "kind": "constant",
+  "value": 20,
+  "reason": "The wall's surface a baseboard stands on is measured in runs this long along the wall, from at least this many of the wall's own points up to twice the band's height."
+ },
+ {
+  "name": "stages.room._TEXELS_PER_M",
+  "kind": "constant",
+  "value": 160,
+  "reason": "Photo textures: texels per meter, and the largest texture side."
+ },
+ {
+  "name": "stages.room._THICKNESS_M",
+  "kind": "constant",
+  "value": 0.05,
+  "reason": "A wall must hold at least this share of the background points and be this tall."
+ },
+ {
+  "name": "stages.room._TOP_MIN_DROP_M",
+  "kind": "constant",
+  "value": 0.05,
+  "reason": "A top lower than the flat one by less than this is flat: no curve to follow."
+ },
+ {
+  "name": "stages.room._TOP_MIN_POINTS",
+  "kind": "constant",
+  "value": 20,
+  "reason": "A strip's top is taken where at least this many of the wall's own points are seen above what shows through it."
+ },
+ {
+  "name": "stages.room._TOP_STRIPS",
+  "kind": "constant",
+  "value": 16,
+  "reason": "An opening's top is measured across its width in this many strips (4 cm each across a 0.6 m opening)."
+ },
+ {
+  "name": "stages.room._TRIALS",
+  "kind": "constant",
+  "value": 400,
+  "reason": "Lines tried per wall, each through two points drawn at random: the chance that no trial draws both points from a wall holding 10% of the points left is (1 - 0.1^2)^400, about 2%."
+ },
+ {
+  "name": "stages.segment.MIN_BOX_IOU",
+  "kind": "constant",
+  "value": 0.7,
+  "reason": "Below this agreement with the VLM's box, a box-prompted mask is retried with text."
+ },
+ {
+  "name": "stages.segment.MIN_FILL",
+  "kind": "constant",
+  "value": 0.5,
+  "reason": "An object's box should be mostly covered by its mask and the masks of things in front of it. Below half, more of the box is unexplained than explained: it holds something the masks have missed, several things listed as one or a mask that caught only a part. Chosen on three photos, where any value from 0.4 to 0.6 caught the same failures; to be checked again against more."
+ },
+ {
+  "name": "stages.segment.MIN_USABLE_BOX_IOU",
+  "kind": "constant",
+  "value": 0.15,
+  "reason": "Below this, even after the retries, the mask is not of the object at all: the garage's right slipper got scraps spread over the treadmill and the dryer (0.008), modelled as a 1 m blob in front of them. Of 226 masks in the early runs, the next lowest was 0.235."
+ },
+ {
+  "name": "stages.shell.CAMERA_HEIGHT_M",
+  "kind": "constant",
+  "value": [
+   1.0,
+   1.9
+  ],
+  "reason": "A scale is believed only if it puts a hand-held camera this high off the floor."
+ },
+ {
+  "name": "stages.shell.WALL_AGREE",
+  "kind": "constant",
+  "value": 1.1,
+  "reason": "A point within this ratio of the nearest wall face along its line of sight, either way, lies on that wall."
+ },
+ {
+  "name": "stages.shell.WHOLE_BUILT_INS",
+  "kind": "switch",
+  "value": false,
+  "reason": "A built-in's box covers all of it: the survey listed a tall cabinet's upper doors alone and folded the rest into the wall's entry (\"white wall with a tall cabinet\"), or boxed a tall cabinet's front and left its side panel to the wall, so the wall's mask took them and the shell built a wall on them. Asked of the survey alone (16 shots x 3 draws), the first wording fixed the doors split one above another but not the side panel or the unlisted tall unit, and once listed a tiled backsplash as a built-in; this one names the side and end panels, has a wall's description agree with the built-ins listed, gives a floor-to-ceiling unit a kind of its own (no standard top) and repeats that a wall finish is never a built-in. Off (`lab/without.py whole_built_ins`): the prompt as before."
+ },
+ {
+  "name": "stages.small.CROP_MAX_PX",
+  "kind": "constant",
+  "value": 1536,
+  "reason": "Large items that hold things on or in them. A crop is segmented at most this size along its longer side, which is what the segmenter takes in comfortably."
+ },
+ {
+  "name": "stages.small.SAME_THING",
+  "kind": "constant",
+  "value": 0.5,
+  "reason": "Two masks are the same thing if this share of the smaller lies in the larger."
+ },
+ {
+  "name": "stages.square.BACK_TO_WALL_M",
+  "kind": "constant",
+  "value": 0.15,
+  "reason": "A built-in's back is put against a wall whose face it stands within this of, before or behind."
+ },
+ {
+  "name": "stages.square.BUILT_IN_KEEP_M",
+  "kind": "constant",
+  "value": 0.01,
+  "reason": "A squared built-in is kept if its depth points lie no more than this further from its box, on median."
+ },
+ {
+  "name": "stages.square.BUILT_IN_WITHIN_DEG",
+  "kind": "constant",
+  "value": 30.0,
+  "reason": "How far off the room's grid a built-in may be turned onto it. Built-ins run along walls; the kitchen's back base cabinets fitted 28 deg off."
+ },
+ {
+  "name": "stages.square.CHAMFER_MAX_M",
+  "kind": "constant",
+  "value": 1.0,
+  "reason": "A wall cuts a corner (see `chamfered_corners`) where both walls' own points, those within `CHAMFER_ON_WALL_M` of them, stop between these distances short of it, and this many wall points stand in the gap."
+ },
+ {
+  "name": "stages.square.CHAMFER_MIN_M",
+  "kind": "constant",
+  "value": 0.15,
+  "reason": "A wall cuts a corner (see `chamfered_corners`) where both walls' own points, those within `CHAMFER_ON_WALL_M` of them, stop between these distances short of it, and this many wall points stand in the gap."
+ },
+ {
+  "name": "stages.square.CHAMFER_MIN_POINTS",
+  "kind": "constant",
+  "value": 200,
+  "reason": "A wall cuts a corner (see `chamfered_corners`) where both walls' own points, those within `CHAMFER_ON_WALL_M` of them, stop between these distances short of it, and this many wall points stand in the gap."
+ },
+ {
+  "name": "stages.square.CHAMFER_ON_WALL_M",
+  "kind": "constant",
+  "value": 0.08,
+  "reason": "A wall cuts a corner (see `chamfered_corners`) where both walls' own points, those within `CHAMFER_ON_WALL_M` of them, stop between these distances short of it, and this many wall points stand in the gap."
+ },
+ {
+  "name": "stages.square.CORNER_FIT_SHARE",
+  "kind": "constant",
+  "value": 0.3,
+  "reason": "A built-in's front, at the grid's heading, may run at 45 degrees at one end (a corner cabinet): over a stretch this long at least, and at most this long; kept where it fits the front's profile, the nearest points across each bin of its width, with no more than this share of a straight front's error, and the straight front is off by more than the noise."
+ },
+ {
+  "name": "stages.square.CORNER_MAX_M",
+  "kind": "constant",
+  "value": 0.9,
+  "reason": "A built-in's front, at the grid's heading, may run at 45 degrees at one end (a corner cabinet): over a stretch this long at least, and at most this long; kept where it fits the front's profile, the nearest points across each bin of its width, with no more than this share of a straight front's error, and the straight front is off by more than the noise."
+ },
+ {
+  "name": "stages.square.CORNER_MIN_M",
+  "kind": "constant",
+  "value": 0.15,
+  "reason": "A built-in's front, at the grid's heading, may run at 45 degrees at one end (a corner cabinet): over a stretch this long at least, and at most this long; kept where it fits the front's profile, the nearest points across each bin of its width, with no more than this share of a straight front's error, and the straight front is off by more than the noise."
+ },
+ {
+  "name": "stages.square.DIAGONAL_BACK_M",
+  "kind": "constant",
+  "value": 1.2,
+  "reason": "A corner that stands out reaches back to a wall parallel to its diagonal no further than this behind it."
+ },
+ {
+  "name": "stages.square.FRONT_WITHIN_M",
+  "kind": "constant",
+  "value": 0.1,
+  "reason": "Neighbours' fronts that differ by no more than this are lined up."
+ },
+ {
+  "name": "stages.square.GAP_WITHIN_M",
+  "kind": "constant",
+  "value": 0.15,
+  "reason": "A gap (or overlap) between neighbours' sides no wider than this is closed."
+ },
+ {
+  "name": "stages.square.ITEM_KEEP_FIT_DROP",
+  "kind": "constant",
+  "value": 0.03,
+  "reason": "A lined-up item is kept if it loses no more than this of its outline fit."
+ },
+ {
+  "name": "stages.square.ITEM_WITHIN_DEG",
+  "kind": "constant",
+  "value": 10.0,
+  "reason": "How far apart two neighbours' headings may be for one to be turned to the other's."
+ },
+ {
+  "name": "stages.square.NEAR_M",
+  "kind": "constant",
+  "value": 0.3,
+  "reason": "Items stand next to each other when their footprints come within this of each other, at the same level."
+ },
+ {
+  "name": "stages.square.SQUARE_SHARE",
+  "kind": "constant",
+  "value": 0.6,
+  "reason": "How box-shaped a model must be to be squared up with others: the agreement of its upright faces' directions, folded onto a quarter turn (1 for a box, 0 for a cylinder). Round things fell at 0.50 or under (stool 0.50, office chair 0.27, ottoman 0.03), boxy ones at 0.60 or over (fridge 0.81, washer 0.81, dryer 0.70, nightstands 0.66 and 0.90, cabinet 0.90)."
+ },
+ {
+  "name": "stages.square._FLAT_NOISE_M",
+  "kind": "constant",
+  "value": 0.03,
+  "reason": "A wall cuts a corner (see `chamfered_corners`) where both walls' own points, those within `CHAMFER_ON_WALL_M` of them, stop between these distances short of it, and this many wall points stand in the gap."
+ },
+ {
+  "name": "stages.square._PROFILE_BIN_M",
+  "kind": "constant",
+  "value": 0.03,
+  "reason": "A built-in's front, at the grid's heading, may run at 45 degrees at one end (a corner cabinet): over a stretch this long at least, and at most this long; kept where it fits the front's profile, the nearest points across each bin of its width, with no more than this share of a straight front's error, and the straight front is off by more than the noise."
+ },
+ {
+  "name": "stages.support.MAX_NUDGE_M",
+  "kind": "constant",
+  "value": 0.1,
+  "reason": "A resting object is moved at most this far, up or down and sideways, in meters. A larger gap means one of the two is badly placed, which nudging would only hide."
+ },
+ {
+  "name": "stages.support._BIN_M",
+  "kind": "constant",
+  "value": 0.01,
+  "reason": "The surface under an object is looked for within this distance of its middle, at least."
+ },
+ {
+  "name": "stages.support._LEVEL_DEG",
+  "kind": "constant",
+  "value": 25,
+  "reason": "Surfaces within this angle of level can be stood on."
+ },
+ {
+  "name": "stages.support._MIN_REACH_M",
+  "kind": "constant",
+  "value": 0.06,
+  "reason": "The surface under an object is looked for within this distance of its middle, at least."
+ },
+ {
+  "name": "stages.wallconfirm.ABOVE_FLOOR_M",
+  "kind": "constant",
+  "value": 0.15,
+  "reason": "The envelope: bearings this wide, each kept if it holds this many upright points, its deep layer measured from this percentile of their reach (the farthest few are noise past the wall), above this height (the floor's own edge)."
+ },
+ {
+  "name": "stages.wallconfirm.BIN_DEG",
+  "kind": "constant",
+  "value": 0.5,
+  "reason": "The envelope: bearings this wide, each kept if it holds this many upright points, its deep layer measured from this percentile of their reach (the farthest few are noise past the wall), above this height (the floor's own edge)."
+ },
+ {
+  "name": "stages.wallconfirm.DEEP_PERCENTILE",
+  "kind": "constant",
+  "value": 98,
+  "reason": "The envelope: bearings this wide, each kept if it holds this many upright points, its deep layer measured from this percentile of their reach (the farthest few are noise past the wall), above this height (the floor's own edge)."
+ },
+ {
+  "name": "stages.wallconfirm.LINE_TOL_M",
+  "kind": "constant",
+  "value": 0.06,
+  "reason": "A bearing's sample lies on a wall's line within this: the reference's 4 cm on a surface plus the bin's own width at a few metres."
+ },
+ {
+  "name": "stages.wallconfirm.MAX_WALLS",
+  "kind": "constant",
+  "value": 6,
+  "reason": "A wall is seen over at least this many bearings (2.5 degrees)."
+ },
+ {
+  "name": "stages.wallconfirm.MIN_BEARINGS",
+  "kind": "constant",
+  "value": 5,
+  "reason": "A wall is seen over at least this many bearings (2.5 degrees)."
+ },
+ {
+  "name": "stages.wallconfirm.MIN_BIN_POINTS",
+  "kind": "constant",
+  "value": 20,
+  "reason": "The envelope: bearings this wide, each kept if it holds this many upright points, its deep layer measured from this percentile of their reach (the farthest few are noise past the wall), above this height (the floor's own edge)."
+ },
+ {
+  "name": "stages.wallconfirm.MIN_SHARE",
+  "kind": "constant",
+  "value": 0.002,
+  "reason": "A piece smaller than this share of the photo is not asked about."
+ },
+ {
+  "name": "stages.wallconfirm.NOT_UPRIGHT_SHARE",
+  "kind": "constant",
+  "value": 0.5,
+  "reason": "A piece is not upright when more than this share of its pixels with a measured normal do not face sideways: the majority, with no finer number measured to prefer."
+ },
+ {
+  "name": "stages.wallconfirm.SPLIT_BY_DEPTH_WALL",
+  "kind": "switch",
+  "value": false,
+  "reason": "Pieces split by the depth wall each pixel lies on, so that one question is about one surface: on KitchenScan 010 a cabinet's side and the backsplash, on two depth walls, joined under the wall cabinets into one piece the VLM called wall; asked apart, the side was a cabinet. Off until judged in a round."
+ },
+ {
+  "name": "stages.wallconfirm.WALLS_UPRIGHT",
+  "kind": "switch",
+  "value": false,
+  "reason": "A wall stands upright, and the points say whether a surface does. On 42897863's input 340976.976 the camera looks 79 degrees down at a book on a level surface: the survey called that surface a wall, and depth's walls took it in too, since `on_walls` places pixels by plan position alone; asked \"the room's own wall, or a thing in front of one\" about a surface that is neither, qwen4 answered thing 7 times in 10 and wall 3, and that one answer moved the input's score by 12-30 cm between builds. On: a piece most of whose measured points do not face sideways (the test `envelope_samples` uses) is not asked about; where the survey called it wall it is taken out of the walls. Per piece, not per pixel, since a wall's normals are noisy at its edges. Off until judged in a round (`lab/with.py walls_upright`)."
+ },
+ {
+  "name": "stages.wallconfirm.WALL_CONFIRM",
+  "kind": "switch",
+  "value": true,
+  "reason": "Depth proposes the walls and the VLM confirms each piece where depth and the survey disagree. On since its milestone round was passed by eye: gate 1 36 -> 37 of 45, the pantry that had been built as wall right (wall IoU 0.46 -> 0.94), gates 1b-4 no worse."
+ },
+ {
+  "name": "stages.wallpoints.MAX_POINTS",
+  "kind": "constant",
+  "value": 3,
+  "reason": "At most this many point prompts per wall for SAM: enough to reach a wall broken up by the things in front of it, few enough that each can stand deep inside bare surface and apart from the others (below)."
+ },
+ {
+  "name": "stages.wallpoints._SIDEWAYS_DEG",
+  "kind": "constant",
+  "value": 70,
+  "reason": "A wall's surface faces within this of level (its normal this far from up, either way): a wall is plumb."
+ },
+ {
+  "name": "stages.world.BELOW_SEEN_M",
+  "kind": "constant",
+  "value": 0.5,
+  "reason": "No floor is placed where the photo shows none. The world's up still comes from a level surface the photo shows (or, with none, a level camera), but z = 0 is only the frame's origin, `BELOW_SEEN_M` under the lowest point the depth map measures, as walls are carried past the photo's side edges: nothing is built there and no rule reads it as the floor (`floor_unknown`). Before, the lowest level surface stood in for the floor and was lowered to the counter tops' standard height: 15 of 75 runs read (kitchen close-ups) had a floor so placed, and KitchenNew 009's sat on its backsplash."
+ },
+ {
+  "name": "stages.world.FLOOR_ON_ITS_PLANE",
+  "kind": "switch",
+  "value": false,
+  "reason": "A floor mask is the floor only if enough of its own points lie on the plane fitted to it and face its way. A floor the photo shows has 85-99% of its mask's points so on KitchenScan and KitchenNew; KitchenNew 009, its floor out of view, had a \"floor\" mask over the backsplash and counter's edge whose plane, 30 degrees off level, passed the tilt test with 0% of them on it, and put the camera 0.79 m off the floor (about 1.5 m really), so no wall was built."
+ },
+ {
+  "name": "stages.world.NO_FLOOR_OUT_OF_VIEW",
+  "kind": "switch",
+  "value": true,
+  "reason": "No floor is placed where the photo shows none. The world's up still comes from a level surface the photo shows (or, with none, a level camera), but z = 0 is only the frame's origin, `BELOW_SEEN_M` under the lowest point the depth map measures, as walls are carried past the photo's side edges: nothing is built there and no rule reads it as the floor (`floor_unknown`). Before, the lowest level surface stood in for the floor and was lowered to the counter tops' standard height: 15 of 75 runs read (kitchen close-ups) had a floor so placed, and KitchenNew 009's sat on its backsplash."
+ },
+ {
+  "name": "stages.world._FACING_DEG",
+  "kind": "constant",
+  "value": 20,
+  "reason": "A point is on the floor only if its own surface faces the way the floor does, within this angle. A plane can pass through many points it is not the surface of: KitchenScan 007, its floor out of view, had one slicing across the backsplash, the cabinet fronts and the oven door, 45 degrees off level, that more points lay within 3 cm of than of any level surface the built-ins' masks left."
+ },
+ {
+  "name": "stages.world._INLIER_M",
+  "kind": "constant",
+  "value": 0.03,
+  "reason": "Points within this distance of the fitted plane count as floor, in meters."
+ },
+ {
+  "name": "stages.world._MAX_TILT_DEG",
+  "kind": "constant",
+  "value": 50,
+  "reason": "Without a floor mask to start from, the floor is the plane, among the background points, that the most of them lie on, of those that face up within this angle of the camera's up and lie at least this far below it. The bedroom's mask was the rug in the next room, seen through a doorway, and a level camera, the old guess, put the floor 0.25 m too low and slid every floor-standing model back through the wall. A floor mask's plane tilted further than this from the camera's up is not the floor either: KitchenScan 011's mask was its tiled backsplash, a wall, which with the pose's up put the camera 0.25 m off the floor."
+ },
+ {
+  "name": "stages.world._MIN_DROP_M",
+  "kind": "constant",
+  "value": 0.3,
+  "reason": "Without a floor mask to start from, the floor is the plane, among the background points, that the most of them lie on, of those that face up within this angle of the camera's up and lie at least this far below it. The bedroom's mask was the rug in the next room, seen through a doorway, and a level camera, the old guess, put the floor 0.25 m too low and slid every floor-standing model back through the wall. A floor mask's plane tilted further than this from the camera's up is not the floor either: KitchenScan 011's mask was its tiled backsplash, a wall, which with the pose's up put the camera 0.25 m off the floor."
+ },
+ {
+  "name": "stages.world._MIN_FLOOR_POINTS",
+  "kind": "constant",
+  "value": 500,
+  "reason": "Points within this distance of the fitted plane count as floor, in meters."
+ },
+ {
+  "name": "stages.world._MIN_MEASURED_FLOOR",
+  "kind": "constant",
+  "value": 200,
+  "reason": "A depth sensor's floor points needed to set the floor's height from them (the LiDAR's map is 256 x 192)."
+ },
+ {
+  "name": "stages.world._SAMPLE",
+  "kind": "constant",
+  "value": 20000,
+  "reason": "Without a floor mask to start from, the floor is the plane, among the background points, that the most of them lie on, of those that face up within this angle of the camera's up and lie at least this far below it. The bedroom's mask was the rug in the next room, seen through a doorway, and a level camera, the old guess, put the floor 0.25 m too low and slid every floor-standing model back through the wall. A floor mask's plane tilted further than this from the camera's up is not the floor either: KitchenScan 011's mask was its tiled backsplash, a wall, which with the pose's up put the camera 0.25 m off the floor."
+ },
+ {
+  "name": "stages.world._TRIALS",
+  "kind": "constant",
+  "value": 600,
+  "reason": "Without a floor mask to start from, the floor is the plane, among the background points, that the most of them lie on, of those that face up within this angle of the camera's up and lie at least this far below it. The bedroom's mask was the rug in the next room, seen through a doorway, and a level camera, the old guess, put the floor 0.25 m too low and slid every floor-standing model back through the wall. A floor mask's plane tilted further than this from the camera's up is not the floor either: KitchenScan 011's mask was its tiled backsplash, a wall, which with the pose's up put the camera 0.25 m off the floor."
+ }
+]

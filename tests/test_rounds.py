@@ -5,7 +5,7 @@ import sys
 
 import pytest
 
-from aomma import background, rounds
+from aomma.ops import background, rounds
 
 # A plan whose steps are small Python commands: one makes two runs (and prints a stray line, as condition_copies does),
 # one works on each of them, one takes them all, one fails.
@@ -104,7 +104,8 @@ def test_runs_are_judged_only_after_a_switches_check_since_their_last_rebuild(tm
     labels = '\n[[step]]\nid = "labels"\ncommand = "uv run python lab/with.py wall_grow_near labels {runs:copy}"\n'
     relook = '\n[[step]]\nid = "relook"\ncommand = "aomma relook --off-wall-only {runs:copy}"\n'
     judge = '\n[[step]]\nid = "gate1"\ncommand = "aomma judge-shell {runs:copy}"\n'
-    for plan in (make + judge, make + labels + judge, make + labels + check + relook + judge):
+    score = '\n[[step]]\nid = "gate1"\ncommand = "aomma e2e-score {runs:copy} --into {out}/score"\n'
+    for plan in (make + judge, make + labels + judge, make + labels + check + relook + judge, make + labels + score):
         path.write_text(plan)
         with pytest.raises(SystemExit, match="'gate1' judges copy with no switches check"):
             rounds.load_plan(path)
@@ -337,6 +338,32 @@ def test_a_run_that_failed_a_step_is_left_out_of_the_steps_after_it(plan, tmp_pa
     assert state["outcome"] == "done, 1 failed"
 
 
+def test_a_run_that_failed_a_step_is_left_out_even_where_a_later_step_names_the_step_that_made_it(plan, tmp_path):
+    # Plans mostly name the step that made the runs (`{runs:import}`, `each = ["import"]`) after another built them.
+    (tmp_path / "plan.toml").write_text(PLAN_ONE_FAILS.replace('each = ["staged"]', 'each = ["make"]')
+                                        .replace("{runs:staged}", "{runs:make}"))
+    folder = rounds.prepare(plan.relative_to(tmp_path), pinned=False)
+    state = rounds.run(folder)
+    make, staged, then, judge = state["steps"]
+    assert make["runs"] == ["runs/a", "runs/b"]
+    assert [i["id"] for i in then["items"]] == ["runs/a"]
+    log = (folder / "logs" / "judge.log").read_text()
+    assert "['runs/a']" in log and "left out, failed earlier: runs/b" in log
+
+
+def test_a_failed_run_retried_and_now_built_is_handed_on_again(plan, tmp_path):
+    (tmp_path / "plan.toml").write_text(PLAN_ONE_FAILS.replace("{runs:staged}", "{runs:make}"))
+    folder = rounds.prepare(plan.relative_to(tmp_path), pinned=False)
+    rounds.run(folder)
+    # The build is fixed and the round taken up with its failed steps run again: b now builds, so it is judged.
+    state = json.loads((folder / rounds.STATE).read_text())
+    state["plan"]["step"][1]["command"] = "python -c 'pass' {run}"
+    state["steps"][3]["items"][0]["phase"] = "failed"
+    (folder / rounds.STATE).write_text(json.dumps(state))
+    rounds.run(folder, retry_failed=True)
+    assert "['runs/a', 'runs/b']" in (folder / "logs" / "judge.log").read_text().split("==")[-1]
+
+
 def test_a_step_cut_off_by_a_stop_is_waiting_again_when_the_round_is_taken_up(plan, tmp_path):
     folder = rounds.prepare(plan.relative_to(tmp_path), pinned=False)
     state = json.loads((folder / rounds.STATE).read_text())
@@ -401,3 +428,17 @@ def test_priority_is_zero_until_set(tmp_path):
     assert rounds.priority(tmp_path) == 0
     rounds.set_priority(tmp_path, 2)
     assert rounds.priority(tmp_path) == 2
+
+
+def test_a_round_counts_every_build_to_come_not_only_those_started():
+    plan = {"step": [{"id": "make"}, {"id": "build", "each": ["make"]}, {"id": "score"}]}
+    steps = [{"id": "make", "each": False, "runs": [], "items": [{"id": "", "phase": "live"}]},
+             {"id": "build", "each": True, "runs": [], "items": []},
+             {"id": "score", "each": False, "runs": [], "items": []}]
+    # The runs are not known until the step that makes them ends: a lower bound, one item for the build.
+    assert rounds.planned({"plan": plan, "steps": steps}) == (3, False)
+    steps[0].update(runs=["runs/a", "runs/b", "runs/c"], items=[{"id": "", "phase": "done"}])
+    assert rounds.planned({"plan": plan, "steps": steps}) == (5, True)
+    # Building, one run started of three: still three builds in all.
+    steps[1].update(runs=["runs/a", "runs/b", "runs/c"], items=[{"id": "runs/a", "phase": "live"}])
+    assert rounds.planned({"plan": plan, "steps": steps}) == (5, True)

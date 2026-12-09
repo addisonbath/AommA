@@ -3,15 +3,24 @@
 ComfyUI is the local model server for segmentation, depth and image-to-3D.
 A workflow is a dict of {node_id: {"class_type": ..., "inputs": {...}}}, where
 an input that comes from another node is written as [node_id, output_index].
+
+ComfyUI keeps every image uploaded to it and every file a job writes (on jai, 6,029 uploads and 39 GB of outputs by
+7 Dec, held-out scans' images among them), and its API has no way to delete them. Held-out data is never to be stored
+on jai, though its builds run on this Mac and send their pictures there. So a client keeps a list of the files it
+made on the server (its uploads, and every output its jobs list), in the run as `comfy_files.jsonl`, and `forget`
+asks the server to delete them through a small route added to it (`tools/comfy_forget`). `services.comfy_client` calls
+`forget` when the process ends; files are reused within a process (a run's picture is uploaded once for several
+jobs), never across processes, which upload again.
 """
 
 import json
 import time
+from datetime import datetime
 from pathlib import Path
 
 import httpx
 
-from aomma.jobqueue import JobQueue
+from aomma.ops.jobqueue import JobQueue
 
 # Every job is submitted under one client id, so `aomma jobs` can subscribe to
 # their progress events (ComfyUI sends those only to the submitting client).
@@ -39,6 +48,7 @@ class ComfyClient:
         queue: JobQueue | None = None,
         kind: str = "light",
         run: str = "",
+        files_log: Path | None = None,
     ):
         # The harness's one job queue, in which every job on this server waits its
         # turn as a `kind` of job ("light" or "3d") for run `run`. None: no waiting.
@@ -51,6 +61,13 @@ class ComfyClient:
         # How long the last job `run` waited for spent running on the server, in seconds.
         self.last_seconds: float | None = None
         self._http = httpx.Client(base_url=self.url, timeout=60)
+        # The files this client made on the server, to delete there when done (`forget`); kept in `files_log` too,
+        # so a process that dies before forgetting leaves a list `aomma comfy-forget` can sweep.
+        self.files_log = files_log
+        self._made: list[dict] = []
+        # Jobs submitted and not yet finished: their inputs must stay on the server until they have run.
+        self._in_flight = 0
+        self._warned = False
 
     def _request(self, method: str, path: str, safe_to_repeat: bool = True, **kwargs) -> httpx.Response:
         """Send a request, waiting out network drops instead of failing.
@@ -80,7 +97,35 @@ class ComfyClient:
         )
         response.raise_for_status()
         info = response.json()
+        self._note([{"type": "input", "filename": info["name"], "subfolder": info.get("subfolder", "")}])
         return f"{info['subfolder']}/{info['name']}" if info.get("subfolder") else info["name"]
+
+    def _note(self, files: list[dict]) -> None:
+        self._made += files
+        if self.files_log and files:
+            self.files_log.parent.mkdir(parents=True, exist_ok=True)
+            with self.files_log.open("a") as log:
+                for f in files:
+                    log.write(json.dumps({"server": self.url, "file": f}) + "\n")
+
+    def forget(self) -> int:
+        """Delete every file this client made on the server; how many were deleted. Left alone while one of its jobs
+        is still on the server (a process stopped mid-job), and a server without the route only warns: the list in
+        `files_log` stays, for `aomma comfy-forget`."""
+        if not self._made or self._in_flight:
+            return 0
+        removed = forget_files(self._request, self._made)
+        if removed is None:
+            if not self._warned:
+                print(f"{self.url}: has no /aomma/forget route (tools/comfy_forget); its files stay there", flush=True)
+                self._warned = True
+            return 0
+        if self.files_log:
+            with self.files_log.open("a") as log:
+                log.write(json.dumps({"server": self.url, "forgotten": len(self._made),
+                                      "at": f"{datetime.now():%Y-%m-%d %H:%M:%S}"}) + "\n")
+        self._made = []
+        return removed
 
     def free_memory_gb(self) -> float:
         """Free memory on the server's machine (on a Mac, also what the GPU can use)."""
@@ -112,6 +157,19 @@ class ComfyClient:
             return outputs
 
     def _run(self, workflow: dict, label: str) -> dict:
+        # Counted done only when the server is done with it (finished, failed, or stopped by us): a process interrupted
+        # while its job waits there leaves the count up, so `forget` keeps the job's inputs for it.
+        self._in_flight += 1
+        try:
+            outputs = self._run_once(workflow, label)
+        except ComfyError:
+            self._in_flight -= 1
+            raise
+        self._in_flight -= 1
+        self._note(output_files(outputs))
+        return outputs
+
+    def _run_once(self, workflow: dict, label: str) -> dict:
         prompt_id = self._active_job(label)
         if prompt_id:
             # A previous run of ours was interrupted while this job was on the
@@ -224,3 +282,40 @@ def read_job_labels(job_log: Path) -> dict[str, str]:
         return {}
     entries = (json.loads(line) for line in job_log.read_text().splitlines())
     return {entry["id"]: entry["label"] for entry in entries}
+
+
+def output_files(outputs: dict) -> list[dict]:
+    """Every file a finished job's outputs name, as {"type", "filename", "subfolder"}."""
+    found = []
+    for node in outputs.values():
+        for value in node.values() if isinstance(node, dict) else []:
+            for item in value if isinstance(value, list) else []:
+                if isinstance(item, dict) and "filename" in item:
+                    found.append({"type": item.get("type", "output"), "filename": item["filename"],
+                                  "subfolder": item.get("subfolder", "")})
+    return found
+
+
+def forget_files(request, files: list[dict]) -> int | None:
+    """Ask a server to delete `files`; how many it deleted, or None if it has no route for it."""
+    response = request("POST", "/aomma/forget", json={"files": files})
+    if response.status_code == 404:
+        return None
+    response.raise_for_status()
+    return int(response.json()["removed"])
+
+
+def forget_logged(files_log: Path) -> dict[str, int]:
+    """Delete every file a run's `comfy_files.jsonl` lists, server by server (deleting one already gone is no error);
+    per server, how many were deleted, or -1 where the server has no route for it."""
+    by_server: dict[str, list[dict]] = {}
+    for line in files_log.read_text().splitlines():
+        entry = json.loads(line) if line.strip() else {}
+        if "file" in entry:
+            by_server.setdefault(entry["server"], []).append(entry["file"])
+    done = {}
+    for server, files in by_server.items():
+        with httpx.Client(base_url=server, timeout=60) as http:
+            removed = forget_files(http.request, files)
+        done[server] = -1 if removed is None else removed
+    return done

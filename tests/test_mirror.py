@@ -4,13 +4,17 @@ import time
 
 import pytest
 
-from aomma import mirror, remote, rounds
+from aomma.data import arkitscenes
+
+from aomma.ops import mirror, remote, rounds
 
 
 @pytest.fixture
 def runs(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(rounds, "held_out_scans", lambda: {"Scan-DiningScan-17": "DiningScan"})
+    # A held-out ARKitScenes venue: visit 900001, video 90000001.
+    monkeypatch.setattr(arkitscenes, "held_out_names", lambda splits=None: {"900001", "90000001"})
     (tmp_path / "runs").mkdir()
     return tmp_path / "runs"
 
@@ -36,8 +40,13 @@ def test_leaves_out_unsettled_old_and_held_out_runs(runs):
     _run(runs, "old", 20 * 86400)
     _run(runs, "20261201-DiningScan-001", 3600)
     _run(runs, "from-held-out", 3600, scan="scans/Scan-DiningScan-17")
+    _run(runs, "20261207-090000-arkitscenes-90000001-123.456-depth", 3600)
+    _run(runs, "renamed-val-run", 3600, scan="datasets/arkitscenes/data/raw/Validation/90000002")
+    _run(runs, "20261207-090000-arkitscenes-44796358-123.456-depth", 3600,
+         scan="datasets/arkitscenes/data/raw/Training/44796358")
     (runs / "archive").mkdir()
-    assert mirror.to_send(14, {}) == []
+    assert mirror.to_send(14, {}) == [("runs/20261207-090000-arkitscenes-44796358-123.456-depth",
+                                       pytest.approx(time.time() - 3600, abs=5))]
 
 
 def test_leaves_out_runs_sent_since_they_changed(runs):

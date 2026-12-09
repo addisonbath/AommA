@@ -1,7 +1,7 @@
 """Missed listings: a panoptic segmenter's flags, each looked at again by the VLM.
 
 Runs after the small items and the labels (`aomma relook`), on the run itself. Mask2Former segments the photo
-(`aomma.panoptic`, in its own pinned environment). Each segment of `MIN_SHARE` of the photo or more, half or more of
+(`aomma.backends.panoptic`, in its own pinned environment). Each segment of `MIN_SHARE` of the photo or more, half or more of
 it unknown before growth (`unclaimed`), is flagged; the segmenter's class is never read. Each flag is
 shown to the VLM as a close-up of the photo, the segment outlined and the rest dimmed, with what is already listed
 there named: is there a thing inside the outline that is not listed yet, and what role and kind does it have (the
@@ -33,11 +33,11 @@ import numpy as np
 from PIL import Image, ImageDraw
 from scipy.ndimage import binary_dilation, distance_transform_edt, label as connected
 
-from aomma.labels import SETTLED_GROWN, label_run
+from aomma.stages.labels import SETTLED_GROWN, label_run
 from aomma.layout import SceneLayout
 from aomma.stages.proxy import Proxy
 from aomma.stages.room import sight_face
-from aomma.ledger import Ledger
+from aomma.vlm.ledger import Ledger
 from aomma.stages.image import full_photo, to_jpeg
 from aomma.stages.inventory import Inventory, InventoryObject
 from aomma.stages.large import KINDS as LARGE_KINDS
@@ -64,8 +64,9 @@ EDGE_PX = 4
 # What a wall's own surface changes between neighbouring pixels at most (this percentile of the neighbour gaps where
 # its pixels stand on the wall built for them): a jump past it, per pixel apart, is a step.
 SMOOTH_PERCENTILE = 99
+# Off-wall flags are numbered from here, clear of the panoptic segmenter's own segment numbers.
 OFF_WALL_BASE = 10000
-OUTLINE = (255, 0, 255)
+OUTLINE = (255, 0, 255)  # magenta, the colour the prompt names; rare enough in rooms to stand out
 DIM = 0.6  # what lies outside the outline, dimmed to this, still seen as the setting
 
 PANOPTIC_ENV = ["uv", "run", "--no-project", "--with", "torch==2.15.0", "--with", "transformers==5.24.0",
@@ -133,10 +134,10 @@ SCHEMA = {
 
 
 def predict(runs: list[Path]) -> None:
-    """Mask2Former's segments for each run that has none yet (`aomma.panoptic`, in its pinned environment)."""
+    """Mask2Former's segments for each run that has none yet (`aomma.backends.panoptic`, in its pinned environment)."""
     todo = [run for run in runs if not (run / "panoptic.npz").exists()]
     if todo:
-        subprocess.run([*PANOPTIC_ENV, str(Path(__file__).parent.parent / "panoptic.py"), *map(str, todo)], check=True)
+        subprocess.run([*PANOPTIC_ENV, str(Path(__file__).parents[1] / "backends" / "panoptic.py"), *map(str, todo)], check=True)
 
 
 def flags(run_dir: Path) -> list[dict]:

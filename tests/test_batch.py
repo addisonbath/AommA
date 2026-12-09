@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 
-from aomma.batch import BatchProgress, live_batches
+from aomma.ops.batch import BatchProgress, live_batches
 
 
 def test_live_batches_lists_unfinished_work_of_running_batches(tmp_path):

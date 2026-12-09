@@ -1,7 +1,7 @@
 import numpy as np
 
-from aomma.judgeshell import run_on_grid
-from aomma.refshell import APPLIANCE, FIXTURE, deepest_layer, fit_surface, fixtures
+from aomma.judges.judgeshell import run_on_grid
+from aomma.references.refshell import APPLIANCE, FIXTURE, deepest_layer, fit_surface, fixtures
 
 
 def test_the_wall_is_the_deepest_layer_not_the_furniture_in_front_or_a_surface_seen_edge_on():
@@ -48,7 +48,7 @@ def test_the_run_is_read_at_the_lidar_size_by_the_label_most_common_in_each_bloc
 
 
 def test_gate_one_passes_a_run_on_every_bar_it_can_judge_and_names_what_failed():
-    from aomma.judgeshell import verdict
+    from aomma.judges.judgeshell import verdict
 
     def run(wall, ceiling_false, things_of, floor_false=0.0):
         return {"iou": {"floor": {"iou": 0.97, "reference": 5000, "false": floor_false},
@@ -63,7 +63,7 @@ def test_gate_one_passes_a_run_on_every_bar_it_can_judge_and_names_what_failed()
 
 
 def test_gate_one_fails_floor_where_no_floor_is_in_view():
-    from aomma.judgeshell import verdict
+    from aomma.judges.judgeshell import verdict
 
     # KitchenScan 011: no floor in the reference, 0.59% of the scored pixels labelled floor (on the backsplash).
     r = {"iou": {"floor": {"iou": 0.0, "reference": 0, "run": 210, "false": 0.0059}, "wall": {"iou": 0.94, "reference": 6937}},
@@ -74,7 +74,7 @@ def test_gate_one_fails_floor_where_no_floor_is_in_view():
 
 
 def test_gate_two_judges_furniture_lone_storage_and_appliances_but_not_cabinet_runs():
-    from aomma.refthings import things
+    from aomma.references.refthings import things
 
     room = {"objects": [
         _box("storage", 0.0, 0.0), _box("storage", 0.62, 0.0),  # a run of cabinets: the shell's
@@ -90,8 +90,8 @@ def test_gate_two_judges_furniture_lone_storage_and_appliances_but_not_cabinet_r
 def test_small_reference_box_holds_the_points_it_was_made_from():
     import numpy as np
 
-    from aomma.judgesmall import _inside
-    from aomma.refitems import box
+    from aomma.judges.judgesmall import _inside
+    from aomma.references.refitems import box
 
     rng = np.random.default_rng(0)
     turn = np.radians(30)
@@ -104,7 +104,7 @@ def test_small_reference_box_holds_the_points_it_was_made_from():
 
 
 def test_gate3_verdict_counts_a_large_holder_as_listed():
-    from aomma.judgesmall import verdict
+    from aomma.judges.judgesmall import verdict
 
     ref = lambda item, share, large, pixels=50: {"item": item, "share": share, "large_item": "bed" if large else None,
                                                  "large_share": large, "pixels": pixels}
@@ -117,7 +117,7 @@ def test_gate3_verdict_counts_a_large_holder_as_listed():
 def test_world_box_turns_a_run_box_into_the_scan_world():
     import numpy as np
 
-    from aomma.judgeboxes import world_box
+    from aomma.judges.judgeboxes import world_box
 
     # Run world Z up -> scan world +y up: (x, y, z) -> (x, z, -y), then moved by (1, 0, 2).
     to_world = np.eye(4)
@@ -132,7 +132,7 @@ def test_world_box_turns_a_run_box_into_the_scan_world():
 
 
 def test_gate4_verdict_judges_large_items_and_heading_only_where_oblong():
-    from aomma.judgeboxes import verdict
+    from aomma.judges.judgeboxes import verdict
 
     row = lambda **k: {"class": "large", "centre_m": 0.1, "plan_m": 0.1, "height_m": 0.0, "size_ratio": [1.0, 1.0, 1.0],
                        "heading_deg": 5.0, "oblong": True} | k
@@ -142,7 +142,7 @@ def test_gate4_verdict_judges_large_items_and_heading_only_where_oblong():
 
 
 def test_gate5_model_fails_by_gate4_bars():
-    from aomma.judgemodels import _fails
+    from aomma.judges.judgemodels import _fails
 
     item = {"size": [1.0, 0.8, 0.5]}
     good = {"plan_m": 0.1, "height_m": 0.05, "size_ratio": [1.0, 1.1, 0.9], "heading_deg": 5.0}

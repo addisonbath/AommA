@@ -19,6 +19,8 @@ from scipy.ndimage import distance_transform_edt
 
 from aomma.stages.world import facing, surface_normals
 
+# At most this many point prompts per wall for SAM: enough to reach a wall broken up by the things in front of it,
+# few enough that each can stand deep inside bare surface and apart from the others (below).
 MAX_POINTS = 3
 # A point stands at least this share of the photo's width inside its region, off the edges of the boxes around it...
 EDGE_SHARE = 20 / 1024

@@ -6,13 +6,13 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from aomma import scancheck
-from aomma.capture import Scan, import_capture, inputs, move_references, reference_dir
+from aomma.data import scancheck
+from aomma.data.capture import Scan, contents, import_capture, inputs, move_references, reference_dir
+from aomma.pipeline.runfiles import save_points
+from aomma.stages.image import load_working_image
 
 # The rules themselves, kept before `board_checked` swaps them out.
 MARKER_SCALE = scancheck.marker_scale
-from aomma.cli import _save_points
-from aomma.stages.image import load_working_image
 
 # A camera 1.5 m above the floor at the world origin, turned 90 degrees about up so that its -z (ARKit's view) is world +x.
 # Column-major, as ARKit writes it: one row here per column.
@@ -95,6 +95,28 @@ def test_seed_offset_noted_only_when_given(tmp_path):
     assert json.loads((moved / "run.json").read_text())["seed_offset"] == 100
 
 
+def test_import_under_a_condition_names_it_and_gives_the_run_what_it_allows(tmp_path):
+    [photo] = import_capture(scan(tmp_path), tmp_path / "runs", tmp_path / "refs")
+    [depth] = import_capture(scan(tmp_path / "again"), tmp_path / "runs-depth", tmp_path / "refs", condition="depth")
+    assert depth.name.endswith("-Office-000-desk_corner-depth") and photo.name.endswith("-desk_corner")
+    assert json.loads((depth / "run.json").read_text())["condition"] == "depth"
+    assert set(inputs(depth)) == {"depth", "conf", "camera_to_world", "intrinsics"}
+    # A photo run is given gravity only: the world's up in the camera's axes, the same up the pose holds.
+    given = inputs(photo)
+    assert set(given) == {"up"}
+    assert np.allclose(given["up"], np.linalg.inv(inputs(depth)["camera_to_world"])[:3, 1])
+    with pytest.raises(SystemExit):
+        import_capture(scan(tmp_path / "third"), tmp_path / "runs-x", tmp_path / "refs", condition="lidar")
+
+
+def test_a_shot_whose_pose_failed_gets_a_photo_run_but_no_run_that_would_hand_it_the_pose(tmp_path):
+    check = tmp_path / "refs" / "Scan-Office-123" / "pose_check.json"
+    check.parent.mkdir(parents=True)
+    check.write_text(json.dumps({"shots": {"000": {"verdict": {"ok": False, "why": "off by 7 cm"}}}}))
+    assert len(import_capture(scan(tmp_path), tmp_path / "runs", tmp_path / "refs")) == 1
+    assert import_capture(scan(tmp_path / "again"), tmp_path / "runs-depth", tmp_path / "refs", condition="depth") == []
+
+
 def test_photo_focal_length_gives_the_shots_field_of_view(tmp_path):
     [run_dir] = import_capture(scan(tmp_path), tmp_path / "runs", tmp_path / "refs")
     ref = json.loads((reference_dir(run_dir, tmp_path / "refs") / "reference.json").read_text())
@@ -122,10 +144,10 @@ def test_a_reference_shot_gets_no_run_but_keeps_its_reference(tmp_path):
     assert ref["role"] == "reference"
 
 
-def test_a_photo_run_is_given_no_capture_data_and_a_depth_run_only_its_shots(tmp_path):
+def test_a_photo_run_is_given_only_gravity_and_a_depth_run_only_its_shots(tmp_path):
     folder = scan(tmp_path, ("input", "input"))
     run_dir = import_capture(folder, tmp_path / "runs", tmp_path / "refs")[1]
-    assert inputs(run_dir) == {}
+    assert set(inputs(run_dir)) == {"up"}
     manifest = json.loads((run_dir / "run.json").read_text())
     (run_dir / "run.json").write_text(json.dumps(manifest | {"condition": "depth"}))
     given = inputs(run_dir)
@@ -146,13 +168,13 @@ def test_a_depth_run_has_its_points_fitted_to_the_lidar_and_says_so(tmp_path):
     moge = np.zeros((HEIGHT, WIDTH, 3), np.float32)
     moge[..., 2] = -np.linspace(1.5, 2.5, HEIGHT)[:, None]  # MoGe's, too near and tilted
 
-    _save_points(run_dir, moge)  # a photo run: MoGe's as they are
+    save_points(run_dir, moge)  # a photo run: MoGe's as they are
     assert np.array_equal(np.load(run_dir / "points.npy"), moge)
     assert json.loads((run_dir / "provenance.json").read_text())["points.npy"]["made_by"] == "moge"
 
     manifest = json.loads((run_dir / "run.json").read_text())
     (run_dir / "run.json").write_text(json.dumps(manifest | {"condition": "depth"}))
-    _save_points(run_dir, moge)
+    save_points(run_dir, moge)
     assert np.allclose(np.load(run_dir / "points.npy")[..., 2], -2.5, atol=0.01)
     assert np.array_equal(np.load(run_dir / "points_moge.npy"), moge)
     made = json.loads((run_dir / "provenance.json").read_text())
@@ -235,7 +257,9 @@ def test_a_failed_scan_is_used_only_when_the_user_said_so_and_says_it_failed(tmp
 def test_an_input_shot_showing_the_board_gets_no_run(tmp_path, monkeypatch):
     folder = scan(tmp_path, ("input", "input"))
     monkeypatch.setattr(scancheck, "board", lambda marker: object())
-    monkeypatch.setattr(scancheck, "find_board", lambda s, view, charuco: {"corners": 20, "distance_m": 1.0, "lidar_over_board": None} if view.name == "001" else None)
+    monkeypatch.setattr(scancheck, "find_board", lambda s, view, charuco, distortion=None: {"corners": 20, "distance_m": 1.0, "lidar_over_board": None} if view.name == "001" else None)
+    monkeypatch.setattr(scancheck, "board_points", lambda view, charuco: None)
+    monkeypatch.setattr(scancheck, "markers_seen", lambda view, charuco: 17 if view.name == "001" else 0)
     (folder / "capture.json").write_text(json.dumps({"marker": MARKER}))
     runs = import_capture(folder, tmp_path / "runs", tmp_path / "refs")
     assert [json.loads((r / "run.json").read_text())["shot"] for r in runs] == ["000"]
@@ -255,22 +279,74 @@ def test_a_scan_projects_its_lidar_into_the_world_and_back(tmp_path):
     assert np.allclose(projected[:, 0], (pixels[:, 1] + 0.5) * WIDTH / 6)
 
 
-def test_roomplans_furniture_is_given_only_to_depth_objects(tmp_path):
-    folder = scan(tmp_path, ("input",))
-    rooms = json.loads((folder / "rooms.json").read_text())
-    rooms[0]["objects"] = [element(kind, np.eye(4), [1.0, 1.0, 1.0]) for kind in ("bed", "storage")]
-    (folder / "rooms.json").write_text(json.dumps(rooms))
+def _make_chapter2(folder, version="0.7", pose_source="anchor"):
+    """Turn a made-up scan into one chapter 2 can read: a manifest, a keyframe with depth, final poses, a mesh."""
+    (folder / "manifest.json").write_text(json.dumps({"contractVersion": version, "producer": {"platform": "iOS"}}))
+    shots = json.loads((folder / "shots" / "shots.json").read_text())
+    for shot in shots:
+        shot["poseSource"] = pose_source
+    (folder / "shots" / "shots.json").write_text(json.dumps(shots))
+    (folder / "frames").mkdir()
+    frame = {k: shots[0][k] for k in ("transform", "intrinsics", "imageSize", "depthSize", "timestamp")}
+    (folder / "frames" / "frames.json").write_text(json.dumps([frame | {"name": "000000", "poseSource": pose_source}]))
+    # Two walls of triangles where the shots' LiDAR lands (2 m and 3 m ahead), dense enough for the scan check.
+    ys, zs = np.meshgrid(np.arange(0, 3.01, 0.1), np.arange(-1.5, 1.51, 0.1), indexing="ij")
+    points, faces = [], []
+    for x in (2.0, 3.0):
+        base = len(points)
+        points += [(x, y, z) for y, z in zip(ys.ravel(), zs.ravel())]
+        rows, cols = ys.shape
+        for r in range(rows - 1):
+            for c in range(cols - 1):
+                i = base + r * cols + c
+                faces += [(i, i + 1, i + cols + 1), (i, i + cols + 1, i + cols)]
+    fmt = lambda values: ", ".join(map(str, values))
+    (folder / "mesh.usda").write_text(
+        '#usda 1.0\n(\n    upAxis = "Y"\n)\ndef Xform "Mesh"\n{\n    def Mesh "Chunk_0"\n    {\n'
+        f"        int[] faceVertexCounts = [{fmt([3] * len(faces))}]\n"
+        f"        int[] faceVertexIndices = [{fmt(i for f in faces for i in f)}]\n"
+        f"        point3f[] points = [{fmt(f'({x}, {y:.2f}, {z:.2f})' for x, y, z in points)}]\n"
+        f'        int[] primvars:aomma:classification = [{fmt([1] * len(faces))}] (\n            interpolation = "uniform"\n        )\n'
+        f'        float[] primvars:aomma:coverage = [{fmt([0.5] * len(faces))}] (\n            interpolation = "uniform"\n        )\n'
+        "    }\n}\n")
+    return folder
+
+
+def test_a_scan_is_judged_by_what_it_holds_and_the_mesh_reads_whole(tmp_path):
+    folder = _make_chapter2(scan(tmp_path, ("input", "reference")))
+    held = contents(Scan(folder))
+    assert held.ok and (held.input_shots, held.reference_shots, held.keyframes_with_depth) == (1, 1, 1)
+    mesh = Scan(folder).surface
+    assert held.mesh_faces == len(mesh.faces) == 2 * 2 * 30 * 30
+    assert mesh.faces.max() == len(mesh.vertices) - 1
+    assert set(mesh.classification.tolist()) == {1} and np.allclose(mesh.coverage, 0.5)
+    old = _make_chapter2(scan(tmp_path / "old", ("input", "reference")), version="0.6", pose_source="capture")
+    assert contents(Scan(old)).missing == ["poses in the final world map"]
+
+
+def test_the_mesh_is_given_only_to_its_conditions_and_only_from_a_scan_that_holds_final_poses(tmp_path):
+    folder = _make_chapter2(scan(tmp_path, ("input", "reference")))
     [run_dir] = import_capture(folder, tmp_path / "runs", tmp_path / "refs")
     manifest = json.loads((run_dir / "run.json").read_text())
-    (run_dir / "run.json").write_text(json.dumps(manifest | {"condition": "depth+roomplan"}))
+    (run_dir / "run.json").write_text(json.dumps(manifest | {"condition": "depth+mesh"}))
     given = inputs(run_dir)
-    assert "roomplan_objects" not in given and [next(iter(o["category"])) for o in given["roomplan"]["objects"]] == ["storage"]
-    (run_dir / "run.json").write_text(json.dumps(manifest | {"condition": "depth+objects"}))
-    given = inputs(run_dir)
-    assert [next(iter(o["category"])) for o in given["roomplan_objects"]] == ["bed"]
-    assert [next(iter(o["category"])) for o in given["roomplan"]["objects"]] == ["storage"]
-    # `depth+walls`: the room's walls and floor, none of its boxes.
-    (run_dir / "run.json").write_text(json.dumps(manifest | {"condition": "depth+walls"}))
-    given = inputs(run_dir)
-    assert "roomplan_objects" not in given and given["roomplan"]["objects"] == []
-    assert given["roomplan"]["walls"] == rooms[0]["walls"]
+    assert set(given) == {"depth", "conf", "camera_to_world", "intrinsics", "mesh"}
+    assert len(given["mesh"].faces) == 3600
+    shots = json.loads((folder / "shots" / "shots.json").read_text())
+    (folder / "shots" / "shots.json").write_text(json.dumps([s | {"poseSource": "capture"} for s in shots]))
+    with pytest.raises(SystemExit, match="final world map"):
+        inputs(run_dir)
+    (run_dir / "run.json").write_text(json.dumps(manifest | {"condition": "depth"}))
+    assert "mesh" not in inputs(run_dir)
+
+
+def test_a_photo_run_takes_its_up_from_gravity_only_when_switched_on(tmp_path, monkeypatch):
+    from aomma.pipeline import shell
+
+    [photo] = import_capture(scan(tmp_path), tmp_path / "runs", tmp_path / "refs")
+    points = np.zeros((4, 4, 3))
+    floor = np.zeros((4, 4), bool)
+    assert shell.known_floor(photo, floor, points) == {}
+    monkeypatch.setattr(shell, "PHOTO_GRAVITY", True)
+    known = shell.known_floor(photo, floor, points)
+    assert set(known) == {"up"} and np.allclose(known["up"], inputs(photo)["up"])

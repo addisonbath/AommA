@@ -1,0 +1,32 @@
+{
+ "accept_source": "arkitscenes",
+ "accept_on": [
+  "lidar.capped_seen_cm",
+  "laser.capped_seen_cm"
+ ],
+ "floors_cm": {
+  "lidar.capped_seen_cm": 1.36,
+  "laser.capped_seen_cm": 1.36
+ },
+ "ours_gate_from": 3,
+ "ours_spread_cm": {
+  "lidar.capped_cm": null,
+  "lidar.capped_seen_cm": null
+ },
+ "reasons": {
+  "accept_source": "Acceptance runs on ARKitScenes' venues; our scans are reported beside them (specs/loop-protocol.md, \"Splits, and who sees what\").",
+  "accept_on": "Decided (the user, 5 Dec; replaces 4 Dec's whole-view capped_cm): the seen variant against both references on the high-resolution set's views. Every run is built from one shot, and the whole view counts a pixel the input never saw at the full cap when left empty, so it rewards guessing at unseen surfaces and penalises the never-bent rule against them: at the measured defaults (no floor out of view) photo's whole-view capped_cm rose 1.0-1.5 cm and coverage fell 0.56 -> 0.39, with the seen variant unmoved on depth (lab/20261205-e2e-dev-ladder-affected). The whole view stays a guard through the no-loss check on every score of the accepting source, so a change cannot gain on seen pixels by building less of the room. The LiDAR keeps acceptance comparable with our own device, which has no laser; the laser keeps the loop from fitting the LiDAR's own errors (specs/score.md, \"Filtered moments\"). Cost: the seen variant is unscored on 2-3 of 18 dev venues and its noise-pair MDE is 0.33-0.34 cm against 0.01 cm for the whole view (lab/20261204-e2e-dev-photo-noise).",
+  "floors_cm": "The smallest gain val can confirm for a typical change: 1.68 (one-sided 80%, power 80%) times the venue-to-venue spread of real changes' effects on dev, 4.5 cm seen (qwen4 against qwen3.8 on photo; the lower of the two measured, the input ladder's being up to 10 cm, which would give 3.0 cm), over the square root of val's venues with a seen score, 31 on both lidar and laser in val's baseline (lab/20261207-val-noise-baseline, score-d1.txt): 1.68 x 4.5 / sqrt(31) = 1.36 cm. Above val's run-to-run MDE, the lower bound (0.01 cm on depth, lidar and laser; no flip landed in that pair). Decided 7 Dec (the user), in place of a floor measured by eye at candidate deltas: a usable perception threshold needs 100+ comparisons, the user cannot judge depth below about 5 cm on one twin, and that is per twin, not on the mean. The audit judges visibility on real changes and says when a perception session is needed. Value agreed by the user 8 Dec. Recomputed, as a measure change, if val grows.",
+  "ours_gate_from": "A gate on one room is chapter 1's fitting again; three or more rooms gate.",
+  "ours_spread_cm": "Not set: our rooms' own run-to-run spread, measured once there are three dev rooms of our own.",
+  "val_noise_cm": "Val's run-to-run noise per condition on the stop rule's score: how far val may fall over a block before the stop rule counts it as worse. Depth 0.15 cm (the user, 8 Dec, accepting qwen4's flips for now): the measured pair (lab/20261207-val-noise-baseline) gave an MDE of 0.01 cm but no flip landed in it, so it is a lower bound only. qwen4 flips a whole answer in about 1% of inputs between builds even alone on jai (2 of 74 paired dev inputs, 0 of 105 val), so two val passes differ by about one flip; one flip (6-12 cm on one input) moves a 35-venue mean by 0.06-0.11 cm, since a venue averages its 3 inputs' views. 0.15 covers one flip at its largest or two typical ones of one sign; at 0.01 a single flip in a block that accepted nothing would stop the loop. Nothing in the build catches a flip (the box checks catch format slips; the one-asker lock, flips from a second request). Revisit with majority-of-3 on decisive asks, the user's decision outside the loop, if an audit shows a move the change cannot explain, a block end re-measures, or the visibility check fires. Photo: not measured on val; set before photo confirms.",
+  "smallest_loss_cm": "The smallest sure loss a guard refuses, on every guarded score and both conditions. 0.15 cm (the user, 8 Dec, before any real proposal was judged): val_noise_cm on depth, the smallest fall the block's end counts as real; a loss under it could be confirmed nowhere later in the protocol, so refusing it on dev enforces what nothing else can see. With VLM flips left out of dev's verdict what remains is the change's own effect, and without a size a change gaining past the 1.36 cm floor could be refused for a sure 0.02 cm loss on the whole view; a wrong refusal costs a 4.5 h attempt and one of a proposal's two. Three changes a block can pile up at most about 0.45 cm, which the block's end guards against block start and loop start. A sure loss under it is printed with the verdict. Known weaknesses: it borrows a number set as val's noise on a 35-venue mean, it applies depth's number to photo (whose val noise is not set), and it is one number on whole-view (about 40 cm) and seen (13-17 cm) scores alike. Set aside: no size (a strict guard, with wrong refusals), and a margin as a share of the comparison's MDE (a looser error rate, set after reading the dry run).",
+  "block_days": "One block a week at most (the user, 8 Dec, after the dry run's pass time): a dev attempt took 4 h 38 min for both conditions (lab/20261208-loop-dry-run-noop-dev-1) and a val confirm is about as long, so a proposal costs up to about 14 h (two dev attempts and val) and a block of three about 50 h of machine time with its end round. A week leaves the machines room for other work, keeps the audits and the weekly digest readable, and bounds how many tries the loop makes before val's checks. Rounds still run one at a time. Revisit after block 1."
+ },
+ "val_noise_cm": {
+  "depth": 0.15,
+  "photo": null
+ },
+ "smallest_loss_cm": 0.15,
+ "block_days": 7
+}
