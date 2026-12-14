@@ -450,3 +450,19 @@ def test_apples_files_are_fetched_when_missing_and_checked(tmp_path, monkeypatch
     assert not path.exists()
     other = tmp_path / "splits.json"  # not one of Apple's files: left to its reader
     assert arkitscenes.apple_file(other) == other and not other.exists()
+
+
+def test_a_frame_passes_the_pose_audit_only_where_its_lidar_agrees_with_apples_laser(tmp_path):
+    folder = _recording(tmp_path)
+    (folder / "highres_depth").mkdir()
+    laser = folder / "highres_depth" / "123_10.000.png"
+    rec = arkitscenes.Recording(folder, roles={"10.000": "input"})
+    [shot] = rec.shots
+    Image.fromarray(np.full((96, 128), 2030, np.uint16)).save(laser)  # 3 cm off the LiDAR's 2 m
+    verdict = arkitscenes.write_audit(rec, [shot], tmp_path / "audit.json")
+    assert verdict["passed"] and verdict["worst_frame_cm"] == pytest.approx(3.0, abs=0.01)
+    Image.fromarray(np.full((96, 128), 2080, np.uint16)).save(laser)  # 8 cm off: past the limit
+    assert not arkitscenes.write_audit(rec, [shot], tmp_path / "audit.json")["passed"]
+    assert not json.loads((tmp_path / "audit.json").read_text())["123"]["passed"]  # the newer verdict replaces it
+    laser.unlink()
+    assert arkitscenes.audit_poses(rec, [shot])["unjudged"] == 1 and not arkitscenes.audit_poses(rec, [shot])["passed"]

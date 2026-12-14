@@ -1,5 +1,5 @@
-"""`aomma judge-scene`: a scan's scene (`aomma scene`) against the reference items (gate 4, several shots;
-archive/photo/PLAN-multi-shot.md step 4).
+"""`aomma judge-scene`: a scan's scene (`aomma scene`) against the reference items (gate 4, over several
+shots).
 
 **Matching** is gate 4's own, made in each input shot (`judgeboxes.judge` on its run, nothing written to the run). A
 reference item matched there to a run item follows that sighting to the scene item holding it. Over the shots, each

@@ -52,9 +52,13 @@ def _proposal_lines(entries: list[Entry], proposal: str) -> list[str]:
              f"- Target: {reg.target_group} ({reg.target_cost_cm:.2f} cm at the block's baseline); "
              f"expects {reg.expected_gain_cm:.2f} cm on {reg.expected_score}; {reg.change.kind} `{reg.change.name}`; "
              f"block {reg.block}, confirmed on {reg.condition}"]
+    if reg.cost is not None:
+        lines.append(f"- Cost: {reg.cost.added_s_per_venue:+.1f} s a venue, {reg.cost.iteration_share:+.0%} of an "
+                     f"iteration; scene {reg.cost.scene_mb:.1f} MB (`{reg.cost.measured_by}`)")
     for v in (e for e in entries if isinstance(e, DevVerdict) and e.proposal == proposal):
         verdict = {True: "accepted", False: "rejected", None: "undecided"}[v.accepted]
-        lines.append(f"- Dev, attempt {v.attempt}: {verdict}" + (f" ({', '.join(v.failed)})" if v.failed else ""))
+        lines.append(f"- Dev, attempt {v.attempt}: {verdict}" + (f" ({', '.join(v.failed)})" if v.failed else "")
+                     + (f"; the attempt took {v.minutes:.0f} min" if v.minutes is not None else ""))
         for condition in CONDITIONS:
             for name, score in sorted(v.scores.get(condition, {}).items()):
                 lines.append(f"  - {condition} {name}: {_gain(score)}")

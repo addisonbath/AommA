@@ -24,8 +24,16 @@ from typing import Annotated, Literal, Union
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
 LEDGER = Path("loop") / "ledger.jsonl"
-CONDITIONS = ("depth", "photo")
-Condition = Literal["depth", "photo"]
+CONDITIONS = ("depth", "photo", "dense")
+Condition = Literal["depth", "photo", "dense"]
+# What each confirming condition guards (specs/loop-protocol.md, "The score and the conditions"): block 1's two
+# one-photo conditions guarded each other; the 3D-first pipeline's `dense` guards nothing (the user, 10 December).
+GUARDS: dict[str, tuple[str, ...]] = {"depth": ("photo",), "photo": ("depth",), "dense": ()}
+
+
+def arms(condition: str) -> tuple[str, ...]:
+    """The conditions built for a change confirmed in `condition`: that one, then those it guards."""
+    return (condition, *GUARDS[condition])
 
 
 class Score(BaseModel):
@@ -63,6 +71,18 @@ class Change(BaseModel):
     value: str = "on"
 
 
+class Cost(BaseModel):
+    """What a change adds to every iteration, measured before it is tried (`tools/proposal_cost.py`, on copies of the
+    block's dev baseline runs): seconds added per venue to a build and its score (median), that against a whole
+    iteration, the scene's size with it (median MB), and the measurement's folder. Every accepted change stays in
+    every later build, so its cost is registered with its expected gain."""
+
+    added_s_per_venue: float
+    iteration_share: float
+    scene_mb: float
+    measured_by: str
+
+
 class Registered(_Entry):
     kind: Literal["registered"] = "registered"
     proposal: str
@@ -74,6 +94,9 @@ class Registered(_Entry):
     expected_gain_cm: float
     condition: Condition  # the condition that confirms it, the block's at registration
     change: Change
+    # Required at registration (`proposals.register`) since this field was added during block 2; None on block 1's
+    # entries and on block 2's first three, registered before it (their costs are in lab/20261210-proposal-cost).
+    cost: Cost | None = None
 
 
 class Attempt(_Entry):
@@ -84,14 +107,15 @@ class Attempt(_Entry):
 
 
 class DevVerdict(_Entry):
-    """Dev's verdict on one attempt: the confirming condition judged by the acceptance rule, the other guarded."""
+    """Dev's verdict on one attempt: the confirming condition judged by the acceptance rule, those it guards
+    (`GUARDS`) by no loss."""
 
     kind: Literal["dev-verdict"] = "dev-verdict"
     proposal: str
     attempt: int
     accepted: bool | None  # None: undecided (a protocol number not set)
     condition: Condition
-    scores: dict[str, dict[str, Score]]  # condition -> score name -> aggregate, both conditions
+    scores: dict[str, dict[str, Score]]  # condition -> score name -> aggregate, every condition built
     failed: list[str] = Field(default_factory=list)  # the checks that failed, by name
     # The verdict decides on the comparison with VLM flips left out (`loop.flips`); the full comparison's verdict is
     # kept beside it, so the rule can be judged, and undone, from the ledger. None on verdicts from before the rule.
@@ -99,6 +123,9 @@ class DevVerdict(_Entry):
     full_accepted: bool | None = None
     full_failed: list[str] = Field(default_factory=list)
     full_scores: dict[str, dict[str, Score]] = Field(default_factory=dict)
+    # The attempt round's steps' time, minutes (`harness._round_minutes`): what an iteration with the change took,
+    # without waiting for the VLM's turn or pauses between steps.
+    minutes: float | None = None
 
 
 class ValVerdict(_Entry):
@@ -140,8 +167,8 @@ class BlockStart(_Entry):
     size: int  # proposals decided before the block ends: 3, 3, then 5
     condition: Condition  # the confirming condition for the whole block
     val_venues: int
-    # The baselines every attempt in the block is compared with, per condition: dev's score folders (an attempt
-    # builds only its own arm and reuses these), and val's, which the stop rule and the photo guard compare with
+    # The baselines every attempt in the block is compared with, per condition built (`arms`): dev's score folders (an
+    # attempt builds only its own arm and reuses these), and val's, which the stop rule and any guard compare with
     # (val's files are the user's; the ledger only names the folder).
     dev_baseline_folders: dict[str, str]  # condition -> score folder
     val_baseline_folders: dict[str, str]  # condition -> score folder
@@ -164,10 +191,22 @@ class BlockEnd(_Entry):
     val_change: dict[str, Score]  # the confirming condition, block end minus block start
     val_noise_cm: float  # val's run-to-run MDE in the confirming condition
     ratio: float  # the stop rule's ratio
-    guard: dict[str, dict[str, Score]]  # the other condition: "block-start" / "loop-start" -> score -> aggregate
+    # The guarded condition, if any: "block-start" / "loop-start" -> score -> aggregate; empty when nothing is guarded.
+    guard: dict[str, dict[str, Score]]
     guard_passed: bool
     decision: Literal["continue", "stop", "remeasure", "guard-failed"]
     remeasured: bool = False  # this is the re-measure of a block of 3 that ended inside the noise
+
+
+class BlockClosed(_Entry):
+    """A block closed without a verdict because the pipeline it measures was replaced (the user's decision,
+    `specs/loop-protocol.md`, "Blocks and the stop rule"). Its proposals' records stay; nothing it accepted is merged;
+    the next block starts the loop afresh, from baselines of the new pipeline."""
+
+    kind: Literal["block-closed"] = "block-closed"
+    block: int
+    reason: str
+    by: str  # who decided: the user, always
 
 
 class MeasureChange(_Entry):
@@ -218,7 +257,7 @@ class Review(_Entry):
 
 
 Entry = Annotated[Union[Registered, Attempt, DevVerdict, ValVerdict, Outcome, AuditDrawn, AuditVerdict, BlockStart,
-                        BlockEnd, MeasureChange, ConditionChange, ValGrowth, Merged, Review],
+                        BlockEnd, BlockClosed, MeasureChange, ConditionChange, ValGrowth, Merged, Review],
                   Field(discriminator="kind")]
 ENTRY = TypeAdapter(Entry)
 KINDS = tuple(model.model_fields["kind"].default for model in Entry.__origin__.__args__)  # type: ignore[attr-defined]

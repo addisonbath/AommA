@@ -37,3 +37,7 @@ eye/
 # ARKitScenes downloads (frames, depth, meshes): local and on jai only; the metadata, licence and splits are tracked.
 datasets/arkitscenes/data/
 datasets/arkitscenes/*.log
+# CA-1M (CC BY-NC-ND): used to score, never redistributed.
+datasets/ca1m/
+# The user's research notes: read by agents, not part of the repository.
+research/

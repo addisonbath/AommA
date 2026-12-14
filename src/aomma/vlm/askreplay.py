@@ -17,6 +17,11 @@ survey reply changes later prompts in a build, which no replay of the later asks
 Outputs in the `into` folder: replies.jsonl (one `Replay` a line; a replay run again skips what is there) and
 summary.json and summary.txt (per kind, the asks whose decision changed with their answers, and per run the chance
 that at least one of its asks changes).
+
+With `vlm`, every ask is put to that configured model instead of the one that answered it, the same prompt, image and
+options: a second model judged on the first one's questions. "Same decision" then reads as "agrees with the recorded
+model", and the repeats' agreement with each other is the second model's own steadiness. Later prompts quote the
+recorded model's earlier answers, so this measures each question alone, not a build made with the second model.
 """
 
 import json
@@ -28,9 +33,10 @@ from pathlib import Path
 
 from aomma.vlm.asks import RecordedAsk, read_asks
 
-# Fields the prompts ask for as free wording ("at most 12 words covering colour, material and shape", "what you see");
-# no later stage branches on them, so a reworded description is not a different decision.
-PROSE = frozenset({"description", "what"})
+# Fields the prompts ask for as free wording ("at most 12 words covering colour, material and shape", "what you see",
+# the meaning stage's "one to four words"); no later stage branches on them, so a reworded description is not a
+# different decision. The meaning stage's decision is its kind and count.
+PROSE = frozenset({"description", "what", "name"})
 # Box corners are in thousandths of the image. 10 is 1% of a side: about 2 pixels of a mask at the working size, under
 # what a box's own mask moves it. The largest corner difference among replies whose decision is otherwise the same is
 # reported, so the tolerance is checked against the replies, not assumed.
@@ -136,11 +142,16 @@ def plan(asks: dict[str, list[RecordedAsk]], repeats: int, seed: int, alongside:
     return paired
 
 
-def _sender(config, ask: RecordedAsk):
+def _sender(config, ask: RecordedAsk, vlm: str = ""):
     from aomma.backends.vlm import OllamaVLM
 
     if ask.backend != "ollama":
         raise SystemExit(f"ask {ask.index} was asked of {ask.backend}; only local models are replayed")
+    if vlm:
+        entry = config.vlms[vlm]
+        if entry.backend != "ollama":
+            raise SystemExit(f"config's {vlm} is a {entry.backend} model; only local models are asked")
+        return OllamaVLM(entry.url, entry.model, None, "", ask.options)
     entry = config.vlms[ask.vlm]
     if ask.model != entry.model and ask.model not in entry.same_weights:
         raise SystemExit(f"config's {ask.vlm} is {entry.model}, but the ask was put to {ask.model}")
@@ -149,15 +160,20 @@ def _sender(config, ask: RecordedAsk):
     return OllamaVLM(entry.url, entry.model, None, "", ask.options)
 
 
-def _send(config, run_dir: Path, ask: RecordedAsk) -> tuple[str, float]:
+def _send(config, run_dir: Path, ask: RecordedAsk, vlm: str = "") -> tuple[str, float]:
     image = (run_dir / "asks" / ask.image).read_bytes()
-    text, usage = _sender(config, ask)._ask(image, ask.prompt)
+    text, usage = _sender(config, ask, vlm)._ask(image, ask.prompt)
     return text, usage.seconds
 
 
 def replay(runs: list[Path], repeats: int, seed: int, into: Path, config, alongside: bool = False,
-           queue=None) -> dict:
-    """Ask every recorded ask of `runs` again `repeats` times into `into`; the summary."""
+           queue=None, vlm: str = "") -> dict:
+    """Ask every recorded ask of `runs` again `repeats` times into `into`; the summary. With `vlm`, of that
+    configured model instead of the recorded one."""
+    if vlm and vlm not in config.vlms:
+        raise SystemExit(f"no {vlm} under vlms in the config")
+    if vlm and alongside:
+        raise SystemExit("asking alongside measures the recorded model's own answers; not with another model")
     into.mkdir(parents=True, exist_ok=True)
     asks = {Path(r).name: read_asks(r) for r in runs}
     folders = {Path(r).name: Path(r) for r in runs}
@@ -174,6 +190,7 @@ def replay(runs: list[Path], repeats: int, seed: int, into: Path, config, alongs
     (into / "replay.json").write_text(json.dumps({
         "runs": [str(r) for r in runs], "repeats": repeats, "seed": seed, "alongside": alongside,
         "box_tolerance": BOX_TOLERANCE, "number_tolerance": NUMBER_TOLERANCE, "prose": sorted(PROSE),
+        "vlm": vlm, "model": config.vlms[vlm].model if vlm else "",
         "started": f"{datetime.now():%Y-%m-%d %H:%M:%S}"}, indent=1))
 
     def turn(label: str):
@@ -189,7 +206,7 @@ def replay(runs: list[Path], repeats: int, seed: int, into: Path, config, alongs
     if (first_run, first.index, -1) not in done:
         # The first ask after a model loads is slow and may differ; it is kept apart from the counts.
         with turn("ask-replay warm-up"):
-            text, seconds = _send(config, folders[first_run], first)
+            text, seconds = _send(config, folders[first_run], first, vlm)
         same_text, same, box = judge(first.reply, text)
         write(Replay(first_run, first.index, first.kind, first.label, -1, "", text, seconds, same_text, same, box))
 
@@ -199,7 +216,7 @@ def replay(runs: list[Path], repeats: int, seed: int, into: Path, config, alongs
             continue
         with turn(f"ask-replay {ask.kind}"):
             if partner is None:
-                text, seconds = _send(config, folders[run], ask)
+                text, seconds = _send(config, folders[run], ask, vlm)
             else:
                 text, seconds = _together(config, folders, (run, ask), partner)
         same_text, same, box = judge(ask.reply, text)

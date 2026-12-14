@@ -172,3 +172,41 @@ def test_a_dropped_input_leaves_both_arms_and_the_rest_still_pair(tmp_path):
     assert "without 1 inputs" in e.describe_comparison(without)
     with pytest.raises(ValueError, match="no rows for"):
         e.compare_scores(tmp_path / "a", tmp_path / "b", seed=0, drop=["A:9.9"])
+
+
+def test_fixture_9_the_unseen_variant():
+    rendered = np.full(SHAPE, 2.1)
+    rendered[:, :20] = np.inf
+    seen = np.zeros(SHAPE, bool)
+    seen[:, :20] = True
+    s = e.score_view(rendered, np.full(SHAPE, 2.0), np.ones(SHAPE, bool), seen)
+    assert s.capped_seen_cm == pytest.approx(50) and s.coverage_seen == 0 and s.covered_median_seen_cm is None
+    assert s.capped_unseen_cm == pytest.approx(10) and s.coverage_unseen == 1
+    assert s.covered_median_unseen_cm == pytest.approx(10)
+    seen[:] = True
+    seen[0] = False
+    s = e.score_view(rendered, np.full(SHAPE, 2.0), np.ones(SHAPE, bool), seen)
+    assert s.capped_unseen_cm is None and s.capped_seen_cm is not None
+    assert e.venue_score([s], "capped_unseen_cm") is None
+    s = e.score_view(rendered, np.full(SHAPE, 2.0), np.ones(SHAPE, bool))
+    assert s.capped_seen_cm is None and s.capped_unseen_cm is None
+
+
+def test_fixture_10_built_at_the_cap():
+    reference = np.full(SHAPE, 2.0)
+    for off in (2.6, 2.5):  # 60 cm off, and exactly the cap
+        rendered = np.full(SHAPE, 2.1)
+        rendered[:, :20] = np.inf
+        rendered[:6, 20:] = off
+        s = e.score_view(rendered, reference, np.ones(SHAPE, bool))
+        assert s.capped_cm == pytest.approx(34) and s.coverage == 0.5 and s.built_at_cap == pytest.approx(0.1)
+        rest = 480 * 10 / 1200
+        assert 50 * (1 - s.coverage) + 50 * s.built_at_cap + rest == pytest.approx(s.capped_cm)
+    valid = np.zeros(SHAPE, bool)
+    valid[:15] = True
+    assert e.score_view(np.full(SHAPE, 4.0), np.full(SHAPE, 3.0), valid).built_at_cap == 1
+    assert e.score_view(np.full(SHAPE, 2.1), reference, np.ones(SHAPE, bool)).built_at_cap == 0
+    seen = np.zeros(SHAPE, bool)
+    seen[:15] = True  # 600 pixels: the 120 at the cap among them
+    s = e.score_view(rendered, reference, np.ones(SHAPE, bool), seen)
+    assert s.built_at_cap_seen == pytest.approx(0.2) and s.built_at_cap_unseen == pytest.approx(0)

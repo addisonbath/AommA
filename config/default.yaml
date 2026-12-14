@@ -23,6 +23,11 @@ vlms:
     url: http://localhost:11434
     model: qwen4:35b-a3b-nvfp4
     same_weights: [qwen4:35b-a3b]
+  # Google's gemma4 (31B, dense, not Qwen-based) on jai: a second local model to set beside qwen4 at naming instances.
+  gemma4:
+    backend: ollama
+    url: http://localhost:11434
+    model: gemma4:31b
   opus:
     backend: anthropic
     model: claude-opus-5-5

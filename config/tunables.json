@@ -297,10 +297,256 @@
   "reason": "A sheet's front is lifted this far off its surface, only so the renderer draws it over the surface rather than through it (a rendering offset, below any depth source's precision; it decides nothing)."
  },
  {
+  "name": "stages.fuse.VOXEL_M",
+  "kind": "constant",
+  "value": 0.02,
+  "reason": "Points merge in cells this size. The LiDAR scatters 1-1.5 cm on a flat surface, so a 2 cm cell holds one surface's points without blurring two that are 4 cm apart."
+ },
+ {
+  "name": "stages.fusedshell.BAND_M",
+  "kind": "constant",
+  "value": 0.02,
+  "reason": "The floor (ceiling) is the lowest (highest) 2 cm band of level points holding 1% of them; its level is their weighted median within 3 cm of that band. A cell weighs the points in it, so sparse noise under a floor counts as little as it was measured."
+ },
+ {
+  "name": "stages.fusedshell.BAND_SHARE",
+  "kind": "constant",
+  "value": 0.01,
+  "reason": "The floor (ceiling) is the lowest (highest) 2 cm band of level points holding 1% of them; its level is their weighted median within 3 cm of that band. A cell weighs the points in it, so sparse noise under a floor counts as little as it was measured."
+ },
+ {
+  "name": "stages.fusedshell.BEHIND_MAX_M",
+  "kind": "constant",
+  "value": 1.5,
+  "reason": "A wall with a parallel wall 10 cm to 1.5 m behind it over half its length is the side of a thing standing in front."
+ },
+ {
+  "name": "stages.fusedshell.BEHIND_MIN_M",
+  "kind": "constant",
+  "value": 0.1,
+  "reason": "A wall with a parallel wall 10 cm to 1.5 m behind it over half its length is the side of a thing standing in front."
+ },
+ {
+  "name": "stages.fusedshell.BELOW_M",
+  "kind": "constant",
+  "value": 0.1,
+  "reason": "Below a floor (above a ceiling) nothing should be measured: more than 1% of the points over 10 cm beyond it and the level is not the floor (a raised surface was taken for it), so none is built. The floor check, unchanged from the single-photo shell's rule; with several views no floor came near it (largest share 0.18%)."
+ },
+ {
+  "name": "stages.fusedshell.BELOW_SHARE",
+  "kind": "constant",
+  "value": 0.01,
+  "reason": "Below a floor (above a ceiling) nothing should be measured: more than 1% of the points over 10 cm beyond it and the level is not the floor (a raised surface was taken for it), so none is built. The floor check, unchanged from the single-photo shell's rule; with several views no floor came near it (largest share 0.18%)."
+ },
+ {
+  "name": "stages.fusedshell.BIN_M",
+  "kind": "constant",
+  "value": 0.1,
+  "reason": "A wall is judged by its own line, since once a whole room's points compete a share of all sideways points misses plain walls and fits lines across rooms: its points' longest run along the line (gaps up to a doorway's width, 1 m) is at least half a metre, with points in at least half of its 10 cm stretches. The search stops at 12 walls, 40 tries, or when the best line left holds under 100 cells (about 0.04 m2 at 2 cm)."
+ },
+ {
+  "name": "stages.fusedshell.CELL_M",
+  "kind": "constant",
+  "value": 0.05,
+  "reason": "A plane's cells: fine enough to follow a doorway's edge, coarse enough that the LiDAR's 2 cm spacing at a few metres fills them."
+ },
+ {
+  "name": "stages.fusedshell.CLEAR_M",
+  "kind": "constant",
+  "value": 0.15,
+  "reason": "Walls are fitted between this far over the floor and under the ceiling, clear of skirting and cornices."
+ },
+ {
+  "name": "stages.fusedshell.CLEAR_PAST_M",
+  "kind": "constant",
+  "value": 0.3,
+  "reason": "A wall is seen through, so no wall, when more points were measured over 30 cm behind it (within its length and height) than lie on it: a camera looked past where it would stand. A found line's points are cleared only 30 cm past its ends, so a wall in line with it elsewhere is not erased with it."
+ },
+ {
+  "name": "stages.fusedshell.FACING_DEG",
+  "kind": "constant",
+  "value": 20.0,
+  "reason": "Level (facing up or down) and sideways: within 20 degrees, as the single-photo shell's world model takes them."
+ },
+ {
+  "name": "stages.fusedshell.GAP_M",
+  "kind": "constant",
+  "value": 1.0,
+  "reason": "A wall is judged by its own line, since once a whole room's points compete a share of all sideways points misses plain walls and fits lines across rooms: its points' longest run along the line (gaps up to a doorway's width, 1 m) is at least half a metre, with points in at least half of its 10 cm stretches. The search stops at 12 walls, 40 tries, or when the best line left holds under 100 cells (about 0.04 m2 at 2 cm)."
+ },
+ {
+  "name": "stages.fusedshell.INLIER_M",
+  "kind": "constant",
+  "value": 0.04,
+  "reason": "Wall lines, as the single-photo shell fits them: points within 4 cm of a line are on it; a found line clears 25 cm either side; a wall must rise at least half a metre; 400 random pairs per search."
+ },
+ {
+  "name": "stages.fusedshell.LAYER_M",
+  "kind": "constant",
+  "value": 0.25,
+  "reason": "Wall lines, as the single-photo shell fits them: points within 4 cm of a line are on it; a found line clears 25 cm either side; a wall must rise at least half a metre; 400 random pairs per search."
+ },
+ {
+  "name": "stages.fusedshell.MAX_TRIES",
+  "kind": "constant",
+  "value": 40,
+  "reason": "A wall is judged by its own line, since once a whole room's points compete a share of all sideways points misses plain walls and fits lines across rooms: its points' longest run along the line (gaps up to a doorway's width, 1 m) is at least half a metre, with points in at least half of its 10 cm stretches. The search stops at 12 walls, 40 tries, or when the best line left holds under 100 cells (about 0.04 m2 at 2 cm)."
+ },
+ {
+  "name": "stages.fusedshell.MAX_WALLS",
+  "kind": "constant",
+  "value": 12,
+  "reason": "A wall is judged by its own line, since once a whole room's points compete a share of all sideways points misses plain walls and fits lines across rooms: its points' longest run along the line (gaps up to a doorway's width, 1 m) is at least half a metre, with points in at least half of its 10 cm stretches. The search stops at 12 walls, 40 tries, or when the best line left holds under 100 cells (about 0.04 m2 at 2 cm)."
+ },
+ {
+  "name": "stages.fusedshell.MIN_CELLS",
+  "kind": "constant",
+  "value": 100,
+  "reason": "A wall is judged by its own line, since once a whole room's points compete a share of all sideways points misses plain walls and fits lines across rooms: its points' longest run along the line (gaps up to a doorway's width, 1 m) is at least half a metre, with points in at least half of its 10 cm stretches. The search stops at 12 walls, 40 tries, or when the best line left holds under 100 cells (about 0.04 m2 at 2 cm)."
+ },
+ {
+  "name": "stages.fusedshell.MIN_FILLED",
+  "kind": "constant",
+  "value": 0.5,
+  "reason": "A wall is judged by its own line, since once a whole room's points compete a share of all sideways points misses plain walls and fits lines across rooms: its points' longest run along the line (gaps up to a doorway's width, 1 m) is at least half a metre, with points in at least half of its 10 cm stretches. The search stops at 12 walls, 40 tries, or when the best line left holds under 100 cells (about 0.04 m2 at 2 cm)."
+ },
+ {
+  "name": "stages.fusedshell.MIN_HEIGHT_M",
+  "kind": "constant",
+  "value": 0.5,
+  "reason": "Wall lines, as the single-photo shell fits them: points within 4 cm of a line are on it; a found line clears 25 cm either side; a wall must rise at least half a metre; 400 random pairs per search."
+ },
+ {
+  "name": "stages.fusedshell.MIN_LENGTH_M",
+  "kind": "constant",
+  "value": 0.5,
+  "reason": "A wall is judged by its own line, since once a whole room's points compete a share of all sideways points misses plain walls and fits lines across rooms: its points' longest run along the line (gaps up to a doorway's width, 1 m) is at least half a metre, with points in at least half of its 10 cm stretches. The search stops at 12 walls, 40 tries, or when the best line left holds under 100 cells (about 0.04 m2 at 2 cm)."
+ },
+ {
+  "name": "stages.fusedshell.ON_LEVEL_M",
+  "kind": "constant",
+  "value": 0.03,
+  "reason": "The floor (ceiling) is the lowest (highest) 2 cm band of level points holding 1% of them; its level is their weighted median within 3 cm of that band. A cell weighs the points in it, so sparse noise under a floor counts as little as it was measured."
+ },
+ {
+  "name": "stages.fusedshell.OVERLAP",
+  "kind": "constant",
+  "value": 0.5,
+  "reason": "A wall with a parallel wall 10 cm to 1.5 m behind it over half its length is the side of a thing standing in front."
+ },
+ {
+  "name": "stages.fusedshell.PARALLEL_DEG",
+  "kind": "constant",
+  "value": 5.0,
+  "reason": "A wall with a parallel wall 10 cm to 1.5 m behind it over half its length is the side of a thing standing in front."
+ },
+ {
+  "name": "stages.fusedshell.ROOM_HEIGHT_M",
+  "kind": "constant",
+  "value": 2.4,
+  "reason": "Where no ceiling is found the walls are fitted up to this, the single-photo shell's assumed room height. It limits only which points are looked at; no ceiling is built from it."
+ },
+ {
+  "name": "stages.fusedshell.SEED",
+  "kind": "constant",
+  "value": 0,
+  "reason": "The wall search is seeded; the seed is written with the shell."
+ },
+ {
+  "name": "stages.fusedshell.SEEN_PAST_M",
+  "kind": "constant",
+  "value": 0.3,
+  "reason": "A wall is seen through, so no wall, when more points were measured over 30 cm behind it (within its length and height) than lie on it: a camera looked past where it would stand. A found line's points are cleared only 30 cm past its ends, so a wall in line with it elsewhere is not erased with it."
+ },
+ {
+  "name": "stages.fusedshell.SEEN_PAST_RATIO",
+  "kind": "constant",
+  "value": 1.0,
+  "reason": "A wall is seen through, so no wall, when more points were measured over 30 cm behind it (within its length and height) than lie on it: a camera looked past where it would stand. A found line's points are cleared only 30 cm past its ends, so a wall in line with it elsewhere is not erased with it."
+ },
+ {
+  "name": "stages.fusedshell.TRIALS",
+  "kind": "constant",
+  "value": 400,
+  "reason": "Wall lines, as the single-photo shell fits them: points within 4 cm of a line are on it; a found line clears 25 cm either side; a wall must rise at least half a metre; 400 random pairs per search."
+ },
+ {
   "name": "stages.image._FALLBACK_FOCAL_35MM",
   "kind": "constant",
   "value": 26.0,
   "reason": "Used when the photo has no EXIF: a typical phone main camera."
+ },
+ {
+  "name": "stages.instances.ABOVE_FLOOR_M",
+  "kind": "constant",
+  "value": 0.03,
+  "reason": "A cell must stand this far over the floor's level to be a thing's: the LiDAR scatters 1-1.5 cm on a flat floor."
+ },
+ {
+  "name": "stages.instances.AGREE_SHARE",
+  "kind": "constant",
+  "value": 0.9,
+  "reason": "Two segments are one thing when this share of the frames seeing both show them inside one mask (MaskClustering's released ScanNet value; the least flat of its numbers, 0.8-1.0 moved its AP by about 1)."
+ },
+ {
+  "name": "stages.instances.CONTAIN_SHARE",
+  "kind": "constant",
+  "value": 0.8,
+  "reason": "A frame's mask holds a segment when it covers this share of the segment's cells that frame sees (MaskClustering's released ScanNet value; its AP is flat over 0.7-0.9)."
+ },
+ {
+  "name": "stages.instances.GROW_GROUPS",
+  "kind": "switch",
+  "value": true,
+  "reason": "Whether a cell no segment landed on joins the group of the nearest voted cell it is connected to (through cells within `LINK_M`), before any geometric cluster is made: off-shell cells touching no group keep their cluster. Where masks cover only part of a thing (a frame sees one side), the rest otherwise became an instance of its own: 130 of the 222 objects SAM's instances split on the train rooms (lab/20261213-sam-splits). With it the train rooms' recall rose 19.7% to 22.1% and merges fell 154 to 104, though leftover cells often join a neighbour's group (spill 52 to 148; lab/20261213-grow-groups); the user's eye preferred it on 5 of 10 blind pairs to 1, and on OfficeA."
+ },
+ {
+  "name": "stages.instances.LINK_M",
+  "kind": "constant",
+  "value": 0.045,
+  "reason": "Cells closer than this are one surface: neighbours on the 2 cm grid, diagonals included."
+ },
+ {
+  "name": "stages.instances.MIN_CELLS",
+  "kind": "constant",
+  "value": 50,
+  "reason": "An instance holds at least this many cells: 0.02 m2 of surface at 2 cm, below which a cluster is mostly a fragment."
+ },
+ {
+  "name": "stages.instances.MIN_SEGMENT_CELLS",
+  "kind": "constant",
+  "value": 20,
+  "reason": "A frame's segment counts once it lands on this many off-shell cells: fewer is a sliver at the frame's edge or a mask that bled onto the shell."
+ },
+ {
+  "name": "stages.instances.OFF_SHELL_M",
+  "kind": "constant",
+  "value": 0.05,
+  "reason": "A cell within this of a built shell cell is the shell's: the score's own seen limit."
+ },
+ {
+  "name": "stages.instances.SAM_MASKS",
+  "kind": "switch",
+  "value": true,
+  "reason": "Whether the segments are SAM 3.1's masks, linked by agreement across views, rather than Mask2Former's labelled segments. On the 8 scored train rooms SAM's found more objects (CA-1M recall 14.4% to 19.7%, objects lost to merging 192 to 150) at the cost of duplicate boxes (precision 33.6% to 25.0%; lab/20261212-204933-sam-instances), and the user's eye preferred it on 5 of 10 blind pairs to 3, and on OfficeA (lab/20261214-officea-pairs)."
+ },
+ {
+  "name": "stages.instances.SEGMENT_LONG_PX",
+  "kind": "constant",
+  "value": 1024,
+  "reason": "The size a frame is segmented at: 1024 px on its long side, as a run's input.jpg, the size Mask2Former was checked at."
+ },
+ {
+  "name": "stages.instances.SPLIT_SHARE",
+  "kind": "constant",
+  "value": 0.3,
+  "reason": "A segment is dropped as spanning several things when more than this share of the other frames seeing it split it across masks (MaskClustering's released ScanNet value; its AP is flat over 0.2-0.4)."
+ },
+ {
+  "name": "stages.instances.VISIBLE_SHARE",
+  "kind": "constant",
+  "value": 0.3,
+  "reason": "A frame sees a segment when its LiDAR lands on this share of the segment's cells (MaskClustering's released ScanNet value, 0.3: a thing seen from the side shows a third of its cells or less to any one frame)."
  },
  {
   "name": "stages.inventory.BOXES_CHECKED",
@@ -556,6 +802,54 @@
   "kind": "constant",
   "value": 4,
   "reason": "An item's faces in the photo say how it is turned (see `seen_turn_deg`) only if they agree on a heading this well, over this many depth cells. Square items read 0.2-5.2 deg off the walls at 0.74-0.96, the office cabinet 35.2 at 0.97; round things, and the right nightstand, 53 cells seen, 0.12-0.46."
+ },
+ {
+  "name": "stages.masks.BATCH",
+  "kind": "constant",
+  "value": 12,
+  "reason": "Prompts sent to SAM in one workflow: one image upload and one queue wait for many prompts."
+ },
+ {
+  "name": "stages.masks.CLOSE_PX",
+  "kind": "constant",
+  "value": 3,
+  "reason": "Each projected cell is drawn as the square it covers in the frame (a 2 cm cell a metre away spans about 15 px at the segmenting size), as `stages.views.outline_mask` draws an instance, so the regions are whole, not a scatter of dots; then closed by this many pixels, to bridge the gaps sparse cells leave on a far or slanting surface."
+ },
+ {
+  "name": "stages.masks.DEPTH_SHARE",
+  "kind": "constant",
+  "value": 0.05,
+  "reason": "A projected cell agrees with the frame's LiDAR when their depths differ by less than this share of the depth: the lifters' relative tolerance (5%), suited to phone LiDAR whose scatter grows with range."
+ },
+ {
+  "name": "stages.masks.MAX_PROMPTS",
+  "kind": "constant",
+  "value": 60,
+  "reason": "At most this many prompts a frame: twice the most things the probe's busiest frame held, a bound on a pathological frame's cost (about 100 s at 1.7 s a prompt), never reached by an ordinary one."
+ },
+ {
+  "name": "stages.masks.MIN_REGION_PX",
+  "kind": "constant",
+  "value": 150,
+  "reason": "An uncovered region smaller than this is not prompted: about a 10 cm thing at 3 m on a 1024 px frame, below which the region is a fringe of a mask already made rather than a thing of its own."
+ },
+ {
+  "name": "stages.masks.SAM_THRESHOLD",
+  "kind": "constant",
+  "value": 0.5,
+  "reason": "SAM's own score a mask must reach, as the photo pipeline's point prompts use it (`stages.segment`)."
+ },
+ {
+  "name": "stages.meaning.MOST",
+  "kind": "constant",
+  "value": 30,
+  "reason": "More than this in one outline is a reply gone wrong, not a count: the largest merge on the train rooms held 6."
+ },
+ {
+  "name": "stages.meaning.NAME_CHARS",
+  "kind": "constant",
+  "value": 40,
+  "reason": "A name longer than this is a description, not a name."
  },
  {
   "name": "stages.occlusion._NEARER",
@@ -1151,6 +1445,45 @@
   "reason": "Below this, even after the retries, the mask is not of the object at all: the garage's right slipper got scraps spread over the treadmill and the dryer (0.008), modelled as a 1 m blob in front of them. Of 226 masks in the early runs, the next lowest was 0.235."
  },
  {
+  "name": "stages.shape.BACK_TO_WALL_M",
+  "kind": "constant",
+  "value": 0.15,
+  "reason": "A box's side is put against a wall's face when it stands this near it, in front or behind: the built-in limit of the one-photo pipeline (`square.BACK_TO_WALL_M`), where the kitchen's base cabinets stood up to 12 cm off."
+ },
+ {
+  "name": "stages.shape.CUT",
+  "kind": "constant",
+  "value": [
+   2,
+   98
+  ],
+  "reason": "The share of cells cut off each end of the box's extent, along each axis: a few cells scatter off any surface."
+ },
+ {
+  "name": "stages.shape.LEVEL_BAND_M",
+  "kind": "constant",
+  "value": 0.02,
+  "reason": "A level under a thing is this many up-facing cells within `LEVEL_BAND_M` of each other: 0.004 m2 at 2 cm, more than the strays a frame's edge leaves."
+ },
+ {
+  "name": "stages.shape.LEVEL_CELLS",
+  "kind": "constant",
+  "value": 10,
+  "reason": "A level under a thing is this many up-facing cells within `LEVEL_BAND_M` of each other: 0.004 m2 at 2 cm, more than the strays a frame's edge leaves."
+ },
+ {
+  "name": "stages.shape.LEVEL_DEG",
+  "kind": "constant",
+  "value": 20.0,
+  "reason": "An up-facing cell's normal lies within this of straight up: the floor's own limit (`fusedshell.FACING_DEG`)."
+ },
+ {
+  "name": "stages.shape.WALL_WITHIN_DEG",
+  "kind": "constant",
+  "value": 10.0,
+  "reason": "A box is turned onto a wall it backs onto when its side is this near square to it already."
+ },
+ {
   "name": "stages.shell.CAMERA_HEIGHT_M",
   "kind": "constant",
   "value": [
@@ -1320,6 +1653,70 @@
   "kind": "constant",
   "value": 0.06,
   "reason": "The surface under an object is looked for within this distance of its middle, at least."
+ },
+ {
+  "name": "stages.twin.FLAT_M",
+  "kind": "constant",
+  "value": 0.05,
+  "reason": "An instance lies flat when its cells spread less than this across their best-fitting plane (between their 5th and 95th percentiles, so a few stray cells do not thicken it): the object measure's own limit for lying in the shell's plane (`scoring.objectkey.FLAT_M`), two 2 cm cells and the LiDAR's scatter."
+ },
+ {
+  "name": "stages.twin.ROOM_ONLY_IF_FLAT",
+  "kind": "switch",
+  "value": false,
+  "reason": "Whether `room` drops only instances that lie flat; off until compared on the train rooms."
+ },
+ {
+  "name": "stages.views.APART_DEG",
+  "kind": "constant",
+  "value": 30.0,
+  "reason": "A further view must look at the instance from this far round from the views already chosen."
+ },
+ {
+  "name": "stages.views.CROP_PX",
+  "kind": "constant",
+  "value": 512,
+  "reason": "Each crop is scaled to this height in the picture; the picture is the crops side by side."
+ },
+ {
+  "name": "stages.views.MARGIN",
+  "kind": "constant",
+  "value": 0.5,
+  "reason": "Each crop holds the instance's outline and this share of its size again on every side: enough of what is around it to tell a cabinet's door from a fridge's."
+ },
+ {
+  "name": "stages.views.MIN_SEEN_CELLS",
+  "kind": "constant",
+  "value": 20,
+  "reason": "A view sees at least this many of the instance's cells, or it is not shown: fewer is a sliver at the frame's edge."
+ },
+ {
+  "name": "stages.views.OUTLINE_PX",
+  "kind": "constant",
+  "value": 4,
+  "reason": "The outline's width in pixels at the crop's scale, and its colour: a saturated magenta, rare in rooms."
+ },
+ {
+  "name": "stages.views.OUTLINE_RGB",
+  "kind": "constant",
+  "value": [
+   255,
+   0,
+   200
+  ],
+  "reason": "The outline's width in pixels at the crop's scale, and its colour: a saturated magenta, rare in rooms."
+ },
+ {
+  "name": "stages.views.SEEN_M",
+  "kind": "constant",
+  "value": 0.05,
+  "reason": "A cell is seen in a frame when the frame's LiDAR lies within this of it: two 2 cm cells and the LiDAR's centimetre or so of noise. The same limit drew the instances' frame links in step 3's first look."
+ },
+ {
+  "name": "stages.views.VIEWS",
+  "kind": "constant",
+  "value": 2,
+  "reason": "Views shown per instance: two sides of a thing tell most things apart, and each more view halves every crop's size in one picture of fixed width."
  },
  {
   "name": "stages.wallconfirm.ABOVE_FLOOR_M",

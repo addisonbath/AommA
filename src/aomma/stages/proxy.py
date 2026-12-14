@@ -70,6 +70,19 @@ def exclusive_masks(masks: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
     return exclusive
 
 
+def min_area_yaw(xy: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, float]:
+    """The footprint of points in plan (`xy`): the heading whose bounding rectangle (2nd to 98th percentiles) has the
+    smallest area, searched in `_YAW_STEP_DEG` steps over a quarter turn. Its axes (rows), low and high corners along
+    them, and its heading in radians."""
+    best = None
+    for yaw in np.radians(np.arange(0, 90, _YAW_STEP_DEG)):
+        axes = np.array([[np.cos(yaw), np.sin(yaw)], [-np.sin(yaw), np.cos(yaw)]])
+        lo, hi = np.percentile(xy @ axes.T, [2, 98], axis=0)
+        if best is None or np.prod(hi - lo) < np.prod(best[2] - best[1]):
+            best = (axes, lo, hi, yaw)
+    return best
+
+
 def fit_proxies(
     image: Image.Image,
     points_world: np.ndarray,
@@ -94,14 +107,7 @@ def fit_proxies(
         if obj.on == "floor" and floor_placed:
             bottom = 0.0
 
-        # Footprint: the yaw whose bounding rectangle has the smallest area.
-        best = None
-        for yaw in np.radians(np.arange(0, 90, _YAW_STEP_DEG)):
-            axes = np.array([[np.cos(yaw), np.sin(yaw)], [-np.sin(yaw), np.cos(yaw)]])
-            lo, hi = np.percentile(pts[:, :2] @ axes.T, [2, 98], axis=0)
-            if best is None or np.prod(hi - lo) < np.prod(best[2] - best[1]):
-                best = (axes, lo, hi, yaw)
-        axes, lo, hi, yaw = best
+        axes, lo, hi, yaw = min_area_yaw(pts[:, :2])
         size_xy = hi - lo
         centre = (lo + hi) / 2 @ axes
 

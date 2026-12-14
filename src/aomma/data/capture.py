@@ -1,4 +1,5 @@
-"""Turn an AommACapture scan into runs: one per input shot, seeded with the photo alone.
+"""Turn an AommACapture scan into runs: one per input shot, seeded with the photo alone, or under a per-venue
+condition (`PER_VENUE`) one for the whole scan.
 
 What the capture measured for each shot, input or reference, goes to
 `refs/<scan>/<shot>/`, out of the runs, for scorers only.
@@ -18,7 +19,7 @@ Chapter 2 reads a scan only for what it holds (`contents`), never by its version
 import json
 import math
 import shutil
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from functools import cached_property
 from pathlib import Path
@@ -51,6 +52,10 @@ CONDITIONS = {
     "scan": ("shots", "depth", "pose", "keyframes", "mesh"),
 }
 
+# Conditions whose run is the whole venue, given every frame the condition allows, rather than one shot: a venue gets
+# one run, its manifest names no shot, and its world is the scan's turned +z up (`VENUE_RUN_TO_SCAN`).
+PER_VENUE = ("dense", "scan")
+
 # The contract version from which a scan's poses are in ARKit's final world map. Before it shots sat several
 # centimetres apart (Living3 006: 6.2 cm), enough to score right runs wrong at held-back views.
 FINAL_POSES_FROM = (0, 7)
@@ -63,6 +68,8 @@ def _matrix(values: list[float]) -> np.ndarray:
 
 # ARKit's world (+y up) turned to the runs' (+z up): x stays, ARKit's -z is +y.
 Y_UP_TO_Z_UP = np.array([[1.0, 0, 0, 0], [0, 0, -1, 0], [0, 1, 0, 0], [0, 0, 0, 1]])
+# A per-venue run's world in its scan's: the same place, turned back to +y up. Fixed, since no camera anchors it.
+VENUE_RUN_TO_SCAN = np.linalg.inv(Y_UP_TO_Z_UP)
 
 
 @dataclass
@@ -178,29 +185,44 @@ class Capture:
         """The LiDAR's depth at image `pixels` (N, 2, as `View.project` gives them), interpolated between the map's pixel
         centres; NaN outside the image, and with `sure`, where any of the four it is taken from is unsure."""
         depth, conf = self.depth(view)
-        rows, cols = depth.shape
-        x = pixels[:, 0] * cols / view.size[0] - 0.5
-        y = pixels[:, 1] * rows / view.size[1] - 0.5
-        inside = np.isfinite(x) & np.isfinite(y) & (x >= 0) & (y >= 0) & (x <= cols - 1) & (y <= rows - 1)
-        out = np.full(len(pixels), np.nan)
-        x, y = x[inside], y[inside]
-        x0, y0 = np.minimum(x.astype(int), cols - 2), np.minimum(y.astype(int), rows - 2)
-        fx, fy = x - x0, y - y0
-        corners = [(y0, x0), (y0, x0 + 1), (y0 + 1, x0), (y0 + 1, x0 + 1)]
-        weights = [(1 - fx) * (1 - fy), fx * (1 - fy), (1 - fx) * fy, fx * fy]
-        value = sum(w * depth[r, c] for w, (r, c) in zip(weights, corners))
-        if sure:
-            unsure = np.any([conf[r, c] != LIDAR_SURE for r, c in corners], axis=0)
-            value = np.where(unsure, np.nan, value)
-        out[inside] = value
-        return out
+        return depth_at(depth, conf, view.size, pixels, sure)
 
     def upsampled_depth(self, view: View, size: tuple[int, int] | None = None, sure: bool = True) -> np.ndarray:
         """The LiDAR's depth as a (height, width) map at `size` (the image's by default), interpolated as `depth_at` does."""
-        width, height = size or view.size
-        v, u = np.mgrid[0:height, 0:width]
-        pixels = np.c_[(u.ravel() + 0.5) * view.size[0] / width, (v.ravel() + 0.5) * view.size[1] / height]
-        return self.depth_at(view, pixels, sure).reshape(height, width)
+        depth, conf = self.depth(view)
+        return upsampled_depth(depth, conf, view.size, size, sure)
+
+
+def depth_at(depth: np.ndarray, conf: np.ndarray, image_size: tuple[int, int], pixels: np.ndarray,
+             sure: bool = True) -> np.ndarray:
+    """A LiDAR map's depth at image `pixels` (N, 2, in an image of `image_size`, width x height), interpolated between
+    the map's pixel centres; NaN outside the image, and with `sure`, where any of the four it is taken from is unsure."""
+    rows, cols = depth.shape
+    x = pixels[:, 0] * cols / image_size[0] - 0.5
+    y = pixels[:, 1] * rows / image_size[1] - 0.5
+    inside = np.isfinite(x) & np.isfinite(y) & (x >= 0) & (y >= 0) & (x <= cols - 1) & (y <= rows - 1)
+    out = np.full(len(pixels), np.nan)
+    x, y = x[inside], y[inside]
+    x0, y0 = np.minimum(x.astype(int), cols - 2), np.minimum(y.astype(int), rows - 2)
+    fx, fy = x - x0, y - y0
+    corners = [(y0, x0), (y0, x0 + 1), (y0 + 1, x0), (y0 + 1, x0 + 1)]
+    weights = [(1 - fx) * (1 - fy), fx * (1 - fy), (1 - fx) * fy, fx * fy]
+    value = sum(w * depth[r, c] for w, (r, c) in zip(weights, corners))
+    if sure:
+        unsure = np.any([conf[r, c] != LIDAR_SURE for r, c in corners], axis=0)
+        value = np.where(unsure, np.nan, value)
+    out[inside] = value
+    return out
+
+
+def upsampled_depth(depth: np.ndarray, conf: np.ndarray, image_size: tuple[int, int],
+                    size: tuple[int, int] | None = None, sure: bool = True) -> np.ndarray:
+    """A LiDAR map's depth as a (height, width) map at `size` (the image's, `image_size`, by default), interpolated as
+    `depth_at` does."""
+    width, height = size or image_size
+    v, u = np.mgrid[0:height, 0:width]
+    pixels = np.c_[(u.ravel() + 0.5) * image_size[0] / width, (v.ravel() + 0.5) * image_size[1] / height]
+    return depth_at(depth, conf, image_size, pixels, sure).reshape(height, width)
 
 
 class Scan(Capture):
@@ -249,6 +271,11 @@ class Scan(Capture):
         if len(rooms) != 1:
             raise SystemExit(f"{self.folder} has {len(rooms)} rooms; one is handled")
         return rooms[0]
+
+    def photo(self, view: View) -> Image.Image:
+        """The view's colour image, as the app wrote it: its intrinsics and pose are the image's own, so it needs no
+        turning (an ARKitScenes venue's does)."""
+        return Image.open(view.image).convert("RGB")
 
     @cached_property
     def diagnostics(self) -> dict:
@@ -453,13 +480,127 @@ def _room_name(scan: Path) -> str:
     return "-".join(parts[1:-1]) if len(parts) > 2 and parts[0] == "Scan" and parts[-1].isdigit() else scan.name
 
 
+LEFT_OUT_FILE = "left_out.json"
+
+
+@dataclass
+class LeftOutView:
+    """A frame a per-venue run is not given, and why."""
+
+    name: str
+    kind: str  # "input" or "keyframe", as `GivenFrame.kind`
+    why: str
+
+
+@dataclass
+class LeftOut:
+    """The frames a per-venue run of one of our scans leaves out (`left_out.json` in the run): a view whose pose failed
+    gate 0, or an input shot that failed the scan check, would hand the stages a frame that disagrees with the rest.
+    Written at import; `inputs` reads it back and never gives these frames."""
+
+    views: list[LeftOutView] = field(default_factory=list)
+
+    def write(self, run_dir: Path) -> None:
+        (run_dir / LEFT_OUT_FILE).write_text(json.dumps({"views": [asdict(v) for v in self.views]}, indent=1) + "\n")
+
+    @classmethod
+    def read(cls, run_dir: Path) -> "LeftOut":
+        path = run_dir / LEFT_OUT_FILE
+        if not path.exists():
+            return cls()
+        return cls([LeftOutView(**v) for v in json.loads(path.read_text())["views"]])
+
+    def names(self, kind: str) -> set[str]:
+        return {v.name for v in self.views if v.kind == kind}
+
+
+def start_venue_run(capture: Capture, runs: Path, condition: str, name: str, dataset: str) -> Path:
+    """A per-venue run's folder, `<stamp>-<name>-<condition>`, with its manifest: the capture and the condition, no
+    shot and no photo. Refused unless the capture holds what such a run relies on (`contents`), which `inputs` would
+    refuse later anyway. Both sources' venue imports start their run here."""
+    if condition not in PER_VENUE:
+        raise SystemExit(f"{condition!r} is a run per input shot, not per venue")
+    held = contents(capture)
+    if not held.ok:
+        raise SystemExit(f"{capture.name} lacks {', '.join(held.missing)}: no {condition} run")
+    run_dir = runs / f"{datetime.now():%Y%m%d-%H%M%S}-{name}-{condition}"
+    run_dir.mkdir(parents=True)
+    note_source(run_dir, capture.folder, scan=str(capture.folder), condition=condition, dataset=dataset)
+    return run_dir
+
+
+def _checked_scan(scan: Path, refs: Path) -> tuple[Scan, dict]:
+    """The scan with its shot roles chosen and its board's keyframes found (each once, then read back), and its check
+    (`scancheck`); a scan that fails the check is refused. Every shot's reference is written under `refs`."""
+    from aomma.data.scanapi import scan_manifest
+    from aomma.data.scancheck import check_scan, describe, usable
+    from aomma.data.scanroles import assign, board_keyframes, needs_roles
+
+    try:
+        scan_manifest(scan)
+    except ValueError as error:
+        raise SystemExit(f"{scan.name}: {error}; no runs made") from None
+    whole = Scan(scan, refs)
+    if needs_roles(whole):
+        assign(whole, refs)
+        whole = Scan(scan, refs)
+    board_keyframes(whole, refs)
+    check = check_scan(whole, refs)
+    print("\n".join(describe(check)))
+    if not usable(check):
+        raise SystemExit(f"{scan.name} failed its check (refs/{scan.name}/scan_check.json): no runs made")
+    room = whole.room
+    for view in whole.shots:
+        ref = reference(view.info, room)
+        ref["scan"] = str(scan)
+        ref_dir = refs / scan.name / view.name
+        ref_dir.mkdir(parents=True, exist_ok=True)
+        depth, conf = whole.depth(view)
+        np.save(ref_dir / "reference_depth.npy", depth)
+        np.save(ref_dir / "reference_conf.npy", conf)
+        (ref_dir / "reference.json").write_text(json.dumps(ref, indent=2))
+    return whole, check
+
+
+def _import_venue(whole: Scan, check: dict, runs: Path, refs: Path, condition: str) -> Path:
+    """One run for the whole scan under a per-venue condition. Its keyframes are drawn once and frozen
+    (`keyframes.assign`). An input shot that failed the scan check or whose pose failed gate 0 is left out of the run
+    and named in its `left_out.json`; a run left with no frame is refused. Gate 0 judges shots only
+    (`posecheck.check_poses`), so no keyframe has a verdict to leave it out by; the draw already keeps out keyframes
+    showing the board."""
+    from aomma.data.keyframes import assign, given
+    from aomma.data.scancheck import pose_failures
+
+    assign(whole, refs=refs)
+    pose_off = pose_failures(whole.name, refs)
+    left = LeftOut()
+    kept = 0
+    for kind, views in (("input", [s for s in whole.shots if s.role == "input"]), ("keyframe", given(whole, refs))):
+        for view in views:
+            shot_check = check["shots"].get(view.name) if kind == "input" else None
+            if shot_check is not None and not shot_check["ok"]:
+                left.views.append(LeftOutView(view.name, kind, "scan check: " + "; ".join(shot_check["problems"])))
+            elif kind == "input" and view.name in pose_off:
+                left.views.append(LeftOutView(view.name, kind, f"pose failed gate 0: {pose_off[view.name]}"))
+            else:
+                kept += 1
+    if not kept:
+        raise SystemExit(f"{whole.name}: every frame is left out ({len(left.views)}): no {condition} run")
+    run_dir = start_venue_run(whole, runs, condition, whole.name, "aommacapture")
+    left.write(run_dir)
+    for view in left.views:
+        print(f"{whole.name} {view.kind} {view.name} left out: {view.why}", flush=True)
+    return run_dir
+
+
 def import_capture(scan: Path, runs: Path = Path("runs"), refs: Path = REFS, seed_offset: int = 0,
                    condition: str = "photo") -> list[Path]:
     """Make a run folder for each input shot in `scan`, holding the photo and run.json, and every shot's reference under `refs`.
 
     A `seed_offset` other than 0 moves every model's seeds in the runs, for a second draw of the same shots. The
     `condition` (one of `CONDITIONS`) is written in each run.json; the run gets what it allows only through `inputs`.
-    A run that is not `photo` is named with its condition, so the ladder's columns of one shot stay apart.
+    A run that is not `photo` is named with its condition, so the ladder's columns of one shot stay apart. A per-venue
+    condition (`PER_VENUE`) makes one run for the whole scan instead (`_import_venue`).
 
     Shots from scans older than the shot roles count as input shots. Shots whose role the app left to us (contract
     0.10) get roles chosen once by `scanroles` (the board's shots and a seeded draw held back). The scan is checked first (`scancheck`):
@@ -468,44 +609,19 @@ def import_capture(scan: Path, runs: Path = Path("runs"), refs: Path = REFS, see
     references are not to be trusted. Under a condition that gives the pose, the shot gets no run: the pose would be
     handed to the stages as measured.
     """
-    from aomma.data.scanapi import scan_manifest
-    from aomma.data.scancheck import check_scan, describe, usable
-
     if condition not in CONDITIONS:
         raise SystemExit(f"unknown condition {condition!r}")
-
-    try:
-        scan_manifest(scan)
-    except ValueError as error:
-        raise SystemExit(f"{scan.name}: {error}; no runs made") from None
-    from aomma.data.scanroles import assign, board_keyframes, needs_roles
-
-    whole = Scan(scan, refs)
-    if needs_roles(whole):
-        assign(whole, refs)
-        whole = Scan(scan, refs)
-    board_keyframes(whole, refs)
-    shots = [s.info for s in whole.shots]
-    room = whole.room
-    check = check_scan(whole, refs)
-    print("\n".join(describe(check)))
-    if not usable(check):
-        raise SystemExit(f"{scan.name} failed its check (refs/{scan.name}/scan_check.json): no runs made")
+    whole, check = _checked_scan(scan, refs)
+    if condition in PER_VENUE:
+        return [_import_venue(whole, check, runs, refs, condition)]
     from aomma.data.scancheck import pose_failures
 
     pose_off = pose_failures(scan.name, refs)
     stamp = f"{datetime.now():%Y%m%d-%H%M%S}"
     made = []
-    for shot in shots:
-        ref = reference(shot, room)
-        ref["scan"] = str(scan)
-        ref_dir = refs / scan.name / shot["name"]
-        ref_dir.mkdir(parents=True, exist_ok=True)
-        depth, conf = whole.depth(whole.shot(shot["name"]))
-        np.save(ref_dir / "reference_depth.npy", depth)
-        np.save(ref_dir / "reference_conf.npy", conf)
-        (ref_dir / "reference.json").write_text(json.dumps(ref, indent=2))
-        if ref["role"] != "input" or not check["shots"][shot["name"]]["ok"]:
+    for view in whole.shots:
+        shot = view.info
+        if view.role != "input" or not check["shots"][shot["name"]]["ok"]:
             continue
         if shot["name"] in pose_off:
             if "pose" in CONDITIONS[condition]:
@@ -526,12 +642,51 @@ def import_capture(scan: Path, runs: Path = Path("runs"), refs: Path = REFS, see
         if ExifTags.Base.FocalLengthIn35mmFilm in exif.get_ifd(ExifTags.IFD.Exif):
             shutil.copyfile(still, run_dir / "photo.jpg")
         else:
-            exif.get_ifd(ExifTags.IFD.Exif)[ExifTags.Base.FocalLengthIn35mmFilm] = round(ref["intrinsics"]["focal_35mm"])
+            exif.get_ifd(ExifTags.IFD.Exif)[ExifTags.Base.FocalLengthIn35mmFilm] = round(focal_35mm(view.k[0, 0], *view.size))
             photo.save(run_dir / "photo.jpg", quality=95, exif=exif)
         note_source(run_dir, run_dir / "photo.jpg", scan=str(scan), shot=shot["name"], condition=condition,
                     **({"seed_offset": seed_offset} if seed_offset else {}))
         made.append(run_dir)
     return made
+
+
+@dataclass
+class GivenFrame:
+    """One frame a run is given under a condition with `shots` or `keyframes`: what the phone measured at that
+    moment, in ARKit's world (+y up), and its photo on demand."""
+
+    name: str
+    kind: str  # "input" (an input shot) or "keyframe" (a drawn keyframe)
+    camera_to_world: np.ndarray  # 4x4
+    intrinsics: dict  # fx, fy, cx, cy at the photo's width x height, as `View.intrinsics`
+    depth: np.ndarray  # metres, at the depth map's size
+    conf: np.ndarray  # ARKit's confidence, 0-2
+    _capture: "Capture"
+    _view: View
+
+    @property
+    def size(self) -> tuple[int, int]:
+        """The photo's (width, height), which `intrinsics` are given at."""
+        return self.intrinsics["width"], self.intrinsics["height"]
+
+    def upsampled_depth(self, size: tuple[int, int] | None = None, sure: bool = True) -> np.ndarray:
+        """The frame's LiDAR depth as a (height, width) map at `size` (the photo's by default), as
+        `Capture.upsampled_depth` gives it."""
+        return upsampled_depth(self.depth, self.conf, self.size, size, sure)
+
+    def photo(self):
+        """The frame's colour image, upright (PIL)."""
+        from PIL import Image
+
+        return self._capture.photo(self._view) if hasattr(self._capture, "photo") else Image.open(self._view.image)
+
+
+def _given(scan: "Capture", views: list[View], kind: str) -> list[GivenFrame]:
+    found = []
+    for view in views:
+        depth, conf = scan.depth(view)
+        found.append(GivenFrame(view.name, kind, view.camera_to_world, view.intrinsics, depth, conf, scan, view))
+    return found
 
 
 def _manifest(run_dir: Path) -> dict:
@@ -556,6 +711,9 @@ def inputs(run_dir: Path) -> dict:
     `depth`: the shot's LiDAR depth (metres) and ARKit confidence, at the depth map's size.
     `pose`: `camera_to_world` (4x4, ARKit's world, +y up) and `intrinsics` (fx, fy, cx, cy at the photo's width x height).
     `mesh`: `mesh`, the scan's fused mesh (`Mesh`, ARKit's world), only from a scan whose `contents` pass.
+    `shots`, `keyframes`: `frames`, a `GivenFrame` per input shot of the scan and, with `keyframes`, per keyframe drawn
+    for it (`data.keyframes`, frozen; refused if none is drawn yet). The per-shot keys above come only from a run
+    made from one shot.
     """
     manifest = _manifest(run_dir)
     condition = manifest.get("condition", "photo")
@@ -564,9 +722,7 @@ def inputs(run_dir: Path) -> dict:
     allowed = CONDITIONS[condition]
     if not allowed:
         return {}
-    missing = set(allowed) - {"depth", "pose", "mesh", "gravity"}
-    # Keyframes, when built, come from `scanroles.keyframes_for_runs`: a keyframe showing the marker board is never
-    # given to a run.
+    missing = set(allowed) - {"depth", "pose", "mesh", "gravity", "shots", "keyframes"}
     if missing:
         raise SystemExit(f"{run_dir}: condition {condition!r} needs {', '.join(sorted(missing))}, which is not built yet")
     scan = open_capture(Path(manifest["scan"]))
@@ -575,8 +731,24 @@ def inputs(run_dir: Path) -> dict:
         if not held.ok:
             raise SystemExit(f"{run_dir}: condition {condition!r} needs a scan with {', '.join(held.missing)}; "
                              f"{scan.name} (contract {held.version}) lacks them")
+    found: dict = {}
+    # Frames the import left out (a pose that failed gate 0, a shot that failed the scan check) are never given.
+    left = LeftOut.read(run_dir)
+    if "shots" in allowed:
+        out = left.names("input")
+        found["frames"] = _given(scan, [s for s in scan.shots if s.role == "input" and s.name not in out], "input")
+    if "keyframes" in allowed:
+        # Only the frozen draw, which never holds a keyframe showing the marker board or one near a reference.
+        from aomma.data.keyframes import given
+
+        out = left.names("keyframe")
+        found["frames"] = found.get("frames", []) + _given(scan, [k for k in given(scan) if k.name not in out],
+                                                           "keyframe")
+    if "mesh" in allowed:
+        found["mesh"] = scan.surface
+    if "shot" not in manifest:
+        return found
     shot = scan.view(manifest["shot"])
-    found = {}
     if "depth" in allowed:
         found["depth"], found["conf"] = scan.depth(shot)
     if "gravity" in allowed:
@@ -585,8 +757,6 @@ def inputs(run_dir: Path) -> dict:
     if "pose" in allowed:
         found["camera_to_world"] = shot.camera_to_world
         found["intrinsics"] = shot.intrinsics
-    if "mesh" in allowed:
-        found["mesh"] = scan.surface
     return found
 
 

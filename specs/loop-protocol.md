@@ -20,14 +20,19 @@ user, judged on the baseline before and after, and recorded in the ledger. An ag
 - **Our own scans** (a different phone from ARKitScenes' iPad) are reported beside every result, and gate only once
   there are 3 rooms (`ours_gate_from`): a gate on one room would be chapter 1's fitting again.
 
-## The score and the two conditions
+## The score and the conditions
 
 - Every change is judged by the end-to-end score (`specs/score.md`), on ARKitScenes' rooms (`accept_source`), on the
   pixels an input saw against both the LiDAR and the laser (`accept_on`). The whole view is a guard: no score of the
   accepting source may get worse, so a change cannot gain on seen pixels by building less of the room.
-- **Depth confirms, photo is guarded.** Each change is built from the scan with depth, which must gain, and from the
-  photo alone, which must not lose. Only depth goes on to val. The user may swap the confirming condition at a block
-  boundary, recorded before the next block starts, never per change and never after seeing a change's val numbers.
+- **Dense confirms, nothing is guarded** (the user, 10 December, when the loop restarted on the 3D-first pipeline;
+  `loop/loopledger.py`, `GUARDS`). Each change is built once per dev room from the room's 3 inputs and 20 drawn
+  keyframes (`dense`), scored on its twin, and must gain there; only dense goes on to val. A change to the dense
+  stages touches the one-photo pipeline only through the box code they share (`proxy`, `square`, `support`), and a
+  break there would show at chapter 2's photo stretch goal; the failure groups say which stages a change touches.
+  Block 1 confirmed on depth and guarded photo, each change built in both: its records keep that meaning.
+- **The confirming condition** may change at a block boundary only, recorded before the next block starts, never per
+  change and never after seeing a change's val numbers; so may the guard, the user's decision and a measure change.
 
 ## A proposal
 
@@ -36,6 +41,10 @@ user, judged on the baseline before and after, and recorded in the ledger. An ag
 - **Registered before its first run** (`loop/proposals.py`): the target group and its cost, the hypothesis, the score
   it expects to move and by how much, and the switch it adds. Written once and hashed into the ledger; every later step
   refuses a registration whose hash differs, so an expectation cannot be rewritten after a result.
+- **Its cost, measured** (the user, 10 December): what the change adds to every iteration, per venue, its build and
+  its score, and the scene's size, measured on copies of the block's dev baseline runs (`tools/proposal_cost.py`)
+  before it is registered; registration refuses without it. Every accepted change stays in every later build, so the
+  loop weighs what it costs beside what it gains. Each dev verdict records how long its attempt took.
 - **Behind a switch, off by default,** on its own branch. The arm is the same commit with the switch on, so the switch
   is all that differs, and the block's baseline runs are reused. An arm is refused if anything a build reads has
   changed on dev since the baseline (`loop/baseline.py`).
@@ -49,22 +58,31 @@ user, judged on the baseline before and after, and recorded in the ledger. An ag
 
 - **On dev** (`loop/acceptance.py`): on each score in `accept_on`, the paired gain's 95% interval lies wholly on the
   side of a gain and its mean is at least the floor; no other score of the accepting source has its interval wholly
-  on the side of a loss with a mean loss of at least the smallest loss refused; and the guarded condition is not worse
-  beyond its one-sided interval, by the same measure.
-- **The smallest loss refused** (`smallest_loss_cm`, 0.15 cm on every guarded score): val's noise on depth, the
+  on the side of a loss with a mean loss of at least the smallest loss refused; and a guarded condition, where there
+  is one, is not worse beyond its interval, by the same measure.
+- **The twin's form, on dev and val** (`specs/score.md`, "The twin's form"; the user, 10 December): a change whose
+  twin is out of form on any venue is refused, whatever its scores. A baseline out of form is reported, not judged.
+  On val only the count of venues out of form is kept, never which.
+- **The smallest loss refused** (`smallest_loss_cm`, 0.10 cm): val's noise in the confirming condition, the
   smallest fall the block's end counts as real, so dev refuses no loss that nothing later could confirm. A sure loss
-  under it is printed with the verdict; three a block can add up to about 0.45 cm, which the block's end guards.
-- **VLM flips are left out of dev's verdict** (`loop/flips.py`). qwen4 at temperature 0 now and then answers the same
-  prompt and image differently, and one flipped answer changes a whole input; a change that did nothing moved 8 of 54
-  depth inputs and failed a guard on that alone. A model sees only its prompt and image, so such a reply is not the
-  change's doing: an input whose first difference between the arms is one is left out of both arms, and the rest is
-  judged. On the dry run every score then compared at exactly 0. An input whose first difference is a prompt or image
-  is the change at work and stays. The full comparison is judged too and recorded beside, so the rule can be undone
-  from the ledger. Val is judged on every input: it is held out, and its noise is allowed for at the block's end.
-- **The floor** (`floors_cm`, 1.36 cm on both seen scores): the smallest gain val can confirm for a typical change,
+  under it is printed with the verdict. Block 1 used 0.15 cm, val's noise on depth; dense's was set from its noise
+  pair. One number on every score, whole view and seen alike: a guard scaled to the gain would be a measure change.
+- **VLM flips cannot enter a dense comparison** (the user, 10 December; `vlm/replay.py`). qwen4 at temperature 0 now
+  and then answers the same prompt and image differently. A model sees only its request, so a reply that differs on
+  the same request is not the change's doing. Under dense, every build the loop compares with a baseline (an attempt,
+  a val confirm, a block's end) reuses the baseline run's recorded reply to each question asked the same way (model,
+  options, prompt, schema and image's bytes) and asks the model only what the change altered. No venue is left out.
+  Block 1, with three one-photo inputs a venue, left an input whose first difference between the arms was such a
+  reply out of both arms instead (`loop/flips.py`, `LEAVE_OUT`): under dense an input is a whole venue, and a flip in
+  one of its 35 or so questions must not throw it out. The noise pair is measured both ways: two fresh builds (the
+  flips' size) and a build replaying the first (the noise a comparison carries).
+- **The floor** (`floors_cm`, 1.3 cm on both seen scores): the smallest gain val can confirm for a typical change,
   1.68 times the room-to-room spread of real changes' effects on dev over the square root of val's rooms with a seen
-  score, and never below val's run-to-run noise. A number not yet set makes every verdict "undecided" rather than
-  letting a change through.
+  score, and never below val's run-to-run noise. Block 1's 1.36 cm rested on one-photo runs, each room averaging its 3
+  inputs; dense's uses the same spread (4.5 cm, the only one measured from real changes) over val's 35 venues, until a
+  block has real dense changes to measure it from. The floor refuses small gains after they are paid for; working on
+  the largest failure groups first is the proposer's choice, not the floor's. A number not yet set makes every verdict "undecided" rather than letting a change through, and a block
+  does not open while a number it reads is unset (`loop/acceptance.py`, `unset`).
 - **On val,** only after dev accepts and in the confirming condition only: the one-sided 80% interval lies on the side
   of a gain. Not "keeps half its dev gain": a change that just clears dev's bar has, by selection, a dev gain inflated
   by noise, so a real change often keeps well under half of it. The half is asked of a block, where that luck averages
@@ -73,19 +91,28 @@ user, judged on the baseline before and after, and recorded in the ledger. An ag
 ## Blocks and the stop rule
 
 - **Pace** (`block_days`, 7): a block starts at most a week after the last one started; the harness refuses sooner.
+  A closed block's start does not count (the user, 10 December): its pipeline was replaced, so nothing it tried is
+  kept, and the next block is the loop's start again.
   A block of three costs up to about 50 h of machine time (a dev attempt 4 h 38 min on the dry run, a val confirm
   about as long), and the week leaves room for other work and for the user's reading.
 
 - **Blocks of 3, 3, then 5 decided proposals** (`loop/blocks.py`, `SIZES`). Which rooms are in each split is frozen for
   a block.
-- **At a block's end,** val is re-measured with the block's accepted changes on, in both conditions.
-  - **The photo guard:** photo no worse, by a one-sided interval, than at the block's start and than at the loop's
+- **At a block's end,** val is re-measured with the block's accepted changes on, in every condition the block builds.
+  - **The guard,** where the confirming condition has one (block 1's photo; dense has none): no worse, by a one-sided interval, than at the block's start and than at the loop's
     start, so losses under the noise cannot pile up over blocks. A failure is traced on dev by turning the block's
     changes off one at a time, the cause reverted, and val re-measured once.
   - **The stop rule:** the loop stops if val gained less than half the block's summed dev gains (`RATIO`), or ended
-    lower than the block's start by more than val's own noise (`val_noise_cm`, depth 0.15 cm). Inside that noise, a
+    lower than the block's start by more than val's own noise (`val_noise_cm`, per condition: depth 0.15 cm; dense 0.10 cm, about one flip on one venue, since a build replaying
+    the baseline's replies scores exactly the baseline). Inside that noise, a
     block of 3 re-measures once and stops only if it repeats. When it stops, the acceptance rule is fixed before
     anything else is tried.
+- **Closing a block when its pipeline is replaced,** or when the user judges it not worth running on the pipeline
+  as it stands (block 2, 10 December: large known defects first) (the user's decision only): `aomma loop-block-close --reason`
+  records it in the ledger, with no verdict. Refused while any of the block's proposals has no outcome. Its records
+  stay; nothing it accepted is merged; the code it measured may then change on dev. The next block starts the loop
+  afresh (`loop_start`): new baselines from the new pipeline, and any guard measured from them, not from the
+  old pipeline's start.
 - **Re-setting the ratio,** a measure change: not before 15 audit-passed and 5 audit-failed changes. Then the largest
   value that at least 80% of audit-passed changes clear and that at least half of audit-failed changes fail. Never
   below a quarter without the user's decision.

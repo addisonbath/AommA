@@ -176,8 +176,22 @@ def _decide(proposal: str) -> list[str]:
         if check:
             said.append(check)
     if blocks.block_full(entries):
-        said.append("the block's proposals are all decided: its end is next (val in both conditions)")
+        said.append("the block's proposals are all decided: its end is next (val in every condition built)")
     return said
+
+
+def change_described(entries: list[Entry], proposal: str) -> str:
+    """What the proposal's change does, in plain words, for the audit's page: its latest attempt commit's subject, with
+    the switch named at its end left off (the page names it). The subject says what the change does, not that it
+    helps, so it tells the eye where to look without telling it what to see; "" if it cannot be read."""
+    attempts = [e for e in entries if isinstance(e, Attempt) and e.proposal == proposal]
+    if not attempts:
+        return ""
+    try:
+        subject = _git("log", "-1", "--format=%s", attempts[-1].commit).strip()
+    except subprocess.CalledProcessError:
+        return ""
+    return re.sub(r"\s*\(switch [^)]*\)$", "", subject)
 
 
 def audit_drawn(proposal: str) -> list[str]:
@@ -192,9 +206,10 @@ def audit_drawn(proposal: str) -> list[str]:
         return [f"not audited ({why})"]
     _append(drawn)
     reg = next(e for e in entries if isinstance(e, Registered) and e.proposal == proposal)
+    described = change_described(entries, proposal)
     for venue in drawn.venues:
         audit.page(Path("eye"), proposal, venue, found.before, found.after, Path("runs"),
-                   f"{reg.change.kind} {reg.change.name}", Path("lab") / "loop-audit" / proposal)
+                   f"{reg.change.kind} {reg.change.name}", Path("lab") / "loop-audit" / proposal, described)
     return [f"audited ({why}): {len(drawn.venues)} dev venues in the Review tab"]
 
 
@@ -204,17 +219,42 @@ def dev_verdict(proposal: str, attempt_number: int, compare_folders: dict[str, P
     verdict is recorded with it."""
     entries = loopledger.read()
     full = {condition: _compare(folder) for condition, folder in compare_folders.items()}
-    free = {condition: flips.flip_free(folder, Path(f"{folder}-flip-free")) for condition, folder in compare_folders.items()}
+    free = {condition: flips.flip_free(folder, Path(f"{folder}-flip-free")) if condition in flips.LEAVE_OUT
+            else full[condition] for condition, folder in compare_folders.items()}
     verdict = proposals.dev_verdict(entries, proposal, attempt_number, free, acceptance.load(), head(), now(), full)
+    verdict.minutes = _round_minutes(next(iter(compare_folders.values())).parent)
     _append(verdict)
     word = {True: "accepted", False: "rejected", None: "undecided"}
     lines = [f"dev, attempt {attempt_number}: {word[verdict.accepted]}"
              + (f" ({', '.join(verdict.failed)})" if verdict.failed else "")
-             + f"; {', '.join(f'{c} {n}' for c, n in verdict.dropped.items())} flipped inputs left out"]
+             + f"; {', '.join(f'{c} {n}' for c, n in verdict.dropped.items())} flipped inputs left out"
+             + (f"; the attempt took {verdict.minutes:.0f} min" if verdict.minutes is not None else "")]
     if verdict.full_accepted != verdict.accepted:
         lines.append(f"  with every input it would be {word[verdict.full_accepted]}"
                      + (f" ({', '.join(verdict.full_failed)})" if verdict.full_failed else ""))
     return lines + _decide(proposal) + _flip_report(compare_folders)
+
+
+def _round_minutes(folder: Path) -> float | None:
+    """How long the round in `folder` spent running its steps, in minutes: each step's span, from its first item's
+    start to its last item's end (now, for the step still running, this verdict's), summed; None if unknown.
+
+    Not the round's start to now: a round may wait for the VLM's turn before its first step and be paused between
+    steps for a higher-priority round, and neither is the change's time; nor would a verdict run again by hand later
+    be. Within a step the span is wall time, so items built side by side are not counted twice."""
+    try:
+        steps = json.loads((folder / "round.json").read_text())["steps"]
+    except (OSError, KeyError, ValueError):
+        return None
+    now_s = datetime.strptime(now(), "%Y-%m-%d %H:%M:%S").timestamp()
+    total, any_step = 0.0, False
+    for step in steps:
+        spans = [(float(i["started"]), float(i.get("finished") or now_s)) for i in step.get("items") or []
+                 if i.get("started")]
+        if spans:
+            total += max(end for _, end in spans) - min(start for start, _ in spans)
+            any_step = True
+    return round(total / 60, 1) if any_step else None
 
 
 def _flip_report(compare_folders: dict[str, Path]) -> list[str]:
@@ -267,6 +307,15 @@ def abandon(proposal: str, reason: str) -> Outcome:
     if any(isinstance(e, Outcome) and e.proposal == proposal for e in entries):
         raise SystemExit(f"{proposal} has an outcome")
     return _append(Outcome(at=now(), commit=head(), proposal=proposal, result="abandoned", reason=reason))
+
+
+def close_block(reason: str) -> loopledger.BlockClosed:
+    """Close the block under way without a verdict: the user's decision when the pipeline it measures is replaced
+    (`blocks.block_close`)."""
+    try:
+        return _append(blocks.block_close(loopledger.read(), reason, head(), now()))
+    except ValueError as error:
+        raise SystemExit(str(error)) from None
 
 
 _FLAG = r"^({attr}\s*(?::\s*bool)?\s*=\s*)(True|False)\b"
@@ -336,13 +385,21 @@ def _one_commit(folders: dict[str, str], name: str) -> str:
 def block_start(dev: dict[str, str], val_folders: dict[str, str], val_venues: int,
                 equivalent_by: list[Path] | None = None, environment: dict | None = None) -> loopledger.BlockStart:
     """The next block, recording its baselines' commits and the model servers now, refused sooner than `block_days`
-    after the last block's start. Val's baseline built at another
+    after the last block's start (unless that block was closed: its pipeline replaced, it measured nothing the next
+    builds on, and the pace bounds tries against val, of which a closed block made none it keeps), or while a number of the protocol it reads is unset (`acceptance.unset`). Val's
+    baseline built at another
     commit than dev's, with build-relevant changes between them, needs comparisons showing the two build the same
     (`equivalent_by`, each passing `no_drift`)."""
     entries = loopledger.read()
-    days = acceptance.load().block_days
+    protocol = acceptance.load()
+    condition = blocks.next_condition(entries)
+    missing = acceptance.unset(protocol, condition)
+    if missing:
+        raise SystemExit(f"a block confirmed in {condition} reads numbers not set in config/protocol.json: "
+                         f"{', '.join(missing)}; the user sets them (a measure change) first")
+    days = protocol.block_days
     started = [e for e in entries if isinstance(e, loopledger.BlockStart)]
-    if days and started:
+    if days and started and not blocks._closed_last(entries):
         since = datetime.strptime(now(), "%Y-%m-%d %H:%M:%S") - datetime.strptime(started[-1].at, "%Y-%m-%d %H:%M:%S")
         if since.total_seconds() < days * 86400:
             raise SystemExit(f"block {started[-1].block} started {started[-1].at}: a block starts at most every "
@@ -418,8 +475,8 @@ def _scores(comparison: dict, protocol: acceptance.Protocol) -> dict[str, loople
 
 def block_verdict(out: Path) -> list[str]:
     """The block's end from its round's comparisons: the stop rule on the protocol's first accepted score in the
-    confirming condition, with val's noise from the protocol, and the guard on the other; appended, with what
-    follows."""
+    confirming condition, with val's noise from the protocol, and the guard on the guarded condition where there is
+    one; appended, with what follows."""
     entries = loopledger.read()
     block = blocks.current_block(entries)
     if block is None:
@@ -430,17 +487,19 @@ def block_verdict(out: Path) -> list[str]:
         raise SystemExit(f"val's noise on {block.condition} is not set (config/protocol.json, val_noise_cm): the user "
                          f"sets it; then `aomma loop-block-verdict {out}` again")
     score = protocol.accept_on[0]
-    guard = {name: _scores(_compare(out / f"guard-{name}"), protocol) for name in ("block-start", "loop-start")}
+    guard = ({name: _scores(_compare(out / f"guard-{name}"), protocol) for name in ("block-start", "loop-start")}
+             if loopledger.GUARDS[block.condition] else {})
     entry = blocks.block_end(entries, _scores(_compare(out / "val-change"), protocol), noise, guard, score, head(),
                              now())
     _append(entry)
     val_gain = -entry.val_change[score].mean_cm
     said = [f"block {entry.block}: {entry.decision}; val {val_gain:+.2f} cm on {score} against dev's summed "
-            f"{sum(entry.dev_gains_cm):+.2f} (ratio {entry.ratio}), noise {noise} cm; guard "
-            f"{'passed' if entry.guard_passed else 'failed'}"]
+            f"{sum(entry.dev_gains_cm):+.2f} (ratio {entry.ratio}), noise {noise} cm; "
+            + (f"guard {'passed' if entry.guard_passed else 'failed'}" if guard else "nothing guarded")]
     if entry.decision == "continue":
         said.append("next block, after any condition change or val growth the user decides: aomma loop-block-start "
-                    + " ".join(f"--{s}-{c} {out}/score-{s}-{c}" for s in ("dev", "val") for c in ("depth", "photo"))
+                    + " ".join(f"--{s}-{c} {out}/score-{s}-{c}" for s in ("dev", "val")
+                               for c in loopledger.arms(block.condition))
                     + f" --val-venues {block.val_venues}")
     elif entry.decision == "remeasure":
         said.append("inside val's noise in a block of 3: measure once more with `aomma loop-block-end`")
@@ -450,6 +509,19 @@ def block_verdict(out: Path) -> list[str]:
         said.append("the guard failed: the block's changes are traced on dev in that condition, one at a time; the "
                     "user decides what is reverted")
     return said
+
+
+def measure_change(what: str, old: str, new: str, reason: str) -> loopledger.MeasureChange:
+    """The user's measure change, recorded (specs/loop-protocol.md: decided by the user, judged on the baseline
+    before and after, recorded in the ledger). Refused inside a block: the rules a block is judged by are frozen
+    for it."""
+    entries = loopledger.read()
+    if not blocks.at_boundary(entries):
+        raise SystemExit("a measure change is made between blocks, not inside one")
+    if not reason.strip():
+        raise SystemExit("a measure change is recorded with its reason")
+    return _append(loopledger.MeasureChange(at=now(), commit=head(), what=what, old=old, new=new, reason=reason,
+                                            by="the user"))
 
 
 def no_drift(compare_folders: list[Path]) -> tuple[bool, list[str]]:

@@ -8,7 +8,7 @@ import json
 import pytest
 
 from aomma.loop import loopledger
-from aomma.loop.loopledger import (Attempt, AuditDrawn, AuditVerdict, BlockEnd, BlockStart, Change, ConditionChange,
+from aomma.loop.loopledger import (Attempt, AuditDrawn, AuditVerdict, BlockClosed, BlockEnd, BlockStart, Change, ConditionChange,
                                    DevVerdict, MeasureChange, Merged, Outcome, Registered, Review, Score,
                                    ValGrowth, ValVerdict)
 
@@ -43,6 +43,7 @@ def _all_kinds() -> list:
         BlockEnd(at=AT, commit=COMMIT, block=1, condition="depth", dev_gains_cm=[1.0, 2.0],
                  val_change={"lidar.capped_seen_cm": _score()}, val_noise_cm=0.1, ratio=0.5, guard={},
                  guard_passed=True, decision="continue"),
+        BlockClosed(at=AT, commit=COMMIT, block=1, reason="the pipeline it measures was replaced", by="the user"),
         MeasureChange(at=AT, commit=COMMIT, what="floors_cm.lidar.capped_seen_cm", old="1.68", new="1.35",
                       reason="val's baseline says how many venues have a seen score", by="user"),
         ConditionChange(at=AT, commit=COMMIT, before_block=2, old="depth", new="photo", reason="the user's focus"),
@@ -54,13 +55,13 @@ def _all_kinds() -> list:
 
 
 def test_one_entry_of_every_kind_round_trips(tmp_path):
-    # The folder does not exist yet: append must make it. The file must hold exactly the 13 kinds, in order.
+    # The folder does not exist yet: append must make it. The file must hold exactly one of every kind, in order.
     path = tmp_path / "lab" / "loop" / "ledger.jsonl"
     entries = _all_kinds()
     for entry in entries:
         loopledger.append(entry, path=path, names=set())
     lines = path.read_text().splitlines()
-    assert len(lines) == 14  # the brief's 13 kinds, and merged (added with the loop commands)
+    assert len(lines) == 15  # the brief's 13 kinds, merged (added with the loop commands) and block-closed
     assert {json.loads(line)["kind"] for line in lines} == set(loopledger.KINDS)
     assert loopledger.read(path) == entries
 

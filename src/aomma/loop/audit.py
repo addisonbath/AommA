@@ -45,10 +45,35 @@ ERROR_SCALE_M = 0.50
 
 # The Review tab's three verdicts, as the audit means them, and the ledger's names for them.
 MEANINGS = {
-    "pass": "better: the twin after the change is closer to the room on these inputs",
-    "fail": "worse: the twin after the change is further from the room",
-    "unsure": "can't see a difference",
+    "pass": "better: after the change the twin is closer to the real room",
+    "fail": "worse: after the change the twin is further from the real room",
+    "unsure": "can't see a difference, or can't tell which is closer",
 }
+QUESTION = "Is the twin closer to the real room after the change?"
+# A rendered depth that moved by more than this between the arms is marked as changed: well past the LiDAR's own
+# scatter on a flat surface (1-1.5 cm), so the mark shows what the change did, not rendering noise.
+CHANGED_M = 0.02
+# What the page says, in plain words, before the pictures: the eye cannot judge what it has not been told to look at.
+HOW_TO_READ = (
+    "What you are judging: the same room's twin built twice, before and after the change above, everything else the "
+    "same. Say whether the twin after the change is closer to the real room, judged by eye on the pictures and the 3D "
+    "links. The score is not shown, and neither is which way it moved, so it cannot steer the eye.\n\n"
+    "Words the change may use: an instance is one thing found in 3D; its cells are the small cubes (2 cm) of measured "
+    "points it is made of; a box is the fitted box the twin puts in its place; the shell is the walls, floor and "
+    "ceiling; a thing-mask is a photo's outline of a thing (a chair, a sink), as opposed to the room's own surfaces.\n\n"
+    "The pictures, all from one of the reference cameras (the one where the most of the twin changed):\n"
+    "- The real room: that camera's photo.\n"
+    "- Where the twin changed: the same photo, yellow where the twin's surface moved by more than "
+    f"{CHANGED_M * 100:.0f} cm between before and after. Look there.\n"
+    "- Depth error before, and after: for each pixel, how far the twin's surface is from the surface the reference "
+    "measured. White: right. Red: the twin is too far (behind the real surface; something real is missing). Blue: the "
+    "twin is too near (in front of the real surface; something is built where the room is open). Black: nothing built "
+    "at all. Grey: no measured depth to compare with. The deeper the colour, the bigger the error, at full colour from "
+    f"{ERROR_SCALE_M * 100:.0f} cm.\n\n"
+    "Better means less red, blue and black after than before where it is yellow, and nothing new that looks wrong in "
+    "3D (the 3D links open where the photo was taken). The note under the venue says how far its score moved, "
+    "without the direction: past "
+    f"{MOVED_CM:g} cm the difference should be visible; under it, can't see is a fair answer.")
 VERDICT_OF = {"pass": "better", "fail": "worse", "unsure": "cant-see"}
 META = "audit.json"
 
@@ -134,7 +159,7 @@ class InputMove:
     before_cm: float | None
     after_cm: float | None
     change_cm: float | None  # after minus before: negative is better
-    view: str | None  # the view whose score moved most, for the pictures
+    view: str | None  # the view whose score moved most; the page shows the one where most of the twin changed
     before_run: str
     after_run: str
     measure: str = "seen"  # "seen", or "whole" where no view is seen-scored in both arms
@@ -199,24 +224,72 @@ def _view_pictures(move: InputMove, before: Path, after: Path, runs_root: Path, 
     valid = lidar_valid(truth, conf)
     into.mkdir(parents=True, exist_ok=True)
     pictures = []
-    photo = into / f"{move.input}-photo.jpg"
+    # A per-venue (dense) run has no input of its own: its rows name none, and the venue is the one input.
+    name = "venue" if move.input is None else move.input
+    photo = into / f"{name}-photo.jpg"
     capture.photo(view).save(photo)
     pictures.append({"label": f"the room at reference view {move.view}", "path": str(photo)})
+    renders = {}
     for arm, folder, run in (("before", before, move.before_run), ("after", after, move.after_run)):
         render = folder / "renders" / run / f"{move.view}_{REFERENCE}.npy"
-        path = into / f"{move.input}-{arm}.png"
         if render.is_file():
-            error_image(reduce_render(np.load(render)), truth, valid).resize(
+            renders[arm] = reduce_render(np.load(render))
+    if len(renders) == 2:
+        marked = into / f"{name}-changed.jpg"
+        changed_image(capture.photo(view), renders["before"], renders["after"]).save(marked)
+        pictures.append({"label": "where the twin changed (yellow)", "path": str(marked)})
+    for arm in ("before", "after"):
+        path = into / f"{name}-{arm}.png"
+        if arm in renders:
+            error_image(renders[arm], truth, valid).resize(
                 (truth.shape[1] * 2, truth.shape[0] * 2), Image.NEAREST).save(path)
-        pictures.append({"label": f"depth error {arm}", "path": str(path)})
+        pictures.append({"label": f"depth error {arm} the change", "path": str(path)})
     return pictures
 
 
+def most_changed_view(move: InputMove, before: Path, after: Path) -> str | None:
+    """The reference view where the most of the twin changed (`changed_mask`'s pixels, on the REFERENCE's renders both
+    arms scored), or None if no view changed or none was rendered in both. The view the score moved most on can show
+    almost nothing changed when the venue barely moved; the eye needs the view with the most to judge."""
+    from aomma.scoring.endtoend import reduce_render
+
+    best, most = None, 0
+    for render in sorted((before / "renders" / move.before_run).glob(f"*_{REFERENCE}.npy")):
+        other = after / "renders" / move.after_run / render.name
+        if not other.is_file():
+            continue
+        count = int(changed_mask(reduce_render(np.load(render)), reduce_render(np.load(other))).sum())
+        if count > most:
+            best, most = render.name.removesuffix(f"_{REFERENCE}.npy"), count
+    return best
+
+
+def changed_mask(before: np.ndarray, after: np.ndarray) -> np.ndarray:
+    """Where the twin's rendered depth differs between the arms by more than CHANGED_M, or is built in one and not the
+    other (a surface added or removed)."""
+    built_a, built_b = np.isfinite(before), np.isfinite(after)
+    moved = built_a & built_b & (np.abs(np.nan_to_num(after) - np.nan_to_num(before)) > CHANGED_M)
+    return moved | (built_a != built_b)
+
+
+def changed_image(photo: Image.Image, before: np.ndarray, after: np.ndarray) -> Image.Image:
+    """The view's photo, yellow where `changed_mask` holds (scaled up to the photo from the reference's grid, which
+    covers the same view) and a little dimmed elsewhere, so the eye goes where the change acted."""
+    mask = Image.fromarray(changed_mask(before, after).astype(np.uint8) * 255).resize(photo.size, Image.NEAREST)
+    picture = np.asarray(photo.convert("RGB"), float)
+    on = np.asarray(mask) > 0
+    picture[~on] *= 0.75
+    picture[on] = 0.45 * picture[on] + 0.55 * np.array([255.0, 210.0, 0.0])
+    return Image.fromarray(picture.round().astype(np.uint8))
+
+
 def page(eye_root: Path, proposal: str, venue: str, before: Path, after: Path, runs_root: Path,
-         change: str, work: Path) -> str:
+         change: str, work: Path, described: str = "") -> str:
     """Put one audited venue in the Review tab: per input of the venue, the most moved first, the photo and the
     depth-error maps before and after, marked when the input moved past MOVED_CM, with links to both twins in the
-    3D viewer. Returns the item's id. The proposal's numbers are not shown: the eye judges the twins, not the score."""
+    3D viewer. Returns the item's id. The proposal's numbers are not shown: the eye judges the twins, not the score.
+    `described` says what the change does in plain words (the attempt commit's subject: what it does, not that it
+    helps), shown before the switch's name."""
     from aomma.dashboard import eye
     from aomma.data.arkitscenes import held_out_names
 
@@ -229,24 +302,27 @@ def page(eye_root: Path, proposal: str, venue: str, before: Path, after: Path, r
     for move in moves:
         if move.view is None:
             continue
+        move.view = most_changed_view(move, before, after) or move.view
+        what = "this venue" if move.input is None else "this input"
         if move.measure == "whole":
-            mark = (f"whole view moved {abs(move.change_cm):.1f} cm: no reference view of it is scored on what the "
-                    "input saw in both arms, so this is not a move acceptance reads")
+            mark = (f"The score of {what} over its whole view moved {abs(move.change_cm):.1f} cm (direction not shown): "
+                    "no reference view is scored on what it saw in both arms, so this is not a move acceptance reads.")
+        elif move.moved:
+            mark = (f"The score of {what} moved {abs(move.change_cm):.1f} cm (direction not shown): past "
+                    f"{MOVED_CM:g} cm, so the difference should be visible.")
         else:
-            mark = f"moved {abs(move.change_cm):.1f} cm" if move.moved else f"moved {MOVED_CM:g} cm or less"
-        groups.append({"label": f"input {move.input}", "note": mark,
+            mark = (f"The score of {what} moved {MOVED_CM:g} cm or less: the difference may be too small to see, and "
+                    "can't see is a fair answer.")
+        groups.append({"label": "the venue" if move.input is None else f"input {move.input}", "note": mark,
                        "pictures": _view_pictures(move, before, after, runs_root, work / venue),
-                       "links": [{"label": "before, in 3D", "url": f"/viewer/{move.before_run}"},
-                                 {"label": "after, in 3D", "url": f"/viewer/{move.after_run}"}]})
+                       # Both open where the reference photo was taken (`dashboard.viewer_camera`).
+                       "links": [{"label": "before, in 3D", "url": f"/viewer/{move.before_run}?view={move.view}"},
+                                 {"label": "after, in 3D", "url": f"/viewer/{move.after_run}?view={move.view}"}]})
     moved = any(m.moved for m in moves)
     item_id = eye.ask(
-        eye_root, "audit", f"Audit: {proposal}, venue {venue}",
-        "Is the twin closer to the room after the change, on these inputs?",
-        text=("Red: the twin is behind the room (too far); blue: in front; black: nothing built; grey: no reference "
-              f"depth. Full colour at {ERROR_SCALE_M * 100:.0f} cm. Inputs that moved more than {MOVED_CM:g} cm are "
-              "the ones the eye should be able to see."),
-        groups=groups, source=f"loop audit {proposal}", item_id=f"audit-{proposal}-{venue}", change=change,
-        meanings=MEANINGS)
+        eye_root, "audit", f"Audit: {proposal}, venue {venue}", QUESTION, text=HOW_TO_READ,
+        groups=groups, source=f"loop audit {proposal}", item_id=f"audit-{proposal}-{venue}",
+        change=f"{described} ({change})" if described else change, meanings=MEANINGS)
     (eye_root / item_id / META).write_text(json.dumps({
         "proposal": proposal, "venue": venue, "moved_over_5cm": moved,
         "moves": [asdict(m) for m in moves]}, indent=1))

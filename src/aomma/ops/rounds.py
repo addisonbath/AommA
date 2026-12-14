@@ -45,6 +45,14 @@ A plan:
 
 A word `{runs:<id>}` in a command stands for every run of that step.
 
+A round asks jai's VLM, and takes its turn to (`remote.take_vlm_turn`), unless its plan says why it asks nothing:
+
+    no_vlm_why = "fuses and segments only; Mask2Former runs locally"
+
+One round asks at a time, wherever it runs: qwen4 answers differently with a second request in flight (`vlm.asker`),
+and this Mac's job queue keeps only its own asks in single file, not a round's on jai. The default is to take the turn,
+so a plan that leaves the key out waits rather than asking beside another.
+
 A round has a priority (`priority.json` in its folder, 0 unless set; the dashboard or `--priority` sets it). A round
 waiting for a machine (`--on`) that outranks the round running there asks it to make way: that round pauses before
 its next command, so the one running finishes first and nothing is run twice, and carries on once the other has ended
@@ -77,6 +85,9 @@ YIELD, PAUSED = "yield", "paused"
 # or is still copying its inputs (renewed once more just before it starts).
 YIELD_STALE_S = 30 * 60
 _HOLD_POLL_S = 15
+# The marks of a round holding the VLM's turn, and of one waiting for it (holding the time it began to wait, so rounds
+# of one priority go in the order they came); `remote.under_way` reads them.
+VLM_TURN, VLM_WAITING = "vlm_turn", "vlm_waiting"
 # How often a queued round looks whether the round it waits for has finished: a minute against rounds of hours.
 _AFTER_POLL_S = 60
 # Waiting, running (live), finished either way, or skipped because an earlier step gave it no runs.
@@ -266,6 +277,11 @@ def prepare(plan_path: Path, root: Path = Path("lab"), pinned: bool = True, code
     return folder
 
 
+def asks_vlm(plan: dict) -> bool:
+    """Whether a round with `plan` asks the VLM: unless the plan says why not (`no_vlm_why`)."""
+    return not plan.get("no_vlm_why")
+
+
 def priority(folder: Path) -> int:
     """A round's priority: 0 unless set; higher rounds go first."""
     try:
@@ -345,6 +361,14 @@ def _hold_ollama(folder: Path, state: dict):
     return held
 
 
+def show_waiting(folder: Path, why: str) -> None:
+    """Show a round that has not started as paused for `why` (the VLM's turn); `run` clears it when it starts."""
+    state = json.loads((folder / STATE).read_text())
+    since = (state.get("paused") or {}).get("since") or time.time()
+    state["paused"] = {"for": [why], "since": since}
+    _save(folder, state)
+
+
 def _after(folder: Path, state: dict) -> None:
     """Before any step: wait, shown as paused, while the round named by `after` has not finished; refuse to start if
     it stopped instead of ending done, since this round was queued on what that one makes. Queued rounds are how two
@@ -358,7 +382,13 @@ def _after(folder: Path, state: dict) -> None:
             theirs = json.loads((other / STATE).read_text())
         except (OSError, json.JSONDecodeError):
             theirs = {}
-        if theirs.get("finished") and not background.alive(other / background.PID):
+        alive = background.alive(other / background.PID)
+        if not alive and theirs.get("finished"):
+            break
+        # Stopped by hand (`aomma stop`), it ends without writing its end: it will never finish, so this one does not
+        # wait for it. One not yet started (its process not yet running) is still waited for.
+        if not alive and theirs.get("started"):
+            theirs = {**theirs, "outcome": theirs.get("outcome") or "stopped, its end not written"}
             break
         state["paused"] = {"for": [f"round {other.name} to finish"], "since": since}
         _save(folder, state)
@@ -551,9 +581,33 @@ def _left_out(step: dict, state: dict, runs_of: dict) -> list[str]:
     return sorted({run for i in ids for run in every.get(i, []) if run not in runs_of.get(i, [])})
 
 
+# Set in a step's environment: the command is a round's step, so it runs that round's pinned code.
+IN_ROUND = "AOMMA_ROUND_STEP"
+# What a machine that runs only rounds still takes by hand: ending one.
+_ALWAYS_ALLOWED = ("stop",)
+
+
+def ad_hoc_refusal(command: str, target: Path | None, env: dict) -> str | None:
+    """Why a machine that runs only rounds (config `rounds_only`) refuses this command, or None if it may run.
+
+    Such a machine's working copy moves only when a round arrives (`ops.remote.push_code`), so a command typed there
+    by hand runs whatever commit the last round left, and what it writes outlives that: jai's train videos, fetched
+    by hand from code two days old, lacked the annotations today's fetch takes, and a later round's check failed on
+    them. It takes a round folder another machine prepared and pinned, the steps that round runs, and `stop`."""
+    if env.get(IN_ROUND) or command in _ALWAYS_ALLOWED:
+        return None
+    if command == "round" and target is not None and (target / STATE).is_file():
+        if json.loads((target / STATE).read_text()).get("code", {}).get("commit"):
+            return None
+    return (f"this machine runs aomma only as rounds, pinned to their commit (config rounds_only): `aomma {command}` "
+            "here would run whatever code the last round left. Put it in a round plan and run it from the Mac with "
+            "`aomma round lab/<plan>.toml --on <this machine>`.")
+
+
 def environment(code: Path | None = None) -> dict:
-    """The environment a command runs in: output unbuffered and, with `code`, that checkout's package first."""
-    env = {**os.environ, "PYTHONUNBUFFERED": "1"}
+    """The environment a command runs in: output unbuffered, marked as a round's step and, with `code`, that
+    checkout's package first."""
+    env = {**os.environ, "PYTHONUNBUFFERED": "1", IN_ROUND: "1"}
     if code:
         env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(code / "src"), os.environ.get("PYTHONPATH")]))
     return env

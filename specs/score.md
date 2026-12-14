@@ -14,7 +14,50 @@ reference depth measured there. Missing surfaces count, wrong surfaces count, an
 Scored two ways on the same views: over the **whole view** (how complete the twin is: what no input showed counts as
 missing) and over the pixels **an input saw** (how well the run rebuilt what it was given). A reference is chosen for
 being apart from the inputs, not for sharing their view, so both are needed: the first alone would mostly measure how
-much of the room the inputs happened to show.
+much of the room the inputs happened to show. A third, over the pixels **no input saw**, is reported beside them and
+never judged on (below).
+
+"An input" is any frame the run was given: its input shot under the single-shot conditions; under `dense`, its
+venue's input shots and the keyframes drawn for its capture (`data.keyframes`: drawn once by a fixed rule, never
+near a reference, then frozen).
+
+## The twin's form (per-venue runs)
+
+What a per-venue twin may hold, decided before the loop ran on twins (the user, 10 December): the shell's built cells,
+and each thing in the room as one box, where a model goes later. The depth score cannot see the form: a skin of small
+squares drawn where the sensors measured a thing is closer than a box around it, so a change could gain depth by
+turning objects into skins and make the twin worse. Block 2's two accepted changes did (3-8 cm seen, on dev and val),
+and the by-eye audit reopened both. So the form is checked before the score counts (`scoring/form.py`,
+`aomma twin-form`), by geometry, since those skins were written under the names boxes use:
+
+- **Shell planes** (`/<kind>_<n>`, kind floor, ceiling or wall): quads whose points all lie within 1 mm of one plane.
+- **Boxes** (`/box_<n>`): six flat rectangles closing on eight corners, any size or turn; each names an instance of
+  the run, once.
+- **The camera** (`/Camera`), which the renderer needs. Nothing else.
+- **Every instance accounted for:** boxed, or left out with its reason in `twin.json`. Whether a left-out instance
+  should have been boxed is not the form's question but the object measure's.
+
+A twin out of form on any venue refuses the change (`specs/loop-protocol.md`). Changing the form (a carved box, a
+surface beside a box, a model in place of a box) is the user's decision, and changes this section and the check
+together.
+
+## Objects, beside depth (per-venue runs)
+
+How many of the room's objects the twin holds as boxes (`scoring/objects.py`, `aomma object-check`), with every
+comparison of per-venue runs, never pooled with the depth scores. ARKitScenes' annotations give where objects are,
+never what they are: the kind is ignored, since their labels are wrong now and then and the VLM named annotated
+objects right more often than the panoptic labels (57 of 70 against 49).
+
+- **Seen:** an annotated object with at least 30 of the run's fused cells in its box grown 5 cm (the instance check's
+  rule), over all fused cells, so a change to the shell does not move what is counted.
+- **Held:** a twin box, as the form recognises boxes, matched to it one to one at 3D overlap over union of at least
+  0.25 (the threshold of ARKitScenes' and ScanNet's detection results), greedily from the best overlap. A box over
+  merged objects stands for one at most; an object split into small boxes is usually held by none.
+- **Compared:** per venue, the share of seen objects not held (100 less recall), after minus before in percentage
+  points, bootstrapped over venues as a depth score is; negative is better. Precision (the share of the twin's boxes
+  that hold one) is reported, never judged: unannotated things (bins, lamps, plants) count against it.
+- **Reported, not judged,** until it has been checked against the user's by-eye verdicts. Comparisons carry
+  aggregates only, so val's names no venue.
 
 ## Inputs, per reference view
 
@@ -49,7 +92,8 @@ device's LiDAR cannot grade.
 ## Seen by an input
 
 `seen[p]`, for a valid pixel `p` of a view's grid: the point at `p`'s centre and its reference depth (unprojected with
-the view's intrinsics scaled to the grid) is seen by at least one of the run's input shots (the shots that run was given, not every input of its venue). A point is seen by an input
+the view's intrinsics scaled to the grid) is seen by at least one of the frames the run was given (above; not every
+input of its venue under a single-shot condition). A point is seen by an input
 when it projects inside the input's image in front of it, at depth `d`, and the input's LiDAR there is within
 `SEEN_WITHIN = 0.05` m of `d`. The input's LiDAR at an image point is the bilinear blend of the four nearest LiDAR
 pixel centres (the image scaled onto the LiDAR map, pixel centres at half-integers), taken only where all four are
@@ -66,21 +110,32 @@ With `CAP = 0.50` m (a surface half a metre off is as wrong as a missing one):
 - `coverage` = share of valid pixels where `rendered` is finite.
 - `covered_median_cm` = median of `|rendered - reference|` over valid pixels where `rendered` is finite, in
   centimetres (uncapped; `null` where there are none).
+- `built_at_cap` = share of valid pixels where `rendered` is finite and `|rendered - reference| >= CAP`. With it the
+  capped mean splits into three parts that add up: `capped_cm = 50 (1 - coverage) + 50 built_at_cap + ` the rest's
+  error (the capped error summed over the built pixels under the cap, in centimetres, over the valid pixels). One
+  pixel at the cap weighs as 50 pixels 1 cm off, and on iPhone captures the median error is about 2 cm while the
+  90th percentile runs 3-32 cm, so the mean alone cannot say whether a twin is missing surfaces, has some badly
+  wrong, or is a little off everywhere. Reported, never accepted on.
 - A view with fewer than `MIN_VALID = 500` valid pixels is not scored and is reported as such.
-- **The seen variant:** the same three values over the pixels both valid and `seen` (`capped_seen_cm`,
-  `coverage_seen`, `covered_median_seen_cm`), and `seen_share` = seen pixels / valid pixels. Under `MIN_VALID` seen
+- **The seen variant:** the same four values over the pixels both valid and `seen` (`capped_seen_cm`,
+  `coverage_seen`, `covered_median_seen_cm`, `built_at_cap_seen`), and `seen_share` = seen pixels / valid pixels. Under `MIN_VALID` seen
   pixels, the seen variant is not scored for that view; the whole-view values still are, and so is `seen_share`,
   which says why the seen variant is missing (0: the input never looked this way). With no input shot there is no
   seen variant at all, and `seen_share` is null.
+- **The unseen variant:** the same four values over the pixels valid and not `seen` (`capped_unseen_cm`,
+  `coverage_unseen`, `covered_median_unseen_cm`, `built_at_cap_unseen`), scored where there are at least `MIN_VALID` of them and an input
+  was given, whether or not the seen variant itself has `MIN_VALID` seen pixels. A pixel no sensor saw is never built from a measurement, so its
+  `coverage_unseen` says whether the twin invents surfaces there. Reported beside the headline, never for
+  acceptance, never compared between arms as a verdict.
 - **Which leads.** Acceptance and the input ladder's single-shot rungs lead on the seen variant (`capped_seen_cm`):
   a pixel no input saw cannot be built from a measurement, so scoring it rewards a guess. The whole view is reported
   beside it, with `coverage`, and guards against building less (`config/protocol.json`, its reasons).
 
 ## Per venue
 
-A venue's score is the mean of its scored views' `capped_cm` (each view counts once, whatever its pixel count). Where a venue has several runs (one per input shot), its views are every (run, reference view) pair. A
-venue with no scored view has no score and is reported, never dropped silently. The same for `coverage` and
-`covered_median_cm` (the median's mean over views), and for the seen variant over the views where it is scored.
+A venue's score is the mean of its scored views' `capped_cm` (each view counts once, whatever its pixel count). Where a venue has several runs (one per input shot), its views are every (run, reference view) pair; under `dense` a venue has one run. A
+venue with no scored view has no score and is reported, never dropped silently. The same for `coverage`,
+`built_at_cap` and `covered_median_cm` (the median's mean over views), and for the seen and unseen variants each over the views where it is scored.
 
 ## Comparing two arms
 
@@ -118,11 +173,19 @@ Each on a 40x30 grid (40 across, 30 down).
    scored, `seen_share` = 40 / 1200, the whole-view values are as fixture 2.
 8. **Cloud validity.** `cloud` = 2.0 everywhere but `inf` in the left 20 columns; `rendered` = 2.1 everywhere.
    Valid pixels 600; `capped_cm` = 10, `coverage` = 1, `covered_median_cm` = 10.
+9. **Unseen variant.** As fixture 2, with `seen` true in the left 20 columns only (600 pixels, all unbuilt):
+   `capped_seen_cm` = 50, `coverage_seen` = 0, `covered_median_seen_cm` null; `capped_unseen_cm` = 10,
+   `coverage_unseen` = 1, `covered_median_unseen_cm` = 10. With `seen` true everywhere but row 0 (40 pixels unseen):
+   the unseen variant is not scored, the seen variant is. With no `seen` mask: neither.
+10. **Built at the cap.** As fixture 2, but `rendered` = 2.6 (60 cm off) in the top 6 rows of the right 20 columns
+    (120 pixels). `capped_cm` = (600 x 50 + 120 x 50 + 480 x 10) / 1200 = 34, `coverage` = 0.5, `built_at_cap` =
+    0.1, and 50 x 0.5 + 50 x 0.1 + 4800 / 1200 = 34. With 2.5 in place of 2.6 (exactly `CAP` off) the same: a
+    pixel `CAP` off is at the cap. In fixture 3 `built_at_cap` = 1. In fixtures 1, 2 and 8 `built_at_cap` = 0.
 
 ## Agreement between the two implementations
 
 On the same runs and references: every per-view value within 0.01 cm (`capped_cm`, `covered_median_cm`) and 1e-4
-(`coverage`), the same views scored and not scored, and each comparison's mean difference within 0.01 cm. Intervals
+(`coverage`, `built_at_cap`), the same views scored and not scored, and each comparison's mean difference within 0.01 cm. Intervals
 come from seeded resampling that may differ between implementations: their ends within 5% of the interval's width.
 A disagreement is investigated, not averaged.
 

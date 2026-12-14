@@ -184,8 +184,8 @@ def board_keyframes(scan, refs: Path = REFS) -> dict[str, int]:
 
 
 def keyframes_for_runs(scan, refs: Path = REFS) -> list[View]:
-    """The keyframes a run may be given: all but those showing the board. Whatever hands keyframes to a run (the
-    `dense` and `scan` conditions, once `capture.inputs` gives keyframes) takes them from here, never from
-    `scan.keyframes`, which keeps the board's for the scale check and the references."""
+    """The keyframes a run may be drawn from: all but those showing the board. The draw (`keyframes.assign`) takes
+    its candidates from here, never from `scan.keyframes`, which keeps the board's for the scale check and the
+    references; a run is then given only the drawn ones (`keyframes.given`)."""
     shown = board_keyframes(scan, refs)
     return [k for k in scan.keyframes if k.name not in shown]

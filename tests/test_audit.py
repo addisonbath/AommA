@@ -167,3 +167,48 @@ def test_arms_from_the_ledger(tmp_path):
     assert (found.dev_venues, found.target_venues) == (["v1", "v2", "v3"], ["v1"])
     with pytest.raises(LookupError):
         audit.arms(entries[:2], "p1")
+
+
+def test_the_changed_mask_marks_surfaces_moved_added_or_removed():
+    import numpy as np
+
+    from aomma.loop import audit
+
+    nan = np.nan
+    before = np.array([[1.0, 1.0, nan, 2.0], [1.0, 1.0, 1.0, nan]])
+    after = np.array([[1.0, 1.01, 3.0, nan], [1.5, 1.0, 1.0, nan]])
+    # Unchanged, moved under 2 cm (noise), added, removed / moved 50 cm, unchanged, unchanged, unbuilt in both.
+    assert audit.changed_mask(before, after).tolist() == [[False, False, True, True], [True, False, False, False]]
+
+
+def test_the_change_is_described_by_its_attempt_commit_without_the_switch(monkeypatch):
+    from aomma.loop import harness
+    from aomma.loop.loopledger import Attempt
+
+    attempts = [Attempt(at="2026-12-10 18:00:00", commit="aaa", proposal="p", number=1, round_folder="r1"),
+                Attempt(at="2026-12-10 19:00:00", commit="bbb", proposal="p", number=2, round_folder="r2")]
+    seen = []
+    monkeypatch.setattr(harness, "_git", lambda *a, **k: seen.append(a) or "Twin: a thing drawn as its cells (switch x_y, off)\n")
+    assert harness.change_described(attempts, "p") == "Twin: a thing drawn as its cells"
+    assert seen[-1][-1] == "bbb"  # the latest attempt's commit
+    assert harness.change_described(attempts, "other") == ""
+
+
+def test_the_audit_shows_the_view_where_the_most_of_the_twin_changed(tmp_path):
+    from aomma.loop import audit
+
+    before, after = tmp_path / "before", tmp_path / "after"
+    for folder, run in ((before, "run-a"), (after, "run-b")):
+        (folder / "renders" / run).mkdir(parents=True)
+    flat = np.ones((8, 8))
+    one_corner, half = flat.copy(), flat.copy()
+    one_corner[:2, :2] = np.inf  # 1 cell of the 4x4 grid unbuilt after
+    half[:, :4] = 3.0  # half the view moved 2 m
+    for view, a, b in (("1.0", flat, one_corner), ("2.0", flat, half), ("3.0", flat, flat)):
+        np.save(before / "renders" / "run-a" / f"{view}_lidar.npy", a)
+        np.save(after / "renders" / "run-b" / f"{view}_lidar.npy", b)
+    np.save(before / "renders" / "run-a" / "2.0_laser.npy", flat)  # another reference's render is not read
+    move = audit.InputMove("v", None, 10.0, 9.0, -1.0, "1.0", "run-a", "run-b")
+    assert audit.most_changed_view(move, before, after) == "2.0"
+    unchanged = audit.InputMove("v", None, 10.0, 10.0, 0.0, "3.0", "run-a", "run-a")
+    assert audit.most_changed_view(unchanged, before, before) is None

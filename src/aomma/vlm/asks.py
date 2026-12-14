@@ -58,6 +58,8 @@ class RecordedAsk:
     at: str
     server_version: str = ""
     usage: dict = field(default_factory=dict)
+    # Where the reply was reused from (`vlm.replay`): a baseline run's record; empty when the model was asked.
+    replayed_from: str = ""
 
     def to_json(self) -> str:
         return json.dumps(asdict(self), indent=1)
@@ -75,10 +77,11 @@ def _ollama_version(url: str) -> str:
 
 
 class RecordingVLM:
-    """A VLM that keeps every ask it passes on to `inner` in `folder`."""
+    """A VLM that keeps every ask it passes on to `inner` in `folder`. With `replay` (`vlm.replay.Replies`), a request
+    the baseline run asked is answered with its recorded reply instead, and recorded as reused from there."""
 
-    def __init__(self, inner: VLM, folder: Path, vlm_name: str):
-        self.inner, self.folder, self.vlm_name = inner, Path(folder), vlm_name
+    def __init__(self, inner: VLM, folder: Path, vlm_name: str, replay=None):
+        self.inner, self.folder, self.vlm_name, self.replay = inner, Path(folder), vlm_name, replay
         self._version: str | None = None
 
     def __getattr__(self, name):
@@ -87,18 +90,28 @@ class RecordingVLM:
 
     def ask(self, image_jpeg: bytes, prompt: str, schema: dict, label: str = "",
             ticket: int | None = None) -> tuple[str, Usage]:
-        text, usage = self.inner.ask(image_jpeg, prompt, schema, label=label, ticket=ticket)
         sent_prompt, sent_schema = box_wording(prompt, schema)
+        model, options = getattr(self.inner, "model", ""), dict(getattr(self.inner, "options", {}))
+        reused = None
+        if self.replay is not None:
+            from aomma.vlm.replay import request_key
+
+            reused = self.replay.take(request_key(model, options, sent_prompt, sent_schema, image_jpeg))
+        if reused is not None:
+            text, usage = reused.reply, Usage(model=model, input_tokens=0, output_tokens=0, seconds=0.0, billed=False)
+        else:
+            text, usage = self.inner.ask(image_jpeg, prompt, schema, label=label, ticket=ticket)
         ollama = isinstance(self.inner, OllamaVLM)
         if self._version is None:
             self._version = _ollama_version(self.inner.url) if ollama else ""
         index, image = self._claim(image_jpeg)
         record = RecordedAsk(
             index=index, label=label, kind=ask_kind(label), vlm=self.vlm_name,
-            backend="ollama" if ollama else type(self.inner).__name__, model=getattr(self.inner, "model", ""),
-            options=dict(getattr(self.inner, "options", {})), prompt=sent_prompt, schema=sent_schema, reply=text,
+            backend="ollama" if ollama else type(self.inner).__name__, model=model,
+            options=options, prompt=sent_prompt, schema=sent_schema, reply=text,
             image=image, seconds=usage.seconds, at=f"{datetime.now():%Y-%m-%d %H:%M:%S}",
             server_version=self._version, usage=usage.to_dict(),
+            replayed_from=self.replay.source(reused) if reused is not None else "",
         )
         # The record is written last and whole, so a record present means its image is too.
         scratch = self.folder / f"{index:04d}.json.tmp"

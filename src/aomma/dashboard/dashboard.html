@@ -36,7 +36,17 @@
   /* The Review tab: what waits for the user's eye. */
   .eye-pics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 10px; margin-top: 8px; }
   .eye-pics figure { margin: 0; }
+  /* A stacked group: one picture a row, its side text (a list) beside it, for comparing pictures top to bottom. */
+  .eye-pics.stack { grid-template-columns: 1fr; gap: 16px; }
+  .eye-pics.stack figure.with-side { display: grid; grid-template-columns: minmax(0, 3fr) minmax(180px, 1fr); gap: 12px; align-items: start; }
+  .eye-pics .side { margin: 0; font-size: 13px; line-height: 1.45; white-space: pre; overflow: auto; max-height: 80vh; }
+  @media (max-width: 760px) { .eye-pics.stack figure.with-side { grid-template-columns: 1fr; } }
   .eye-pics figcaption { font-size: 12px; color: var(--muted); margin-top: 4px; }
+  .eye-marks { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+  .eye-marks button { font: inherit; font-size: 13px; padding: 4px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--text); cursor: pointer; }
+  .eye-marks button.on { background: #2563eb; border-color: #2563eb; color: #fff; }
+  .eye-pics figure.marked img { opacity: 0.5; }
+  .eye-pics figure.cursor { outline: 3px solid #2563eb; outline-offset: 3px; border-radius: 4px; }
   .eye-pics textarea.pic-note { width: 100%; box-sizing: border-box; margin-top: 4px; font: inherit; font-size: 14px; padding: 6px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--text); resize: vertical; }
   .eye-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 14px; }
   .eye-form textarea { flex: 1 1 100%; min-height: 70px; font: inherit; padding: 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--text); box-sizing: border-box; }
@@ -83,6 +93,11 @@
              background: var(--accent); color: var(--card); font-size: 12px; flex: none; }
   img.shot { width: 100%; height: auto; display: block; border-radius: 6px; background: var(--track); }
   iframe.viewer { width: 100%; height: min(70vh, 640px); border: 0; border-radius: 6px; display: block; background: var(--track); }
+  .frames { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 6px; }
+  .frames img { width: 100%; border-radius: 5px; display: block; background: #000; }
+  .asked { width: 150px; max-height: 110px; object-fit: contain; border-radius: 5px; display: block; background: #000; }
+  .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
+  .plan { width: 100%; max-width: 760px; border-radius: 6px; display: block; background: #fff; }
   .thumb { width: 44px; height: 44px; object-fit: cover; border-radius: 5px; display: block; background: #000; }
   .obj { font-weight: 600; }
   .desc { color: var(--muted); font-size: 12px; }
@@ -621,6 +636,7 @@ function fact(name, value) {
 }
 
 function renderRun(run) {
+  if (run.kind === "venue") return renderVenue(run);
   const box = $("run");
   box.replaceChildren();
 
@@ -742,6 +758,121 @@ function renderRun(run) {
     viewer ? el("div", {class: "meta", style: "margin-top:6px"},
       el("a", {href: viewer, target: "_blank"}, "Open full screen"), " · ",
       el("a", {href: `/usdz/${encodeURIComponent(run.name)}`, download: ""}, "Download USDZ")) : ""));
+}
+
+/* ---------- A per-venue run (the 3D-first pipeline) ---------- */
+
+// A per-venue run is built from many frames fused into one cloud, not from one photo, so its page follows that
+// build: the frames, the fused cells, the shell, the instances and what each is, its box, and the twin.
+function renderVenue(run) {
+  const box = $("run");
+  box.replaceChildren();
+  const metres = (v) => `${v.toFixed(2)} m`;
+  const counts = (tally) => Object.entries(tally).map(([k, n]) => `${n} ${k}`).join(", ");
+  const facts = el("div", {class: "facts"}, fact("frames", String(run.frames.length)));
+  if (run.fused) facts.append(fact("fused cells", run.fused.cells.toLocaleString()));
+  if (run.shell) facts.append(fact("walls", String(run.shell.planes.wall)));
+  if (run.shell && run.shell.height_m !== null) facts.append(fact("floor to ceiling", metres(run.shell.height_m)));
+  if (run.instances) facts.append(fact("instances", String(run.instances.count)));
+  if (run.twin) facts.append(fact("boxes in the twin", String(run.twin.boxed)));
+  if (run.meaning) facts.append(fact(`VLM questions (${run.meaning.vlm})`, String(run.meaning.asks)));
+  box.append(el("div", {class: "card", style: "margin-top:12px"},
+    el("div", {class: "title"}, run.name),
+    el("div", {class: "meta"}, [run.source, run.condition, run.commit ? `commit ${run.commit}` : ""].filter(Boolean).join(" · ")),
+    facts));
+
+  let number = 0;
+  const step = (title, caption) => [
+    el("div", {class: "step"}, el("span", {class: "n"}, String(++number)), title),
+    el("div", {class: "meta", style: "margin-bottom:10px"}, caption),
+  ];
+  const pending = () => el("div", {class: "empty"}, "Not run yet.");
+  const line = (text) => el("div", {class: "meta", style: "margin-top:6px"}, text);
+
+  // 1. Frames.
+  const strip = el("div", {class: "frames"});
+  for (const frame of run.frames) {
+    if (frame.picture) strip.append(el("a", {href: fileUrl(frame.picture), target: "_blank", title: frame.name},
+      el("img", {src: fileUrl(frame.picture), alt: frame.name, loading: "lazy"})));
+  }
+  box.append(el("div", {class: "card", style: "margin-top:16px"},
+    ...step("Frames", "The keyframes the run was given: each a photo with the LiDAR's depth and the phone's pose. "
+      + "Everything below is built from these together, not from any one of them."),
+    run.frames.length ? el("div", {class: "scroll"}, strip) : pending()));
+
+  // 2-3. Fuse and shell, with the plan.
+  const grid = el("div", {class: "grid", style: "margin-top:16px"});
+  grid.append(el("div", {class: "card"},
+    ...step("Fuse", "Every frame's depth, placed by its pose into one world and merged into small cells; a cell keeps "
+      + "the mean of the points that fell in it and which way they faced."),
+    run.fused ? el("div", {class: "facts"},
+      fact("points", run.fused.points.toLocaleString()), fact("cells", run.fused.cells.toLocaleString()),
+      fact("cell size", `${Math.round(run.fused.voxel_m * 100)} cm`)) : pending()));
+  const shellFacts = () => {
+    const s = run.shell;
+    const node = el("div", {}, el("div", {class: "facts"},
+      fact("floor", s.floor ? "found" : "none built"), fact("ceiling", s.ceiling ? "found" : "none built"),
+      fact("walls kept", `${s.walls_kept} of ${s.walls_found}`),
+      fact("floor to ceiling", s.height_m === null ? "–" : metres(s.height_m))));
+    const refused = counts(s.walls_refused);
+    if (refused) node.append(line(`Walls refused: ${refused}.`));
+    return node;
+  };
+  grid.append(el("div", {class: "card"},
+    ...step("Shell", "Floor and ceiling from the lowest and highest dense level bands of cells, walls from upright "
+      + "runs of them; each is built only in the 5 cm cells where points lie, so nothing is placed where no frame looked."),
+    run.shell ? shellFacts() : pending()));
+  box.append(grid);
+
+  // 4-6. Instances, meaning, shape: one table, a row per instance.
+  const summary = [];
+  if (run.instances) summary.push(`${run.instances.count} instances from ${run.instances.segments} frame segments `
+    + `linked into ${run.instances.groups} groups, over ${run.instances.off_shell.toLocaleString()} cells off the shell.`);
+  if (run.meaning) summary.push(`${run.meaning.asks} questions to ${run.meaning.vlm}, ${Math.round(run.meaning.seconds)} s.`);
+  if (run.shape) summary.push(`Boxes stood on: ${counts(run.shape.stood)}; turned by: ${counts(run.shape.heading)}.`);
+  if (run.twin && Object.keys(run.twin.left_out).length) summary.push(`Left out of the twin: ${counts(run.twin.left_out)}.`);
+  box.append(el("div", {class: "card", style: "margin-top:16px"},
+    ...step("Plan", "The run from above. Pale grey: the shell's cells; sand: the floor built; black: the walls built; "
+      + "colour: each instance's cells; dark grey: cells off the shell that formed no instance. Outlines are the boxes, "
+      + "in their instance's colour, dashed grey where the twin leaves one out; the numbers are the instances'."),
+    run.plan ? el("a", {href: fileUrl(run.plan), target: "_blank"}, el("img", {class: "plan", src: fileUrl(run.plan), alt: "Plan"})) : pending()));
+
+  const table = el("table", {}, el("tr", {},
+    el("th", {class: "num"}, "#"), el("th", {}, "Views the VLM saw"), el("th", {}, "Segments said"), el("th", {}, "VLM said"),
+    el("th", {class: "num"}, "Cells"), el("th", {class: "num"}, "Frames"), el("th", {}, "Box (m)"), el("th", {}, "Stood on"),
+    el("th", {}, "In the twin")));
+  for (const obj of run.objects) {
+    const b = obj.box;
+    table.append(el("tr", {},
+      el("td", {class: "num"}, el("span", {class: "swatch", style: `background:${obj.colour}`}), String(obj.id)),
+      el("td", {class: "pic"}, obj.asked
+        ? el("a", {href: fileUrl(obj.asked), target: "_blank"}, el("img", {class: "asked", src: fileUrl(obj.asked), alt: "", loading: "lazy"}))
+        : ""),
+      el("td", {}, obj.label || el("span", {class: "empty"}, "geometry only")),
+      el("td", {class: "name"}, obj.name === null ? "" : [el("div", {class: "obj"}, obj.name),
+        el("div", {class: "desc"}, obj.kind + (obj.count > 1 ? ` · ${obj.count} of them` : ""))]),
+      el("td", {class: "num"}, obj.cells.toLocaleString()),
+      el("td", {class: "num"}, String(obj.views)),
+      el("td", {}, b ? b.size.map((v) => v.toFixed(2)).join(" × ") : ""),
+      el("td", {}, b ? b.stood + (Math.abs(b.moved_m) >= 0.005 ? ` (${b.moved_m > 0 ? "+" : ""}${Math.round(b.moved_m * 100)} cm)` : "") : ""),
+      el("td", {class: obj.twin === "boxed" ? "ok" : obj.twin ? "warn" : ""}, obj.twin || "")));
+  }
+  box.append(el("div", {class: "card", style: "margin-top:16px"},
+    ...step("Instances, what they are, their boxes",
+      "Instances: the cells off the shell, grouped where the frames' panoptic segments of one thing land, or by "
+      + "geometry alone where none does. What they are: one question to the VLM each, on the frames that see the most "
+      + "of it, outlined. Boxes: fitted to each instance's cells, turned to its faces, footprint or the wall behind it, "
+      + "and stood on the floor or a surface below where one is close. Box sizes are along the box's own width, depth and height."),
+    summary.length ? el("div", {class: "meta", style: "margin-bottom:10px"}, summary.join(" ")) : "",
+    run.objects.length ? el("div", {class: "scroll"}, stackable(table)) : pending()));
+
+  // 7. The twin.
+  const viewer = run.scene ? `/viewer/${encodeURIComponent(run.name)}?v=${run.scene.version}` : null;
+  box.append(el("div", {class: "card", style: "margin-top:16px"},
+    ...step("Twin", "The shell and the boxes as one USD scene (twin.usda), leaving out what the VLM called part of the "
+      + "room. Drag to orbit, scroll or pinch to zoom, right-drag or two fingers to pan."),
+    viewer ? el("iframe", {class: "viewer", src: viewer, title: "3D view of the twin", loading: "lazy"}) : pending(),
+    viewer ? el("div", {class: "meta", style: "margin-top:6px"}, el("a", {href: viewer, target: "_blank"}, "Open full screen")) : ""));
 }
 
 /* ---------- Models ---------- */
@@ -947,16 +1078,80 @@ function keepDraft(itemId, draft, status) {
     } catch (error) { if (status) status.textContent = "Notes not kept on the server: copy them somewhere before reloading."; }
   }, 600));
 }
-const KIND_NAMES = {round: "Round", fix: "Fix waiting to go in", gate: "Gate failure", report: "Exploration report", audit: "Loop audit", digest: "Loop digest"};
+const KIND_NAMES = {round: "Round", fix: "Fix waiting to go in", gate: "Gate failure", report: "Exploration report", audit: "Loop audit", digest: "Loop digest", pair: "Blind pair"};
 
-// A note on one picture: typed while the item waits, shown once it is judged.
+// A note on one picture: typed while the item waits, shown once it is judged. An item with marks (eye.ask's `marks`)
+// puts a button per mark under each picture; the mark leads the picture's note ("<mark> — <anything typed>"), so it
+// is kept, drafted and saved as notes are.
+function splitMark(item, text) {
+  const mark = (item.marks || []).find((m) => text === m || text.startsWith(`${m} — `));
+  return mark ? [mark, text.slice(mark.length).replace(/^ — /, "")] : ["", text];
+}
+function setMark(item, draft, file, mark) {
+  const [, rest] = splitMark(item, draft.pictures[file] || "");
+  draft.pictures[file] = rest ? `${mark} — ${rest}` : mark;
+  keepDraft(item.id, draft, draft.status);
+}
 function pictureNote(item, draft, judgedNotes, file) {
   if (item.verdict) return judgedNotes[file] ? el("div", {class: "prose", style: "margin-top:4px; font-size:14px; white-space:pre-wrap"}, judgedNotes[file]) : "";
-  const box = el("textarea", {class: "pic-note", rows: "2", placeholder: "Note on this picture",
-    oninput: () => { draft.pictures[file] = box.value; keepDraft(item.id, draft, draft.status); }});
-  box.value = draft.pictures[file] || "";
-  return box;
+  const marks = item.marks || [];
+  const box = el("textarea", {class: "pic-note", rows: marks.length ? "1" : "2", placeholder: marks.length ? "Anything to add (optional)" : "Note on this picture",
+    oninput: () => {
+      const [mark] = splitMark(item, draft.pictures[file] || "");
+      draft.pictures[file] = mark ? (box.value ? `${mark} — ${box.value}` : mark) : box.value;
+      keepDraft(item.id, draft, draft.status);
+    }});
+  const [mark, rest] = splitMark(item, draft.pictures[file] || "");
+  box.value = marks.length ? rest : (draft.pictures[file] || "");
+  if (!marks.length) return box;
+  const buttons = marks.map((m, i) => el("button", {type: "button", "data-mark": m, title: `key ${i + 1}`,
+    onclick: () => { setMark(item, draft, file, m); showMarks(item, draft); }}, `${i + 1} · ${m}`));
+  return el("div", {}, el("div", {class: "eye-marks"}, ...buttons), box);
 }
+
+// Repaint an item's marks in place (buttons, dimmed pictures, the cursor on the next unmarked picture, the count)
+// without rebuilding the list, so the page does not jump. Returns the next unmarked picture.
+function showMarks(item, draft) {
+  const card = document.querySelector(`[data-eye-item="${CSS.escape(item.id)}"]`);
+  if (!card || !draft) return null;
+  let first = null, done = 0;
+  const figures = [...card.querySelectorAll("figure[data-file]")];
+  for (const figure of figures) {
+    const [mark] = splitMark(item, draft.pictures[figure.dataset.file] || "");
+    figure.classList.toggle("marked", !!mark);
+    figure.querySelectorAll(".eye-marks button").forEach((b) => b.classList.toggle("on", b.dataset.mark === mark));
+    figure.classList.remove("cursor");
+    if (mark) done += 1; else if (!first) first = figure;
+  }
+  if (first) first.classList.add("cursor");
+  const count = card.querySelector(".eye-mark-count");
+  if (count) count.textContent = `${done} of ${figures.length} marked · ` + (first
+    ? `keys ${(item.marks || []).map((m, i) => `${i + 1} ${m}`).join(", ")} mark the outlined picture; click a button to change any`
+    : "all marked: pick pass and Save");
+  return first;
+}
+
+// Keys 1-9 mark the next unmarked picture of the open item, then scroll to the one after.
+const eyeMarked = new Map();  // waiting items with marks, by id
+document.addEventListener("keydown", (event) => {
+  if (view !== "review" || event.metaKey || event.ctrlKey || event.altKey || eyeOpen === null) return;
+  if (document.activeElement && ["TEXTAREA", "INPUT"].includes(document.activeElement.tagName)) return;
+  const n = Number(event.key);
+  const item = eyeMarked.get(eyeOpen);
+  if (!item || !Number.isInteger(n) || n < 1 || n > item.marks.length) return;
+  const draft = eyeDrafts.get(item.id);
+  const card = document.querySelector(`[data-eye-item="${CSS.escape(item.id)}"]`);
+  const target = card && card.querySelector("figure.cursor");
+  if (!draft || !target) return;
+  event.preventDefault();
+  setMark(item, draft, target.dataset.file, item.marks[n - 1]);
+  const next = showMarks(item, draft);
+  if (next) next.scrollIntoView({behavior: "smooth", block: "center"});
+});
+
+// A picture's address carries when its item was made: an item rebuilt (an audit drawn again) names its pictures by
+// position, so without it the browser shows the old item's picture under the new one's label.
+const eyePic = (item, picture) => `/eye/${encodeURIComponent(item.id)}/pics/${picture.file}?v=${Math.round(item.created)}`;
 
 function eyeItem(item) {
   const waiting = !item.verdict;
@@ -972,43 +1167,69 @@ function eyeItem(item) {
     ...["pass", "fail", "unsure"].filter((v) => meanings[v]).map((v) => el("li", {}, el("strong", {}, `${v[0].toUpperCase()}${v.slice(1)}: `), meanings[v]))));
   if (item.change) parts.push(el("div", {class: "prose", style: "margin-top:8px; white-space:pre-wrap"}, el("strong", {}, "The change: "), item.change));
   parts.push(el("div", {style: "margin-top:8px; font-weight:600"}, item.question));
-  if (item.text) parts.push(el("details", {style: "margin-top:8px"}, el("summary", {}, "Details"), el("pre", {class: "prose", style: "margin-top:6px"}, item.text)));
+  // An audit's or a blind pair's text says what is being judged and how to read its pictures, so it is shown open;
+  // other kinds keep it folded.
+  const howTo = item.kind === "audit" || item.kind === "pair";
+  if (item.text) parts.push(el("details", {style: "margin-top:8px", ...(howTo ? {open: ""} : {})},
+    el("summary", {}, howTo ? "What you are judging, and how to read the pictures" : "Details"),
+    el("div", {class: "prose", style: "margin-top:6px; white-space:pre-wrap"}, item.text)));
+  const marking = waiting && (item.marks || []).length;
+  if (marking) {
+    eyeMarked.set(item.id, item);
+    eyeDrafts.set(item.id, draft);  // the keys mark into the same draft the buttons do
+    parts.push(el("div", {class: "eye-mark-count meta", style: "margin-top:8px; position:sticky; top:0; background:var(--bg); padding:6px 0; z-index:1"}));
+  }
   for (const group of item.groups) {
     parts.push(el("div", {class: "step", style: "margin-top:18px"}, group.label,
         group.role ? el("span", {class: group.role === "target" ? "ok" : "meta", style: "margin-left:8px; font-weight:400"}, group.role) : ""),
       group.note ? el("pre", {class: "log", style: "margin-top:4px; white-space:pre-wrap"}, group.note) : "",
       (group.links || []).length ? el("div", {class: "meta", style: "margin-top:4px"}, ...group.links.flatMap((link, i) =>
         [i ? " · " : "", el("a", {href: link.url, target: "_blank"}, link.label)])) : "",
-      el("div", {class: "eye-pics"}, ...group.pictures.map((picture) => picture.missing
-        ? el("figure", {}, el("div", {class: "empty"}, `missing: ${picture.missing}`), el("figcaption", {}, picture.label))
-        : el("figure", {}, el("a", {href: `/eye/${encodeURIComponent(item.id)}/pics/${picture.file}`, target: "_blank"},
-            el("img", {class: "shot", src: `/eye/${encodeURIComponent(item.id)}/pics/${picture.file}`, alt: picture.label, loading: "lazy"})),
-          el("figcaption", {}, picture.label), pictureNote(item, draft, judgedNotes, picture.file)))));
+      el("div", {class: group.layout === "stack" ? "eye-pics stack" : "eye-pics"}, ...group.pictures.map((picture) => {
+        if (picture.missing) return el("figure", {}, el("div", {class: "empty"}, `missing: ${picture.missing}`), el("figcaption", {}, picture.label));
+        const shown = el("div", {}, el("a", {href: eyePic(item, picture), target: "_blank"},
+            el("img", {class: "shot", src: eyePic(item, picture), alt: picture.label, loading: "lazy"})),
+          el("figcaption", {}, picture.label), pictureNote(item, draft, judgedNotes, picture.file));
+        // A picture's side text (a blind pair's list of the boxes it shows) sits beside it, not under the group.
+        return picture.side
+          ? el("figure", {"data-file": picture.file, class: "with-side"}, shown, el("pre", {class: "log side"}, picture.side))
+          : el("figure", {"data-file": picture.file}, ...shown.childNodes);
+      })));
   }
   if (waiting) {
     const note = el("textarea", {placeholder: "What you see, what's wrong, what to do next", oninput: () => { draft.note = note.value; keepDraft(item.id, draft, draft.status); }});
     note.value = draft.note;
-    const buttons = ["pass", "fail", "unsure"].map((v) => el("button", {type: "button", class: draft.verdict === v ? "on" : "", onclick: () => {
-      draft.verdict = v; keepDraft(item.id, draft, draft.status); buttons.forEach((b) => b.className = b.textContent === v ? "on" : "");
-    }}, v));
+    // An item may give the buttons its own words (a blind pair's A, B, about the same); the verdict is still pass,
+    // fail or unsure.
+    const word = (v) => (item.choices || {})[v] || v;
+    const buttons = ["pass", "fail", "unsure"].map((v) => el("button", {type: "button", "data-verdict": v, class: draft.verdict === v ? "on" : "", onclick: () => {
+      draft.verdict = v; keepDraft(item.id, draft, draft.status); buttons.forEach((b) => b.className = b.dataset.verdict === v ? "on" : "");
+    }}, word(v)));
     const said = el("span", {class: "meta"});
     const save = el("button", {type: "button", class: "save", onclick: async () => {
-      if (!draft.verdict) { said.textContent = "Pick pass, fail or unsure first."; return; }
+      if (!draft.verdict) { said.textContent = `Pick ${["pass", "fail", "unsure"].map(word).join(", ")} first.`; return; }
       save.disabled = true;
       try {
         const answer = await fetch(`/eye/${encodeURIComponent(item.id)}/verdict`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(draft)});
         if (!answer.ok) throw new Error(answer.status);
+        // The saved item closes as it moves to Judged; the refresh opens the next one waiting.
+        if (eyeOpen === item.id) eyeOpen = null;
         clearTimeout(eyeDraftTimers.get(item.id)); eyeDrafts.delete(item.id); shownEye = ""; refreshReview();
       } catch (error) { said.textContent = "Could not save it."; save.disabled = false; }
     }}, "Save");
     parts.push(el("div", {class: "eye-form"}, ...buttons, note, save, said, draft.status));
   } else {
     const v = item.verdict;
-    parts.push(el("div", {style: "margin-top:12px"}, el("span", {class: v.verdict === "pass" ? "ok" : v.verdict === "fail" ? "bad" : "warn"}, v.verdict),
+    const shown = (item.choices || {})[v.verdict] || v.verdict;
+    // A blind pair's A and B are neither good nor bad, so they are not coloured as pass and fail are.
+    const tone = item.kind === "pair" ? "meta" : v.verdict === "pass" ? "ok" : v.verdict === "fail" ? "bad" : "warn";
+    parts.push(el("div", {style: "margin-top:12px"}, el("span", {class: tone}, shown),
       ` · ${new Date(v.at * 1000).toLocaleString()}`, v.note ? el("pre", {class: "prose", style: "margin-top:6px"}, v.note) : ""));
   }
-  const box = el("details", {class: "card", style: "margin-top:12px", ontoggle: () => { if (box.open) eyeOpen = item.id; else if (eyeOpen === item.id) eyeOpen = null; }},
-    el("summary", {}, `${waiting ? "● " : ""}${KIND_NAMES[item.kind] || item.kind}: ${item.title}`, waiting ? "" : ` · ${item.verdict.verdict}`),
+  const box = el("details", {class: "card", style: "margin-top:12px", "data-eye-item": item.id,
+    ontoggle: () => { if (box.open) { eyeOpen = item.id; if (marking) showMarks(item, draft); } else if (eyeOpen === item.id) eyeOpen = null; }},
+    el("summary", {}, `${waiting ? "● " : ""}${KIND_NAMES[item.kind] || item.kind}: ${item.title}`,
+      waiting ? "" : ` · ${(item.choices || {})[item.verdict.verdict] || item.verdict.verdict}`),
     ...parts);
   if (eyeOpen === item.id) box.open = true;
   return box;
@@ -1020,6 +1241,9 @@ async function refreshReview() {
   const all = JSON.parse(text);
   const waiting = all.filter((item) => !item.verdict);
   $("review-count").textContent = waiting.length ? String(waiting.length) : "";
+  // Drafts change with every mark or keystroke and are already held here (eyeDrafts), so they alone never rebuild
+  // the page: a rebuild reloads every picture and moves it.
+  text = JSON.stringify(all.map(({draft, ...rest}) => rest));
   if (view !== "review" || text === shownEye) return;
   // Leave the page alone while a note is being typed into it.
   if (document.activeElement && document.activeElement.tagName === "TEXTAREA" && $("view-review").contains(document.activeElement)) return;
@@ -1031,6 +1255,8 @@ async function refreshReview() {
     ...waiting.map(eyeItem),
     judged.length ? el("h2", {style: "margin-top:24px"}, "Judged") : "",
     ...judged.slice(0, 30).map(eyeItem));
+  const open = eyeMarked.get(eyeOpen);
+  if (open) showMarks(open, eyeDrafts.get(open.id));
 }
 
 // Every round, running or ended, newest first: the history the Jobs tab leaves out.

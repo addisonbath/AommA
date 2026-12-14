@@ -89,6 +89,19 @@ def test_replay_of_a_renamed_model_asks_the_configured_tag(tmp_path, ollama):
     assert ollama.sent[-1]["model"] == "qwen4:35b-a3b-nvfp4"
 
 
+def test_replay_to_another_model_sends_the_same_request_to_it(tmp_path, ollama):
+    run = tmp_path / "run"
+    asks.RecordingVLM(OllamaVLM("http://x", "qwen4:35b-a3b"), run / asks.FOLDER, "qwen4").ask(b"i", "p", SCHEMA)
+    config = _config()
+    config.vlms["local"] = SimpleNamespace(backend="ollama", model="qwen3.8:27b", url="http://jai:11434",
+                                           same_weights=[])
+    ollama.replies.append("{}")
+    askreplay._send(config, run, asks.read_asks(run)[0], vlm="local")
+    first, again = ollama.sent
+    assert again["model"] == "qwen3.8:27b"
+    assert {k: v for k, v in again.items() if k != "model"} == {k: v for k, v in first.items() if k != "model"}
+
+
 def test_the_first_json_value_is_read_past_extra_data():
     assert askreplay.parse_reply('Here: {"a": 1}\n{"b": 2}') == {"a": 1}
     assert askreplay.parse_reply("no json here") is None
@@ -141,7 +154,7 @@ def test_toy_replay_counts_and_resumes(tmp_path, ollama, monkeypatch):
             recorder.ask(b"i", f"{name} {label}", SCHEMA, label=label)
     sent = []
 
-    def fake_send(config, run_dir, ask):
+    def fake_send(config, run_dir, ask, vlm=""):
         sent.append((run_dir.name, ask.index))
         flip = run_dir.name == "a" and ask.kind == "wall confirm" and sent.count((run_dir.name, ask.index)) == 2
         return ('{"answer": "thing"}' if flip else ask.reply), 1.0

@@ -5,10 +5,10 @@ so it cannot be rewritten after a result is seen; each attempt is a round from a
 and judged the same way; the verdicts come from `acceptance` and the outcome from the rules below. The functions here
 read ledger entries (`loopledger`) and return what to append; writing and reading the ledger itself is piece 1's.
 
-Conditions (decision 5): the block's confirming condition (depth to start) carries the acceptance rule on dev and the
-only val confirmation; the other is built on dev too and must show no loss there. A rejection may come back
-(`reproposable`) when its only fault was the confirming condition while the other gained, or when dev accepted and
-val could not confirm (decisions 5 and 6).
+Conditions (decision 5): the block's confirming condition carries the acceptance rule on dev and the only val
+confirmation; those it guards (`loopledger.GUARDS`: block 1's depth guarded photo, dense guards nothing) are built on
+dev too and must show no loss there. A rejection may come back (`reproposable`) when its only fault was the confirming
+condition while a guarded one gained, or when dev accepted and val could not confirm (decisions 5 and 6).
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ from pydantic import BaseModel
 
 from aomma.loop import acceptance
 from aomma.loop.loopledger import (
-    CONDITIONS,
+    GUARDS,
     Attempt,
     Change,
     Condition,
@@ -33,6 +33,8 @@ from aomma.loop.loopledger import (
     Registered,
     Score,
     ValVerdict,
+    Cost,
+    arms,
 )
 
 # Beside the ledger, kept in git: a registration is checked against the hash the ledger recorded, so it must last.
@@ -59,6 +61,8 @@ class Registration(BaseModel):
     # A rejected change brought back under a new id (a registration is written once per id): the id it revives, whose
     # latest outcome must be a re-proposable rejection (decisions 5 and 6).
     revives: str | None = None
+    # What it adds to every iteration, measured (`tools/proposal_cost.py`); `register` refuses a registration without.
+    cost: Cost | None = None
 
 
 def registration_hash(path: Path) -> str:
@@ -76,6 +80,9 @@ def register(registration: Registration, block: int, condition: Condition, commi
         raise ValueError(f"expected_score must be one of {accept_on}: {registration.expected_score!r}")
     if not _ID.fullmatch(registration.id):
         raise ValueError(f"a proposal id is 3-61 lowercase letters, digits and dashes: {registration.id!r}")
+    if registration.cost is None:
+        raise ValueError("a registration reports what the change costs an iteration: measure it with "
+                         "tools/proposal_cost.py and give its summary as `cost`")
     if registration.change.kind != "switch":
         # An arm turns a switch on through lab/with.py; a tunable's value cannot be set per arm yet.
         raise ValueError("only a switch can be tried for now: a tunable needs a way to set it per arm")
@@ -88,7 +95,7 @@ def register(registration: Registration, block: int, condition: Condition, commi
                       block=block, target_group=registration.target_group,
                       target_cost_cm=registration.target_cost_cm, expected_score=registration.expected_score,
                       expected_gain_cm=registration.expected_gain_cm, condition=condition,
-                      change=registration.change)
+                      change=registration.change, cost=registration.cost)
 
 
 def _of(entries: list[Entry], kind: type, proposal: str) -> list:
@@ -127,17 +134,19 @@ def dev_scores(comparisons: dict[str, dict], protocol: acceptance.Protocol) -> d
 
 def dev_verdict(entries: list[Entry], proposal: str, attempt: int, comparisons: dict[str, dict],
                 protocol: acceptance.Protocol, commit: str, at: str, full: dict[str, dict] | None = None) -> DevVerdict:
-    """Dev's verdict on an attempt from its two comparisons (condition -> compare.json against the block's baseline):
-    the registered condition confirms, the other is guarded. `comparisons` decide; with `full` they are the flip-free
-    ones (`loop.flips`) and `full` the comparisons with every input, judged too and recorded beside."""
+    """Dev's verdict on an attempt from its comparisons (condition -> compare.json against the block's baseline), one
+    per condition built (`arms`): the registered condition confirms, those it guards show no loss. `comparisons`
+    decide; with `full` they are the flip-free ones (`loop.flips`) and `full` the comparisons with every input,
+    judged too and recorded beside."""
     entry = registered(entries, proposal)
+    built = arms(entry.condition)
     for given in (comparisons, full or comparisons):
-        if set(given) != set(CONDITIONS):
-            raise ValueError(f"dev compares both conditions: {sorted(given)}")
-    other = next(c for c in CONDITIONS if c != entry.condition)
+        if set(given) != set(built):
+            raise ValueError(f"dev compares {', '.join(built)}: given {sorted(given)}")
 
     def judged(chosen: dict[str, dict]) -> acceptance.Verdict:
-        return acceptance.judge_conditions(chosen[entry.condition], chosen[other], protocol, other)
+        return acceptance.judge_conditions(chosen[entry.condition], protocol,
+                                           {c: chosen[c] for c in GUARDS[entry.condition]})
 
     def failed(verdict: acceptance.Verdict) -> list[str]:
         return [c.name for c in verdict.checks if c.gates and c.passed is False]
@@ -146,7 +155,7 @@ def dev_verdict(entries: list[Entry], proposal: str, attempt: int, comparisons: 
     kept: dict = {}
     if full is not None:
         whole = judged(full)
-        kept = {"dropped": {c: len(comparisons[c].get("dropped", [])) for c in CONDITIONS},
+        kept = {"dropped": {c: len(comparisons[c].get("dropped", [])) for c in built},
                 "full_accepted": whole.accepted, "full_failed": failed(whole), "full_scores": dev_scores(full, protocol)}
     return DevVerdict(at=at, commit=commit, proposal=proposal, attempt=attempt, accepted=verdict.accepted,
                       condition=entry.condition, scores=dev_scores(comparisons, protocol), failed=failed(verdict),
@@ -168,8 +177,7 @@ def val_verdict(entries: list[Entry], proposal: str, comparison: dict, protocol:
 
 
 def _other_gained(verdict: DevVerdict) -> bool:
-    other = next(c for c in CONDITIONS if c != verdict.condition)
-    return any(s.high_cm < 0 for s in verdict.scores.get(other, {}).values())
+    return any(s.high_cm < 0 for other in GUARDS[verdict.condition] for s in verdict.scores.get(other, {}).values())
 
 
 def outcome(entries: list[Entry], proposal: str, commit: str, at: str) -> Outcome | None:
@@ -177,7 +185,7 @@ def outcome(entries: list[Entry], proposal: str, commit: str, at: str) -> Outcom
 
     - val accepted: accepted.
     - val not accepted: rejected, re-proposable (it may pass a larger val).
-    - dev rejected on the last attempt: rejected; re-proposable when the other condition gained.
+    - dev rejected on the last attempt: rejected; re-proposable when a guarded condition gained.
     """
     devs = _of(entries, DevVerdict, proposal)
     vals = _of(entries, ValVerdict, proposal)
@@ -212,27 +220,50 @@ def budget_check(entries: list[Entry]) -> str | None:
     return None
 
 
+def build(condition: str, baseline: str | None = None) -> str:
+    """The aomma command (after `aomma` or `lab/with.py <switch>`) that builds one run of `condition`, every ask to
+    qwen4: a per-venue run's twin (`aomma venue-twin`, every stage from the fused frames), reusing the replies of
+    `baseline`'s run of its venue to questions asked the same way (`vlm.replay`: no flip enters the comparison), else
+    the one-photo staged build."""
+    if condition == "dense":
+        return "venue-twin {run} --vlm qwen4" + (f" --replay-from {baseline}" if baseline else "")
+    return "staged {run} --foreground --vlm qwen4"
+
+
+def scene(condition: str) -> str:
+    """The scene file a run of `condition` is scored on: a per-venue run's twin, else the box layout (e2e-score's
+    default)."""
+    from aomma.stages.twin import TWIN_USD
+
+    return f" --scene {TWIN_USD}" if condition == "dense" else ""
+
+
 def attempt_plan(proposal: Registered, attempt: int, dev_baselines: dict[str, str]) -> str:
-    """The round plan of one dev attempt, from the template: both conditions' dev runs built with the switch on, checked
-    for it, scored and compared, each condition on its own, against the block's baselines; then the verdict."""
+    """The round plan of one dev attempt, from the template: the dev runs of every condition built (`arms`) with the
+    switch on, checked for it, scored and compared, each condition on its own, against the block's baselines; then
+    the verdict."""
     switch = proposal.change.name
     if proposal.change.kind != "switch":
         raise ValueError("only a switch can be tried for now")
+    built = arms(proposal.condition)
     steps = []
-    for condition in CONDITIONS:
+    for condition in built:
         steps += [
             {"id": f"{condition}", "title": f"Dev runs, {condition}", "makes_runs": True, "required": True,
              "command": f"aomma arkitscenes-import --role dev --condition {condition}", "log": f"{{out}}/{condition}.txt"},
         ]
-    steps.append({"id": "build", "title": f"Built with {switch} on, every ask to qwen4", "each": list(CONDITIONS),
-                  "command": f"python lab/with.py {switch} staged {{run}} --foreground --vlm qwen4",
-                  "log": "{run}/staged.log"})
+    for condition in built:
+        steps.append({"id": f"build-{condition}", "title": f"Built with {switch} on, {condition}, every ask to qwen4",
+                      "each": [condition],
+                      "command": f"python lab/with.py {switch} {build(condition, dev_baselines[condition])}",
+                      "log": "{run}/build.log"})
     steps.append({"id": "switches", "title": f"Built at today's defaults with {switch} on", "required": True,
-                  "command": f"aomma switches-check --expect {switch} " + " ".join(f"{{runs:{c}}}" for c in CONDITIONS),
+                  "command": f"aomma switches-check --expect {switch} " + " ".join(f"{{runs:{c}}}" for c in built),
                   "log": "{out}/switches.txt"})
-    for condition in CONDITIONS:
+    for condition in built:
         steps.append({"id": f"score-{condition}", "title": f"Scored, {condition}", "required": True,
-                      "command": f"aomma e2e-score {{runs:{condition}}} --into {{out}}/score-{condition}",
+                      "command": f"aomma e2e-score {{runs:{condition}}} --into {{out}}/score-{condition}"
+                                 + scene(condition),
                       "log": f"{{out}}/score-{condition}.txt"})
         steps.append({"id": f"compare-{condition}", "title": f"Against the block's baseline, {condition}", "required": True,
                       "command": f"aomma e2e-compare {dev_baselines[condition]} {{out}}/score-{condition} "
@@ -240,10 +271,10 @@ def attempt_plan(proposal: Registered, attempt: int, dev_baselines: dict[str, st
                       "log": f"{{out}}/compare-{condition}.txt"})
     steps.append({"id": "verdict", "title": "Dev's verdict, into the ledger", "required": True,
                   "command": f"aomma loop-dev-verdict {proposal.proposal} {attempt} " +
-                             " ".join(f"--{c} {{out}}/compare-{c}" for c in CONDITIONS),
+                             " ".join(f"--{c} {{out}}/compare-{c}" for c in built),
                   "log": "{out}/verdict.txt"})
     return _toml({
-        "title": f"Proposal {proposal.proposal}, dev attempt {attempt}: {switch} on, both conditions",
+        "title": f"Proposal {proposal.proposal}, dev attempt {attempt}: {switch} on, {', '.join(built)}",
         "folder": f"loop-{proposal.proposal}-dev-{attempt}",
         "then": f"Proposal {proposal.proposal} attempt {attempt}: read {{out}}/verdict.txt; the next step is the "
                 "harness's (val after an accept, a second attempt or the outcome after a reject)",
@@ -259,11 +290,11 @@ def val_plan(proposal: Registered, val_baseline: str) -> str:
         {"id": "val", "title": f"Val runs, {condition}", "makes_runs": True, "required": True,
          "command": f"aomma arkitscenes-import --role val --condition {condition}", "log": "{out}/val.txt"},
         {"id": "build", "title": f"Built with {switch} on", "each": ["val"],
-         "command": f"python lab/with.py {switch} staged {{run}} --foreground --vlm qwen4", "log": "{run}/staged.log"},
+         "command": f"python lab/with.py {switch} {build(condition, val_baseline)}", "log": "{run}/build.log"},
         {"id": "switches", "title": f"Built with {switch} on", "required": True,
          "command": f"aomma switches-check --expect {switch} {{runs:val}}", "log": "{out}/switches.txt"},
         {"id": "score", "title": "Scored", "required": True,
-         "command": "aomma e2e-score {runs:val} --into {out}/score", "log": "{out}/score.txt"},
+         "command": "aomma e2e-score {runs:val} --into {out}/score" + scene(condition), "log": "{out}/score.txt"},
         {"id": "compare", "title": "Against the block's val baseline, one-sided", "required": True,
          "command": f"aomma e2e-compare {val_baseline} {{out}}/score --one-sided --into {{out}}/compare",
          "log": "{out}/compare.txt"},

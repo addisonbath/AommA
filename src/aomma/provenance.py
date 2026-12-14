@@ -31,7 +31,7 @@ def new_run(photo: Path) -> Path:
 
 
 def note_source(run_dir: Path, photo: Path, **fields) -> None:
-    """Start `run_dir`'s manifest: the photo it is made from (relative to the project when it lies inside, so a moved
+    """Start `run_dir`'s manifest: the photo it is made from, or for a per-venue run the capture's folder (relative to the project when it lies inside, so a moved
     checkout still finds it), any `fields` (a capture run's scan, shot and condition), and the code it was started with."""
     photo = photo.resolve()
     if photo.is_relative_to(Path.cwd()):

@@ -34,6 +34,28 @@ def add_parsers(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--vlm", help="name of an entry under `vlms` in the config")
     p.add_argument("--foreground", action="store_true", help=FOREGROUND_HELP)
     p.set_defaults(run=_run_staged)
+    p = sub.add_parser("venue-shell", help="a per-venue (dense) run's fused depth and the shell from it: fused_*.npy, shell.json, shell.usda; --fuse-again redoes the fusion")
+    p.add_argument("runs", type=Path, nargs="+", help="per-venue run folders")
+    p.add_argument("--fuse-again", action="store_true", help="fuse the frames again even where the run has fused cells")
+    p.set_defaults(run=_run_venue_shell)
+    p = sub.add_parser("venue-instances", help="a per-venue (dense) run's things as instances in 3D: each given frame segmented, the masks lifted onto the fused cells and linked by label; instances.json, instance_cells.npy (the shell first where it is not built)")
+    p.add_argument("runs", type=Path, nargs="+", help="per-venue run folders")
+    p.set_defaults(run=_run_venue_instances)
+    p = sub.add_parser("venue-meaning", help="what each of a per-venue (dense) run's instances is: one VLM question per instance on up to two views the geometry chose, outlined; meaning.json (the instances first where they are not found yet)")
+    p.add_argument("runs", type=Path, nargs="+", help="per-venue run folders")
+    p.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
+    p.add_argument("--vlm", help="name of an entry under `vlms` in the config")
+    p.set_defaults(run=_run_venue_meaning)
+    p = sub.add_parser("venue-shape", help="each of a per-venue (dense) run's instances as an upright box fitted to its fused cells, stood on the level measured under it and backed onto a wall it stands against; shape.json (the instances first where they are not found yet)")
+    p.add_argument("runs", type=Path, nargs="+", help="per-venue run folders")
+    p.set_defaults(run=_run_venue_shape)
+    p = sub.add_parser("venue-twin", help="a per-venue (dense) run's twin: the shell's built cells and one box per instance, leaving out instances called part of the room; twin.usda (score it with e2e-score2 --scene twin.usda) and twin.json (the boxes and meanings first where they are not made yet; the meanings ask the VLM)")
+    p.add_argument("runs", type=Path, nargs="+", help="per-venue run folders")
+    p.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
+    p.add_argument("--vlm", help="name of an entry under `vlms` in the config, should the meanings be asked")
+    p.add_argument("--replay-from", type=Path, help="a baseline score folder (e2e-score): each run reuses the replies "
+                   "its venue's run there gave to questions asked the same way (vlm/replay.py), asking only the rest")
+    p.set_defaults(run=_run_venue_twin)
     p = sub.add_parser("shell", help="first stage of a staged run: survey a photo and build only the room (floor, walls, built-ins)")
     p.add_argument("target", type=Path, help="a photo, or an existing run folder to build again")
     p.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
@@ -123,6 +145,86 @@ def _run_staged(args: argparse.Namespace) -> None:
     run_dir = args.target if args.target.is_dir() else new_run(args.target)
     with background.recorded(run_dir / background.PID):
         staged(run_dir, args.config, args.vlm)
+
+
+def _run_venue_shell(args: argparse.Namespace) -> None:
+    """`aomma venue-shell`."""
+    from aomma.pipeline import venue
+
+    for run_dir in args.runs:
+        note_code(run_dir, "venue-shell")
+        if args.fuse_again:
+            venue.fuse(run_dir)
+        found = venue.shell(run_dir)
+        floor, ceiling = found["floor"], found["ceiling"]
+        print(f"{run_dir.name}: floor {'%.3f m' % floor['level'] if floor.get('found') and not floor.get('refused') else 'none'}, "
+              f"ceiling {'%.3f m' % ceiling['level'] if ceiling.get('found') and not ceiling.get('refused') else 'none'}, "
+              f"{found['walls']['kept']} walls", flush=True)
+
+
+def _run_venue_instances(args: argparse.Namespace) -> None:
+    """`aomma venue-instances`."""
+    from aomma.pipeline import venue
+
+    for run_dir in args.runs:
+        note_code(run_dir, "venue-instances")
+        found = venue.instances(run_dir)
+        named = sum(i.label is not None for i in found.instances)
+        print(f"{run_dir.name}: {found.off_shell} of {found.cells} cells off the shell, {found.segments} segments in "
+              f"{found.groups} groups, {len(found.instances)} instances ({named} named by masks)", flush=True)
+
+
+def _run_venue_meaning(args: argparse.Namespace) -> None:
+    """`aomma venue-meaning`."""
+    from collections import Counter
+
+    from aomma.pipeline import venue
+
+    config = load_config(args.config)
+    for run_dir in args.runs:
+        note_code(run_dir, "venue-meaning")
+        found = venue.meaning(run_dir, config, args.vlm)
+        kinds = Counter(m.kind for m in found.meanings if m.kind)
+        unasked = sum(m.kind is None for m in found.meanings)
+        print(f"{run_dir.name}: {len(found.meanings)} instances, {found.asks} asks, {unasked} not seen well enough to "
+              f"ask; " + ", ".join(f"{k} {n}" for k, n in kinds.most_common()), flush=True)
+
+
+def _run_venue_shape(args: argparse.Namespace) -> None:
+    """`aomma venue-shape`."""
+    from collections import Counter
+
+    from aomma.pipeline import venue
+
+    for run_dir in args.runs:
+        note_code(run_dir, "venue-shape")
+        found = venue.shape(run_dir)
+        stood = Counter(b.stood for b in found.boxes)
+        turned = Counter(b.heading for b in found.boxes)
+        print(f"{run_dir.name}: {len(found.boxes)} boxes; stood on " + ", ".join(f"{k} {n}" for k, n in stood.most_common())
+              + "; heading from " + ", ".join(f"{k} {n}" for k, n in turned.most_common()), flush=True)
+
+
+def _run_venue_twin(args: argparse.Namespace) -> None:
+    """`aomma venue-twin`."""
+    from aomma.pipeline import venue
+
+    config = load_config(args.config)
+    for run_dir in args.runs:
+        note_code(run_dir, "venue-twin")
+        replay_from = None
+        if args.replay_from is not None:
+            from aomma.data.views import run_scan
+            from aomma.vlm.replay import baseline_run
+
+            capture, _ = run_scan(run_dir)
+            replay_from = baseline_run(args.replay_from, getattr(capture, "video_id", capture.name))
+            if replay_from is None:
+                print(f"{run_dir.name}: the baseline scored no run of this venue; every question is asked", flush=True)
+        found = venue.twin(run_dir, config, args.vlm, replay_from)
+        left = sum(len(v) for v in found.left_out.values())
+        print(f"{run_dir.name}: " + ", ".join(f"{n} {k}" for k, n in sorted(found.planes.items()))
+              + f", {len(found.boxed)} boxes; {left} instances left out", flush=True)
 
 
 def _run_shell_or_large(args: argparse.Namespace) -> None:

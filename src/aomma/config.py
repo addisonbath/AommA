@@ -69,6 +69,9 @@ class Config(BaseModel):
     # Whether this machine is where held-out data lives (val is fetched and built only there). Set in a machine's
     # own config/local.yaml, never in the default, so a machine holds held-out data only by saying so.
     holds_held_out: bool = False
+    # Whether this machine runs aomma only as rounds sent to it, pinned to their commit (`ops.rounds.ad_hoc_refusal`).
+    # Set in the machine's own config/local.yaml (jai's), since its working copy moves only when a round arrives.
+    rounds_only: bool = False
     image_to_3d_workflow: Path
     repair_workflow: Path
     # Redraws a top-down crop of a floor as a texture of it (see stages/floor.py).

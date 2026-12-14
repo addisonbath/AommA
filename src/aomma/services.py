@@ -61,9 +61,10 @@ def _forget_quietly(client: ComfyClient) -> None:
               flush=True)
 
 
-def vlm_for(config: Config, name: str | None, run_dir: Path):
+def vlm_for(config: Config, name: str | None, run_dir: Path, replay_from: Path | None = None):
     """The configured VLM (or the one named), its questions waiting their turn in the queue; sampled with the run's
-    seed when run.json names one (a noise draw, `backends.vlm.noise_sampling`)."""
+    seed when run.json names one (a noise draw, `backends.vlm.noise_sampling`). With `replay_from`, a baseline run, a
+    question it asked the same way is answered with its reply (`vlm.replay`)."""
     from aomma.vlm import asks
 
     manifest = run_dir / "run.json"
@@ -71,4 +72,12 @@ def vlm_for(config: Config, name: str | None, run_dir: Path):
     name = name or config.vlm
     note_made(run_dir, f"{asks.FOLDER}/", "asks.RecordingVLM", what="every VLM ask as sent, its image and its reply",
               vlm=name)
-    return asks.RecordingVLM(make_vlm(config.vlms[name], QUEUE, run_dir.name, sampling), run_dir / asks.FOLDER, name)
+    replay = None
+    if replay_from is not None:
+        from aomma.vlm.replay import Replies
+
+        replay = Replies(replay_from)
+        note_made(run_dir, f"{asks.FOLDER}/", "vlm.replay", what="replies reused from a baseline run where asked the "
+                  "same", replay_from=str(replay_from))
+    return asks.RecordingVLM(make_vlm(config.vlms[name], QUEUE, run_dir.name, sampling), run_dir / asks.FOLDER, name,
+                             replay)

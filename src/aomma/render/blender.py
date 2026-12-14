@@ -64,7 +64,11 @@ def glb_to_usd(glb: Path, usd: Path) -> None:
     _run("convert_script.py", str(glb.resolve()), str(usd.resolve()), expect=usd)
 
 
-def usd_to_glb(scene: Path, glb: Path, max_texture: int = 1024) -> None:
-    """Export `scene` as one compact GLB file, for viewers that cannot read USD (see export_script.py)."""
+def usd_to_glb(scene: Path, glb: Path, max_texture: int = 1024, cameras: bool = True, part_names: bool = False) -> None:
+    """Export `scene` as one compact GLB file, for viewers that cannot read USD (see export_script.py). `cameras`
+    False leaves the scene's cameras out, for a scene whose camera is not a real one (a twin's is an empty
+    placeholder at the origin, which a viewer would otherwise start from). `part_names` keeps each mesh's parent Xform
+    as a named node, for a scene whose parts are named there (a twin's floor_1, wall_2, box_7)."""
     glb.parent.mkdir(parents=True, exist_ok=True)
-    _run("export_script.py", str(scene.resolve()), str(glb.resolve()), str(max_texture), expect=glb)
+    _run("export_script.py", str(scene.resolve()), str(glb.resolve()), str(max_texture), str(int(cameras)),
+         str(int(part_names)), expect=glb)

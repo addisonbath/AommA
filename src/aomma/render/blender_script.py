@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Runs inside Blender and uses its Python API, so it is published under the GPL, as Blender asks of such scripts.
 """Runs inside Blender (not the project venv): import a USD scene and render it.
 
 Usage: blender --background --factory-startup --python blender_script.py -- \

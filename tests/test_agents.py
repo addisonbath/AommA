@@ -60,6 +60,8 @@ def test_a_session_is_running_until_its_last_start_has_an_end(tmp_path):
     ended = agents.summary(_session(tmp_path / "b", EVENTS, run_log="x starts\nx ends rc=0\n"), now=200)
     assert not ended["running"] and ended["ended"]
     again = agents.summary(_session(tmp_path / "c", EVENTS, run_log="x starts\nx ends rc=1\nx starts\n"), now=200)
+    stopped = agents.summary(_session(tmp_path / "s", EVENTS, run_log="x starts; abc\nx stopped by hand\n"), now=200)
+    assert not stopped["running"]
     assert again["running"]
     assert not agents.summary(_session(tmp_path / "d", EVENTS), now=200)["running"]
 

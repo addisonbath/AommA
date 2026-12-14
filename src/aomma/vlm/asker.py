@@ -6,7 +6,8 @@ flipped (lab/20261206-qwen4-noise-from-screen). Agent sessions already waited fo
 (tools/agent_run.sh); this makes rounds wait for agent sessions too, so the loop can run rounds beside qwen sessions.
 
 A round holds the lock shared and an agent session exclusive: rounds may run beside each other (whether they do is
-`remote.place`'s rule), never beside an agent session. Rounds run on this Mac ask jai's Ollama as well
+`remote.place`'s rule, and only one that asks the VLM holds its turn at a time, `remote.take_vlm_turn`), never beside an
+agent session. Rounds run on this Mac ask jai's Ollama as well
 (config/local.yaml points the VLM there), so every round takes it, wherever it runs: its process here (`rounds.run`),
 or for a round on another machine, its watcher here (`remote.run_on`). It is an flock on a file on this Mac, so it
 ends with the process holding it and is never left behind by a crash.

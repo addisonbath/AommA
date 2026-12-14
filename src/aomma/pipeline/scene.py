@@ -1,4 +1,4 @@
-"""`aomma scene`: a scan's input shots as one scene (archive/photo/PLAN-multi-shot.md, steps 1-3).
+"""`aomma scene`: a scan's input shots as one scene, since one shot cannot see an item's far sides.
 
 Each input shot's run (one round, one commit) is put in the scan's world by its shot's ARKit pose
 (`views.run_to_scan`); nothing is registered. A shot whose pose failed gate 0 (`scancheck.pose_failures`) is left out

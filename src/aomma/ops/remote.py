@@ -1,4 +1,4 @@
-"""A round on another machine (archive/photo/PLAN-remote-rounds.md, stage 1): `aomma round <plan> --on jai`.
+"""A round on another machine: `aomma round <plan> --on jai`.
 
 The round is prepared here as any other (plan checked, held-out check, commit pinned, `round.json`); then its commit
 is pushed to the other machine, the files its commands name are copied there, and it runs there, detached and at low
@@ -52,6 +52,12 @@ _THEIRS = ["--exclude=/run.pid", "--exclude=/run.log", f"--exclude=/{REMOTE}", f
            f"--exclude=/{rounds.PAUSED}", f"--exclude=/{rounds.PRIORITY}", "--exclude=/asked.json"]
 _PATH = "export PATH=/opt/homebrew/bin:/usr/local/bin:$PATH; "
 _AOMMA = ".venv/bin/python -c 'from aomma.cli import main; main()'"
+# A connection that goes quiet (jai asleep, Tailscale dropped) leaves ssh waiting forever: an rsync of a 2 kB log hung
+# the watcher for 7 h 43 min while the round it watched had already ended. ssh gives up after 4 unanswered
+# keep-alives 15 s apart (1 min), and rsync after 5 min with no data moving (a large run still moves data throughout).
+_SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=15",
+        "-o", "ServerAliveCountMax=4"]
+RSYNC_IDLE_S = 300
 
 
 class Lost(Exception):
@@ -78,7 +84,7 @@ def _rsync() -> str:
 def ssh(machine: dict, command: str, timeout: float = 120) -> str:
     """Run `command` in the other machine's working copy; its output. Raises Lost if it cannot be reached."""
     try:
-        done = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", machine["ssh"],
+        done = subprocess.run([*_SSH, machine["ssh"],
                                # sh, whatever its login shell: zsh stops at a pattern that matches nothing.
                                "/bin/sh -c " + shlex.quote(f"{_PATH}cd {shlex.quote(machine['root'])} && {command}")],
                               capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
@@ -93,7 +99,7 @@ def ssh(machine: dict, command: str, timeout: float = 120) -> str:
 
 def rsync(*arguments: str) -> None:
     """rsync over ssh; paths on the other machine are `<ssh>:<absolute path>`. Raises Lost if it cannot get through."""
-    done = subprocess.run([_rsync(), "-a", "-e", "ssh -o BatchMode=yes -o ConnectTimeout=15", *arguments],
+    done = subprocess.run([_rsync(), "-a", f"--timeout={RSYNC_IDLE_S}", "-e", " ".join(_SSH), *arguments],
                           capture_output=True, text=True, stdin=subprocess.DEVNULL)
     if done.returncode in (10, 12, 30, 35, 255):  # connection, protocol, timeouts
         raise Lost(done.stderr.strip()[-600:])
@@ -117,8 +123,8 @@ _DATA = ("runs/", "lab/", "scans/")
 
 
 def inputs(state: dict) -> list[str]:
-    """The files and folders a round's commands name (runs, lab files, scans), and each named run's scan: what has to
-    be on the other machine before it starts. Its own folder and what earlier steps make are left out."""
+    """The files and folders a round's commands name (runs, lab files, scans), the runs a named run list holds, and
+    each run's scan: what has to be on the other machine before it starts. Its own folder and what earlier steps make are left out."""
     folder = state["folder"].rstrip("/")
     plan = state["plan"]
     words = {"out": folder, "date": f"{datetime.now():%Y%m%d}", **plan.get("vars", {})}
@@ -131,6 +137,12 @@ def inputs(state: dict) -> list[str]:
                 part = part.rstrip("/")
                 if part.startswith(_DATA) and not (part + "/").startswith(folder + "/") and Path(part).exists():
                     found.add(part)
+    # A run list (a round's import log, read with --runs-from) names runs as well: they are inputs, and so are their
+    # scans, which the scorers read (ARKitScenes' annotations and laser mesh are in the venue's folder).
+    for path in list(found):
+        if path.endswith(".txt") and Path(path).is_file():
+            found.update(line.strip().rstrip("/") for line in Path(path).read_text().splitlines()
+                         if line.strip().startswith(_DATA) and Path(line.strip()).is_dir())
     for path in list(found):
         manifest = Path(path) / "run.json"
         if manifest.exists() and (scan := json.loads(manifest.read_text()).get("scan")):
@@ -184,9 +196,35 @@ def refs_for(paths: list[str], leave_out: list[str]) -> list[str]:
     return found or [*[f"--exclude={name}" for name in leave_out], "refs"]
 
 
+def ca1m_for(paths: list[str], data: Path | None = None) -> list[str]:
+    """CA-1M's box folders for the ARKitScenes venues a round reads: those its runs (and the runs in a folder it
+    names) were made from, and the scans it names. The object key and its diagnosis read them, so a round on another
+    machine without them scores nothing. Only these venues go, never the whole folder: it also holds held-out venues'
+    boxes, and one of those named here is refused, not skipped, as `_held_out_check` refuses their runs."""
+    if data is None:
+        from aomma.data.ca1m import DATA as data
+    texts: set[str] = set()
+    for p in paths:
+        texts.update((p, _scan_of(p)))
+        if Path(p).is_dir() and not (Path(p) / "run.json").is_file():
+            texts.update(child.name for child in Path(p).iterdir())  # a folder of runs, such as a round's arms
+    videos = {v for t in texts for v in arkitscenes._RUN_VIDEO.findall(t)}
+    videos |= {Path(t).name for t in texts if "arkitscenes" in t.lower() and Path(t).name.isdigit()}
+    found = sorted(v for v in videos if (data / v).is_dir())
+    if not found:
+        return []
+    names = arkitscenes.held_out_names()
+    held = [v for v in found if arkitscenes.is_held_out(v, names)]
+    if held:
+        raise SystemExit(f"this round would copy CA-1M boxes of {len(held)} held-out ARKitScenes venues to another "
+                         "machine")
+    return [str(data / v) for v in found]
+
+
 def _left_behind(sources: list[str], target: str) -> list[str]:
     """What a dry run would still send: files changed or added since the copy."""
-    left = subprocess.run([_rsync(), "-aRn", "--itemize-changes", "-e", "ssh -o BatchMode=yes", *sources,
+    left = subprocess.run([_rsync(), "-aRn", "--itemize-changes", f"--timeout={RSYNC_IDLE_S}", "-e", " ".join(_SSH),
+                           *sources,
                            target], capture_output=True, text=True).stdout.splitlines()
     return [line for line in left if line.startswith((">f", "cd"))]
 
@@ -198,13 +236,13 @@ def copy_inputs(machine: dict, state: dict) -> list[str]:
     is sent again, and only a second miss stops the round."""
     paths = inputs(state)
     leave_out = _held_out_check(state, paths)
-    refs = refs_for(paths, leave_out)
+    refs = refs_for(paths, leave_out) + ca1m_for(paths)
     target = there(machine)
     left: list[str] = []
     for _ in range(2):
         if paths:
             rsync("-R", *paths, target)
-        # refs and scans by content: they can change in place, unlike runs.
+        # refs, scans and CA-1M's boxes by content: they can change in place, unlike runs.
         rsync("-R", "--checksum", *refs, target)
         left = _left_behind([*paths, *refs], target)
         if not left:
@@ -230,14 +268,51 @@ def running_rounds(machine: dict) -> list[str]:
     return out.split()
 
 
+def in_the_way(untracked: list[str], committed: dict[str, str], there: dict[str, str]) -> tuple[list[str], list[str]]:
+    """Of the other machine's untracked files, those the commit tracks, which git's checkout refuses to overwrite: the
+    ones whose content (`there`, path to blob hash) is the commit's own (`committed`), safe to remove since the checkout
+    writes them back, and the ones that differ, to be kept aside. A round's run.log is written in the other machine's
+    working copy and later committed from the mirror here, so the next round's checkout meets it there."""
+    tracked = [p for p in untracked if p in committed]
+    return ([p for p in tracked if there.get(p) == committed[p]],
+            [p for p in tracked if there.get(p) != committed[p]])
+
+
+def _clear_the_way(machine: dict, commit: str) -> None:
+    """Remove or set aside the other machine's untracked files the commit tracks (`in_the_way`), saying which."""
+    untracked = [p for p in ssh(machine, "git ls-files --others --exclude-standard -z").split("\0") if p]
+    if not untracked:
+        return
+    listing = subprocess.run(["git", "-C", str(CODE_ROOT), "ls-tree", "-r", "-z", commit],
+                             capture_output=True, text=True, check=True).stdout
+    committed = {}
+    for entry in filter(None, listing.split("\0")):
+        meta, path = entry.split("\t", 1)
+        committed[path] = meta.split()[2]
+    candidates = [p for p in untracked if p in committed]
+    if not candidates:
+        return
+    hashes = ssh(machine, "git hash-object -- " + " ".join(map(shlex.quote, candidates))).split()
+    same, differ = in_the_way(untracked, committed, dict(zip(candidates, hashes)))
+    commands = [f"rm -f -- {shlex.quote(p)}" for p in same]
+    commands += [f"mv -- {shlex.quote(p)} {shlex.quote(f'{p}.before-{commit[:12]}')}" for p in differ]
+    ssh(machine, " && ".join(commands))
+    for p in same:
+        print(f"{machine['name']}: removed untracked {p}, the same as the commit's", flush=True)
+    for p in differ:
+        print(f"{machine['name']}: untracked {p} differs from the commit's; kept as {p}.before-{commit[:12]}",
+              flush=True)
+
+
 def push_code(machine: dict, commit: str) -> None:
     """The round's commit onto the other machine, its working copy at that commit and its .venv synced to it."""
     pushed = subprocess.run(["git", "-C", str(CODE_ROOT), "push", "-q", machine.get("git", machine["name"]),
                              f"{commit}:refs/rounds/{commit}"], capture_output=True, text=True)
     if pushed.returncode:
         raise RuntimeError(f"git push to {machine['name']} failed: {pushed.stderr.strip()}")
-    ssh(machine, f"git fetch -q origin +refs/rounds/{commit}:refs/rounds/{commit} && git checkout -q --detach {commit} "
-                 f"&& uv sync --frozen -q", timeout=900)
+    ssh(machine, f"git fetch -q origin +refs/rounds/{commit}:refs/rounds/{commit}", timeout=900)
+    _clear_the_way(machine, commit)
+    ssh(machine, f"git checkout -q --detach {commit} && uv sync --frozen -q", timeout=900)
 
 
 def start(machine: dict, folder: Path, retry_failed: bool = False) -> int:
@@ -246,7 +321,7 @@ def start(machine: dict, folder: Path, retry_failed: bool = False) -> int:
     ssh(machine, f"mkdir -p {shlex.quote(str(folder))}")
     rsync(*_THEIRS, f"{folder}/", there(machine, f"{folder}/"))
     retry = " --retry-failed" if retry_failed else ""
-    out = ssh(machine, f"AOMMA_NOTIFY=0 nice -n {NICE} {_AOMMA} round {shlex.quote(str(folder))}{retry}")
+    out = ssh(machine, f"AOMMA_NOTIFY=0 {TURN_TAKEN}=1 nice -n {NICE} {_AOMMA} round {shlex.quote(str(folder))}{retry}")
     found = re.search(r"\(process (\d+)\)", out)
     if not found:
         raise RuntimeError(f"the round did not start on {machine['name']}: {out.strip()[-400:]}")
@@ -344,12 +419,24 @@ def under_way(lab_dir: Path = Path("lab")) -> list[dict]:
             note = json.loads((folder / REMOTE).read_text()) if (folder / REMOTE).exists() else {}
         except (OSError, json.JSONDecodeError):
             continue
-        if state.get("finished") and not (note.get("host") and not note.get("started_there")):
+        held, waiting = (folder / rounds.VLM_TURN).exists(), _waiting_since(folder)
+        # A round taken up again still holds its last try's end while it waits for its turn.
+        if state.get("finished") and not (note.get("host") and not note.get("started_there")) \
+                and not (held or waiting is not None):
             continue
         where = machine_of(folder)
         found.append({"folder": str(folder), "machine": where, "priority": rounds.priority(folder),
-                      "running": where == HERE or bool(note.get("started_there")), "paused": bool(state.get("paused"))})
+                      "running": where == HERE or bool(note.get("started_there")), "paused": bool(state.get("paused")),
+                      "vlm": rounds.asks_vlm(state.get("plan") or {}), "vlm_held": held, "vlm_waiting": waiting})
     return found
+
+
+def _waiting_since(folder: Path) -> float | None:
+    """When the round in `folder` began to wait for the VLM's turn; None if it is not waiting."""
+    try:
+        return float((folder / rounds.VLM_WAITING).read_text())
+    except (OSError, ValueError):
+        return None
 
 
 def busy(lab_dir: Path = Path("lab")) -> dict[str, list[str]]:
@@ -397,6 +484,75 @@ def place(name: str, folder: Path, rounds_now: list[dict], ask: bool, choosing: 
     if pausing:
         return "asked", f"asked {', '.join(pausing)} on {name} to pause after its current step"
     return "free", ""
+
+
+# --- the VLM's turn: one round asks it at a time, wherever it runs (rounds.py, "no_vlm_why")
+
+# Set in a round started on another machine: its watcher here took the turn for it.
+TURN_TAKEN = "AOMMA_VLM_TURN_TAKEN"
+
+
+def vlm_place(folder: Path, rounds_now: list[dict], ask: bool) -> tuple[str, str]:
+    """Whether the round in `folder` may take the VLM's turn now, as ("free" | "asked" | "blocked", why): as `place`
+    for a machine. A round waiting for the turn at a higher priority goes first, or at the same priority one waiting
+    since earlier; a round holding it at the same priority or higher keeps it; lower ones holding it are asked to
+    pause before their next command (with `ask`), and the turn is free once they all have."""
+    mine = rounds.priority(folder)
+    since = _waiting_since(folder)
+    since = time.time() if since is None else since
+    others = [r for r in rounds_now if Path(r["folder"]).name != folder.name and r.get("vlm")]
+    for r in others:
+        theirs = r.get("vlm_waiting")
+        if theirs is not None and not r.get("vlm_held") and (
+                r["priority"] > mine or (r["priority"] == mine and theirs < since)):
+            return "blocked", f"{Path(r['folder']).name} waits for the VLM first (priority {r['priority']})"
+    holding = [r for r in others if r.get("vlm_held") and not r["paused"]]
+    keeping = [r for r in holding if r["priority"] >= mine]
+    if keeping:
+        return "blocked", "the VLM is asked by " + ", ".join(Path(r["folder"]).name for r in keeping)
+    if ask:
+        for r in holding:
+            _ask(r["machine"] or HERE, folder, Path(r["folder"]))
+    if holding:
+        return "asked", "asked " + ", ".join(Path(r["folder"]).name for r in holding) + " to pause after its current step"
+    return "free", ""
+
+
+def try_vlm_turn(folder: Path) -> tuple[bool, str]:
+    """Take the VLM's turn for the round in `folder` if it is free, marking it held; else say why not. Taken under the
+    lock rounds choose machines under, so two rounds never take it at once. The round is marked as waiting from its
+    first try, for the order of rounds of one priority."""
+    import fcntl
+
+    folder = _relative(folder)
+    if _waiting_since(folder) is None:
+        (folder / rounds.VLM_WAITING).write_text(str(time.time()))
+    _CHOOSING.parent.mkdir(parents=True, exist_ok=True)
+    with _CHOOSING.open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        kind, why = vlm_place(folder, under_way(), ask=True)
+        if kind != "free":
+            return False, why
+        (folder / rounds.VLM_TURN).write_text(str(time.time()))
+        (folder / rounds.VLM_WAITING).unlink(missing_ok=True)
+    return True, ""
+
+
+def take_vlm_turn(folder: Path, waiting, poll_s: float = 60) -> None:
+    """Wait for the VLM's turn and take it; `waiting(why)` is called before each wait, to say so."""
+    while True:
+        taken, why = try_vlm_turn(folder)
+        if taken:
+            return
+        waiting(why)
+        time.sleep(poll_s)
+
+
+def let_go_vlm_turn(folder: Path) -> None:
+    """The round in `folder` has ended, or stopped waiting: its turn, or its place in the wait, is let go."""
+    folder = _relative(folder)
+    (folder / rounds.VLM_TURN).unlink(missing_ok=True)
+    (folder / rounds.VLM_WAITING).unlink(missing_ok=True)
 
 
 def _lock_of(folder: str | Path) -> str | None:
@@ -591,10 +747,12 @@ def run_on(folder: Path, name: str | None = None, reattach: bool = False, retry_
 
 
 def _wait_for_turn(machine: dict, folder: Path):
-    """Wait here until the other machine runs no round and has the memory free, and no agent session asks jai's
-    Ollama; returns the one-asker lock (`asker`), held shared, for the watcher to keep until the round ends. A lost
+    """Wait here until the other machine runs no round and has the memory free, no agent session asks jai's Ollama,
+    and, for a round that asks the VLM, it has the VLM's turn (`take_vlm_turn`, taken last, once all else is ready);
+    returns the one-asker lock (`asker`), held shared, for the watcher to keep until the round ends. A lost
     connection (this Mac asleep, the network down) is waited out, not taken as an end."""
     name = machine["name"]
+    asks = rounds.asks_vlm(json.loads((folder / rounds.STATE).read_text()).get("plan") or {})
     lost_since = None
     ollama = None
     while True:
@@ -624,7 +782,10 @@ def _wait_for_turn(machine: dict, folder: Path):
         elif free < FREE_GB:
             _note(folder, phase=f"waiting: {name} has {free:.0f} GB free, under {FREE_GB}")
         else:
-            return ollama
+            taken, why = try_vlm_turn(folder) if asks else (True, "")
+            if taken:
+                return ollama
+            _note(folder, phase=f"waiting: {why}")
         time.sleep(60)
 
 

@@ -442,3 +442,30 @@ def test_a_round_counts_every_build_to_come_not_only_those_started():
     # Building, one run started of three: still three builds in all.
     steps[1].update(runs=["runs/a", "runs/b", "runs/c"], items=[{"id": "runs/a", "phase": "live"}])
     assert rounds.planned({"plan": plan, "steps": steps}) == (5, True)
+
+
+def test_a_rounds_only_machine_takes_a_pinned_round_its_steps_and_stop_and_nothing_typed_by_hand(tmp_path):
+    pinned, unpinned = tmp_path / "pinned", tmp_path / "unpinned"
+    pinned.mkdir()
+    unpinned.mkdir()
+    (pinned / rounds.STATE).write_text(json.dumps({"code": {"commit": "765b9b0"}}))
+    (unpinned / rounds.STATE).write_text(json.dumps({"code": {"commit": None}}))
+    assert rounds.ad_hoc_refusal("round", pinned, {}) is None
+    assert rounds.ad_hoc_refusal("stop", None, {}) is None
+    assert rounds.ad_hoc_refusal("arkitscenes-fetch", None, rounds.environment()) is None
+    for command, target in [("arkitscenes-fetch", None), ("round", unpinned), ("round", tmp_path / "plan.toml")]:
+        assert "rounds_only" in rounds.ad_hoc_refusal(command, target, {})
+
+
+def test_a_round_queued_after_one_stopped_by_hand_refuses_rather_than_waits(tmp_path):
+    """`aomma stop` ends a round without writing its end; the round queued after it must not wait for ever."""
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / rounds.STATE).write_text(json.dumps({"started": 1.0, "finished": None}))
+    with pytest.raises(RuntimeError, match="stopped, its end not written"):
+        rounds._after(tmp_path, {"after": str(other)})
+
+
+def test_only_a_plan_that_says_why_asks_no_vlm():
+    assert rounds.asks_vlm({"title": "x"})
+    assert not rounds.asks_vlm({"no_vlm_why": "fuses only"})

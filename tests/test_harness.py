@@ -29,7 +29,8 @@ def project(tmp_path, monkeypatch):
     (tmp_path / "config").mkdir()
     (tmp_path / "config" / "protocol.json").write_text(json.dumps({
         "accept_source": "arkitscenes", "accept_on": list(SCORES), "floors_cm": {s: 1.0 for s in SCORES},
-        "ours_gate_from": 3, "ours_spread_cm": {}, "reasons": {}}))
+        "ours_gate_from": 3, "ours_spread_cm": {}, "reasons": {}, "smallest_loss_cm": 0.15,
+        "val_noise_cm": {"depth": 0.15}}))
     (tmp_path / SHELL).parent.mkdir(parents=True)
     (tmp_path / SHELL).write_text("# the shell\nPHOTO_GRAVITY = False\nOTHER = False\n")
     loopledger.append(BlockStart(at=AT, commit=C, block=1, size=3, condition="depth", val_venues=35,
@@ -51,7 +52,9 @@ def _registration(tmp_path, pid, revives=None, switch="photo_gravity"):
     path = tmp_path / f"{pid}.json"
     path.write_text(proposals.Registration(
         id=pid, target_group="floor/behind", target_cost_cm=4.0, hypothesis="h", expected_score=SCORES[0],
-        expected_gain_cm=3.0, change=Change(kind="switch", name=switch), revives=revives).model_dump_json())
+        expected_gain_cm=3.0, change=Change(kind="switch", name=switch), revives=revives,
+        cost=loopledger.Cost(added_s_per_venue=0.7, iteration_share=0.025, scene_mb=2.7, measured_by="lab/cost"),
+    ).model_dump_json())
     return path
 
 
@@ -439,3 +442,76 @@ def test_a_block_starts_at_most_every_block_days(project, monkeypatch):
         harness.block_start(dev, val, 35, environment={})
     monkeypatch.setattr(harness, "now", lambda: (started + timedelta(days=7)).strftime("%Y-%m-%d %H:%M:%S"))
     assert harness.block_start(dev, val, 35, environment={}).block == 2
+
+
+def test_a_dense_block_waits_for_dense_numbers_and_measure_changes_are_recorded_between_blocks(project, monkeypatch):
+    with pytest.raises(SystemExit, match="between blocks"):
+        harness.measure_change("conditions", "depth confirms, photo guarded", "dense alone", "3D-first")
+    loopledger.append(loopledger.BlockClosed(at=AT, commit=C, block=1, reason="replaced", by="the user"))
+    change = harness.measure_change("conditions", "depth confirms, photo guarded", "dense confirms, nothing guarded",
+                                    "the 3D-first pipeline, one run per venue")
+    assert (change.what, change.by) == ("conditions", "the user") and loopledger.read()[-1] == change
+    with pytest.raises(SystemExit, match="its reason"):
+        harness.measure_change("x", "a", "b", " ")
+    harness.condition_change("dense", "the 3D-first pipeline")
+    commit = subprocess.run(["git", "-C", str(project), "rev-parse", "HEAD"], capture_output=True,
+                            text=True).stdout.strip()
+    dev, val = ({"dense": _baseline_round(project, f"{s}-dense", commit)} for s in ("dev", "val"))
+    with pytest.raises(SystemExit, match="val_noise_cm.dense"):
+        harness.block_start(dev, val, 35, environment={})
+    protocol = json.loads((project / "config" / "protocol.json").read_text())
+    (project / "config" / "protocol.json").write_text(json.dumps(protocol | {"val_noise_cm": {"dense": 0.2}}))
+    started = harness.block_start(dev, val, 35, environment={})
+    assert (started.block, started.condition, started.loop_start) == (2, "dense", True)
+
+
+def test_a_closed_blocks_start_does_not_hold_the_next_block_to_the_pace(project, monkeypatch):
+    protocol = json.loads((project / "config" / "protocol.json").read_text())
+    (project / "config" / "protocol.json").write_text(json.dumps(protocol | {"block_days": 7}))
+    loopledger.append(loopledger.BlockClosed(at=AT, commit=C, block=1, reason="replaced", by="the user"))
+    commit = subprocess.run(["git", "-C", str(project), "rev-parse", "HEAD"], capture_output=True,
+                            text=True).stdout.strip()
+    dev = {c: _baseline_round(project, f"dev-{c}", commit) for c in ("depth", "photo")}
+    val = {c: _baseline_round(project, f"val-{c}", commit) for c in ("depth", "photo")}
+    started = datetime.strptime(AT, "%Y-%m-%d %H:%M:%S")
+    monkeypatch.setattr(harness, "now", lambda: (started + timedelta(days=2)).strftime("%Y-%m-%d %H:%M:%S"))
+    assert harness.block_start(dev, val, 35, environment={}).block == 2
+
+
+def test_a_dense_dev_verdict_judges_every_venue(project, monkeypatch):
+    # Under dense nothing is left out for a VLM flip (the user, 10 Dec): replay keeps flips out of the build instead.
+    monkeypatch.setattr(harness, "audit_drawn", lambda proposal: [])
+    monkeypatch.setattr(harness.flips, "flip_free", lambda *a, **k: (_ for _ in ()).throw(AssertionError("dropped")))
+    loopledger.append(loopledger.BlockClosed(at=AT, commit=C, block=1, reason="replaced", by="the user"))
+    loopledger.append(loopledger.ConditionChange(at=AT, commit=C, before_block=2, old="depth", new="dense", reason="r"))
+    loopledger.append(BlockStart(at=AT, commit=C, block=2, size=3, condition="dense", val_venues=35,
+                                 dev_baseline_folders={"dense": "dd"}, val_baseline_folders={"dense": "vd"},
+                                 loop_start=True))
+    harness.propose(_registration(project, "pr1"))
+    loopledger.append(loopledger.Attempt(at=AT, commit=C, proposal="pr1", number=1, round_folder="r1"))
+    said = harness.dev_verdict("pr1", 1, {"dense": _compare(project / "r1/cd", -2.0, -3.0, -1.5)})
+    verdict = [e for e in loopledger.read() if isinstance(e, DevVerdict)][-1]
+    assert said[0].startswith("dev, attempt 1: accepted") and verdict.condition == "dense"
+    assert verdict.dropped == {"dense": 0} and verdict.full_accepted is True
+    assert not (project / "r1/cd-flip-free").exists()
+
+
+def test_a_dev_verdict_records_how_long_its_attempt_took(project, monkeypatch):
+    monkeypatch.setattr(harness, "audit_drawn", lambda proposal: [])
+    harness.propose(_registration(project, "pr1"))
+    loopledger.append(loopledger.Attempt(at=AT, commit=C, proposal="pr1", number=1, round_folder="r1"))
+    t0 = datetime.strptime(AT, "%Y-%m-%d %H:%M:%S").timestamp()
+    (project / "r1").mkdir()
+    # Started at t0, then 30 min waiting for the VLM's turn: a build step of two items side by side (6 min of wall
+    # time, from +30 to +36), a 20 min pause, a scoring step of 4 min, and this verdict's step, begun at +60 and still
+    # running at +61. 6 + 4 + 1 = 11 min; the round's start to now would be 61.
+    item = lambda start, end: {"started": t0 + start * 60, "finished": None if end is None else t0 + end * 60}  # noqa: E731
+    steps = [{"id": "build", "items": [item(30, 35), item(30, 36)]}, {"id": "score", "items": [item(56, 60)]},
+             {"id": "verdict", "items": [item(60, None)]}, {"id": "later", "items": [{"started": None}]}]
+    (project / "r1" / "round.json").write_text(json.dumps({"started": t0, "steps": steps}))
+    started = datetime.fromtimestamp(t0)
+    monkeypatch.setattr(harness, "now", lambda: (started + timedelta(minutes=61)).strftime("%Y-%m-%d %H:%M:%S"))
+    said = harness.dev_verdict("pr1", 1, {"depth": _compare(project / "r1/cd", -2.0, -3.0, -1.5),
+                                         "photo": _compare(project / "r1/cp", 0.0, -0.3, 0.3)})
+    verdict = [e for e in loopledger.read() if isinstance(e, DevVerdict)][-1]
+    assert verdict.minutes == 11.0 and "the attempt took 11 min" in said[0]

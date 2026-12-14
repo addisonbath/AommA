@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Runs inside Blender and uses its Python API, so it is published under the GPL, as Blender asks of such scripts.
 """Runs inside Blender (not the project venv): render a USD scene's depth from its camera and save it as a .npy.
 
 The saved array is (height, width), top row first, in scene units, with

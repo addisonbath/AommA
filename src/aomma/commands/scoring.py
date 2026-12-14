@@ -16,6 +16,34 @@ from aomma.services import QUEUE, any_held_out
 
 def add_parsers(sub: argparse._SubParsersAction) -> None:
     """Add the commands that judge and score built runs."""
+    p = sub.add_parser("shell-check", help="each per-venue run's shell (shell.json) against the laser truth's, the LiDAR's version beside it; writes <into>/shell_check.jsonl; held-out runs print means only")
+    p.add_argument("runs", type=Path, nargs="+", help="per-venue run folders with a shell")
+    p.add_argument("--into", type=Path, required=True, help="folder for shell_check.jsonl")
+    p.set_defaults(run=_run_shell_check)
+    p = sub.add_parser("instance-check", help="each per-venue run's instances (instances.json) against ARKitScenes' annotated boxes: found, merged, impure, split, missed; writes <into>/instance_check.jsonl; held-out runs print totals only")
+    p.add_argument("runs", type=Path, nargs="+", help="per-venue run folders with instances")
+    p.add_argument("--into", type=Path, required=True, help="folder for instance_check.jsonl")
+    p.set_defaults(run=_run_instance_check)
+    p = sub.add_parser("twin-form", help="each per-venue run's twin (twin.usda) against the twin's form: the shell's planes and one box per instance, nothing else (scoring/form.py); writes <into>/twin_form.jsonl; held-out runs print totals only; exits 1 if any twin is out of form")
+    p.add_argument("runs", type=Path, nargs="+", help="per-venue run folders with a twin")
+    p.add_argument("--into", type=Path, required=True, help="folder for twin_form.jsonl")
+    p.set_defaults(run=_run_twin_form)
+    p = sub.add_parser("object-check", help="each per-venue run's twin against ARKitScenes' annotated objects, by place alone: of the objects the inputs saw, how many a box stands for (one to one, 3D IoU 0.25), and how many of the twin's boxes stand for one (scoring/objects.py); writes <into>/object_check.jsonl; held-out runs print totals only")
+    p.add_argument("runs", type=Path, nargs="+", help="per-venue run folders with a twin")
+    p.add_argument("--into", type=Path, required=True, help="folder for object_check.jsonl")
+    p.set_defaults(run=_run_object_check)
+    p = sub.add_parser("object-key", help="each per-venue run's twin against CA-1M's exhaustive boxes (scoring/objectkey.py): recall at IoU 0.25 matched one to one, by size; splits and merges; precision over annotated space; writes <into>/totals.json, and object_key.jsonl per venue except for held-out runs, which print and write totals only")
+    p.add_argument("runs", type=Path, nargs="+", help="per-venue run folders with a twin")
+    p.add_argument("--into", type=Path, required=True, help="folder for totals.json and object_key.jsonl")
+    p.set_defaults(run=_run_object_key)
+    p = sub.add_parser("meaning-check", help="each per-venue run's meanings (meaning.json) against ARKitScenes' annotated labels: per object an instance holds, its kind right, wrong or unasked, beside the panoptic label's; writes <into>/meaning_check.jsonl; held-out runs print totals only")
+    p.add_argument("runs", type=Path, nargs="+", help="per-venue run folders with meanings")
+    p.add_argument("--into", type=Path, required=True, help="folder for meaning_check.jsonl")
+    p.set_defaults(run=_run_meaning_check)
+    p = sub.add_parser("shape-check", help="each per-venue run's boxes (shape.json) against ARKitScenes' annotated boxes: per object an instance holds, the overlap, centre, heading and size errors; writes <into>/shape_check.jsonl; held-out runs print totals only")
+    p.add_argument("runs", type=Path, nargs="+", help="per-venue run folders with boxes")
+    p.add_argument("--into", type=Path, required=True, help="folder for shape_check.jsonl")
+    p.set_defaults(run=_run_shape_check)
     p = sub.add_parser("judge-models", help="each run's posed models against the scan's reference items, by gate 4's matching and bars (gate 5); writes <run>/judge_models.json")
     p.add_argument("runs", type=Path, nargs="+")
     p.set_defaults(run=_run_judge_models)
@@ -31,7 +59,7 @@ def add_parsers(sub: argparse._SubParsersAction) -> None:
     p = sub.add_parser("judge-shell", help="each run's label map against its shot's shell reference, pixel by pixel (gate 1); writes <run>/judge_shell.json")
     p.add_argument("runs", type=Path, nargs="+")
     p.set_defaults(run=_run_judge_shell)
-    p = sub.add_parser("scene", help="a scan's input shots as one scene: items matched across shots, one box each (archive/photo/PLAN-multi-shot.md); writes <into>/<scan>/scene.json")
+    p = sub.add_parser("scene", help="a scan's input shots as one scene: items matched across shots, one box each; writes <into>/<scan>/scene.json")
     p.add_argument("runs", type=Path, nargs="*", help="runs, one per shot (or give --round and --step)")
     p.add_argument("--round", type=Path, help="a round folder: take the runs of its --step")
     p.add_argument("--step", help="the round's step whose runs to take (e.g. base)")
@@ -112,6 +140,7 @@ def add_parsers(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--repeats", type=int, required=True)
     p.add_argument("--seed", type=int, required=True, help="the order of asking (and the partners alongside)")
     p.add_argument("--alongside", action="store_true", help="send a different recorded ask at the same moment")
+    p.add_argument("--vlm", default="", help="put every ask to this configured model instead of the recorded one")
     p.add_argument("--runs-from", type=Path, action="append", default=[], help="a file naming run folders, one a line")
     p.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     p.set_defaults(run=_run_ask_replay)
@@ -314,5 +343,216 @@ def _run_ask_replay(args: argparse.Namespace) -> None:
     if not runs:
         raise SystemExit("no runs to replay")
     found = askreplay.replay(runs, args.repeats, args.seed, args.into, load_config(args.config),
-                             alongside=args.alongside, queue=QUEUE)
+                             alongside=args.alongside, queue=QUEUE, vlm=args.vlm)
     print(askreplay.describe(found))
+
+
+def _run_meaning_check(args: argparse.Namespace) -> None:
+    """`aomma meaning-check`."""
+    from collections import Counter
+
+    from aomma.judges.meaningcheck import check
+
+    held = any_held_out(args.runs)
+    args.into.mkdir(parents=True, exist_ok=True)
+    total = {k: Counter() for k in ("verdicts", "mask_label", "merged_counts", "in_no_box")}
+    by_label, asks, objects = {}, 0, 0
+    with open(args.into / "meaning_check.jsonl", "w") as out:
+        for run_dir in args.runs:
+            row = check(run_dir)
+            out.write(json.dumps(row) + "\n")
+            out.flush()
+            for k in total:
+                total[k].update(row[k])
+            for label, c in row["by_label"].items():
+                by_label.setdefault(label, Counter()).update(c)
+            asks += row["asks"]
+            objects += row["held"]
+            if not held:
+                v = row["verdicts"]
+                print(f"{row['venue']}: {row['held']} objects held by an instance: right {v.get('right', 0)}, wrong "
+                      f"{v.get('wrong', 0)}, unasked {v.get('unasked', 0)}; mask label right "
+                      f"{row['mask_label'].get('right', 0)}; {row['asks']} asks", flush=True)
+    show = lambda c: ", ".join(f"{k} {n}" for k, n in c.most_common())  # noqa: E731
+    print(f"{len(args.runs)} venues, {asks} asks: {objects} annotated objects held by an instance; kind "
+          f"{show(total['verdicts'])}; the mask's label {show(total['mask_label'])}; merged instances' counts "
+          f"{show(total['merged_counts']) or 'none'}; instances in no box called {show(total['in_no_box'])}")
+    if not held:
+        for label, c in sorted(by_label.items(), key=lambda kv: -sum(kv[1].values())):
+            print(f"  {label:12s} {sum(c.values()):3d}: " + show(c))
+
+
+def _run_shape_check(args: argparse.Namespace) -> None:
+    """`aomma shape-check`."""
+    import numpy as np
+
+    from aomma.judges.shapecheck import check
+
+    held = any_held_out(args.runs)
+    args.into.mkdir(parents=True, exist_ok=True)
+    judged = []
+
+    def show(rows: list[dict]) -> str:
+        pick = lambda k: np.array([r[k] for r in rows], float)  # noqa: E731
+        size = np.median(np.array([r["size_m"] for r in rows], float), 0)
+        return (f"overlap median {np.median(pick('iou')):.2f}, at least 0.5 in {np.mean(pick('iou') >= 0.5):.0%}; "
+                f"centre {np.median(pick('centre_plan_m')):.3f} m in plan, {np.median(np.abs(pick('centre_up_m'))):.3f} up; "
+                f"heading {np.median(pick('heading_deg')):.1f} deg (over 10: {int((pick('heading_deg') > 10).sum())}); "
+                f"size, ours less theirs, {size[0]:+.3f} {size[1]:+.3f} {size[2]:+.3f} m; "
+                f"bottom {np.median(np.abs(pick('bottom_m'))):.3f} m off")
+
+    with open(args.into / "shape_check.jsonl", "w") as out:
+        for run_dir in args.runs:
+            row = check(run_dir)
+            out.write(json.dumps(row) + "\n")
+            out.flush()
+            judged += row["objects"]
+            found = [r for r in row["objects"] if r["verdict"] == "found"]
+            if not held and found:
+                print(f"{row['venue']}: {len(found)} found objects: {show(found)}", flush=True)
+    print(f"{len(args.runs)} venues:")
+    for verdict in ("found", "merged", "impure"):
+        rows = [r for r in judged if r["verdict"] == verdict]
+        if rows:
+            print(f"  {verdict} {len(rows)}: {show(rows)}")
+
+
+def _run_object_check(args: argparse.Namespace) -> None:
+    """`aomma object-check`."""
+    from dataclasses import asdict
+
+    from aomma.scoring.objects import score_run
+
+    held = any_held_out(args.runs)
+    args.into.mkdir(parents=True, exist_ok=True)
+    seen = matched = boxes = 0
+    with open(args.into / "object_check.jsonl", "w") as out:
+        for run_dir in args.runs:
+            score = score_run(run_dir)
+            if score is None:
+                print(f"{run_dir.name}: no twin, or no annotations")
+                continue
+            out.write(json.dumps({**asdict(score), "recall_pct": score.recall_pct}) + "\n")
+            seen, matched, boxes = seen + score.seen, matched + score.matched, boxes + score.boxes
+            if not held:
+                print(f"{score.venue}: {score.matched} of {score.seen} annotated objects seen held by a box; "
+                      f"{score.boxes} boxes", flush=True)
+    print(f"{len(args.runs)} runs: {matched} of {seen} annotated objects seen held by a box "
+          f"({100 * matched / seen if seen else 0:.0f}%); {matched} of {boxes} boxes stand for one "
+          f"({100 * matched / boxes if boxes else 0:.0f}%)")
+
+
+def _run_object_key(args: argparse.Namespace) -> None:
+    """`aomma object-key`."""
+    from dataclasses import asdict
+
+    from aomma.scoring import objectkey
+
+    held = any_held_out(args.runs)
+    args.into.mkdir(parents=True, exist_ok=True)
+    scores, unscored = [], 0
+    for run_dir in args.runs:
+        score = objectkey.score_run(run_dir)
+        if score is None:
+            unscored += 1
+            if not held:
+                print(f"{run_dir.name}: no twin, or no CA-1M boxes for its venue")
+            continue
+        scores.append(score)
+        if not held:
+            print(f"{score.venue}: recall {score.matched}/{score.seen}, splits {score.splits}, merges {score.merges}, "
+                  f"boxes {score.boxes} ({score.right} right, {score.on_structure} on structure, {score.wrong_other} "
+                  f"other wrong, {score.unscored} unscored)", flush=True)
+    if not held:
+        (args.into / "object_key.jsonl").write_text("".join(
+            json.dumps({**asdict(s), "recall_pct": s.recall_pct, "precision_pct": s.precision_pct}) + "\n"
+            for s in scores))
+    totals = {**objectkey.totals(scores), "runs_unscored": unscored}
+    (args.into / "totals.json").write_text(json.dumps(totals, indent=1) + "\n")
+    print(objectkey.describe(totals) + f"; {unscored} runs unscored (no twin or no CA-1M boxes)")
+
+
+def _run_twin_form(args: argparse.Namespace) -> None:
+    """`aomma twin-form`."""
+    from dataclasses import asdict
+
+    from aomma.scoring.form import check_run
+
+    held = any_held_out(args.runs)
+    args.into.mkdir(parents=True, exist_ok=True)
+    broken = 0
+    with open(args.into / "twin_form.jsonl", "w") as out:
+        for run_dir in args.runs:
+            form = check_run(run_dir)
+            out.write(json.dumps({"run": str(run_dir), **asdict(form)}) + "\n")
+            broken += not form.kept
+            if not held:
+                said = "kept" if form.kept else f"OUT OF FORM: {form.broken[0]}" + (
+                    f" (and {len(form.broken) - 1} more)" if len(form.broken) > 1 else "")
+                print(f"{run_dir.name}: {form.planes} planes, {form.boxes} boxes; {said}", flush=True)
+    print(f"{len(args.runs)} twins: {broken} out of form")
+    if broken:
+        raise SystemExit(1)
+
+
+def _run_instance_check(args: argparse.Namespace) -> None:
+    """`aomma instance-check`."""
+    from collections import Counter
+
+    from aomma.judges.instancecheck import VERDICTS, check
+
+    held = any_held_out(args.runs)
+    args.into.mkdir(parents=True, exist_ok=True)
+    total, by_label = Counter(), {}
+    with open(args.into / "instance_check.jsonl", "w") as out:
+        for run_dir in args.runs:
+            row = check(run_dir)
+            out.write(json.dumps(row) + "\n")
+            out.flush()
+            total.update(row["counts"])
+            total["instances"] += row["instances"]
+            total["instances_in_no_box"] += row["instances_in_no_box"]
+            for o in row["objects"]:
+                if o["verdict"] != "unseen":
+                    by_label.setdefault(o["label"], Counter())[o["verdict"]] += 1
+            if not held:
+                counts = ", ".join(f"{v} {row['counts'][v]}" for v in VERDICTS if row["counts"][v])
+                print(f"{row['venue']}: {row['instances']} instances ({row['instances_in_no_box']} in no box); "
+                      f"{len(row['objects'])} annotated: {counts}", flush=True)
+    seen = sum(total[v] for v in VERDICTS if v != "unseen")
+    print(f"{len(args.runs)} venues: {seen} of {sum(total[v] for v in VERDICTS)} annotated objects seen; "
+          + ", ".join(f"{v} {total[v]}" for v in VERDICTS if v != "unseen")
+          + f"; {total['instances']} instances, {total['instances_in_no_box']} in no box")
+    if not held:
+        for label, c in sorted(by_label.items(), key=lambda kv: -sum(kv[1].values())):
+            print(f"  {label:12s} {sum(c.values()):3d} seen: " + ", ".join(f"{k} {v}" for k, v in c.most_common()))
+
+
+def _run_shell_check(args: argparse.Namespace) -> None:
+    """`aomma shell-check`."""
+    import numpy as np
+
+    from aomma.judges.shellcheck import check
+
+    held = any_held_out(args.runs)
+    args.into.mkdir(parents=True, exist_ok=True)
+    rows = []
+    with open(args.into / "shell_check.jsonl", "w") as out:
+        for run_dir in args.runs:
+            row = check(run_dir)
+            rows.append(row)
+            out.write(json.dumps(row) + "\n")
+            out.flush()
+            if not held:
+                shell = row["shell"]
+                floor = shell["floor_error_m"]
+                print(f"{row['venue']}: coverage {shell['coverage']:.2f}, false {shell['false_shell']:.3f}, floor "
+                      f"{floor if isinstance(floor, str) or floor is None else f'{100 * floor:+.1f} cm'}, walls "
+                      f"{shell['walls_matched']} of {row['truth_walls']} (LiDAR version: coverage "
+                      f"{row['lidar_version']['coverage']:.2f})", flush=True)
+    for arm in ("shell", "lidar_version"):
+        floors = [r[arm]["floor_error_m"] for r in rows]
+        right = sum(isinstance(f, float) and abs(f) < 0.05 for f in floors)
+        print(f"{arm}: {len(rows)} venues, coverage {np.mean([r[arm]['coverage'] for r in rows]):.3f}, false shell "
+              f"{np.mean([r[arm]['false_shell'] for r in rows]):.3f}, floor within 5 cm in {right}, walls matched "
+              f"{sum(r[arm]['walls_matched'] for r in rows)} of {sum(r['truth_walls'] for r in rows)}")

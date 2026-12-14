@@ -126,10 +126,26 @@ def _run_round(args: argparse.Namespace) -> None:
             if on or args.reattach or (folder / "remote.json").exists():
                 remote.run_on(folder, on, reattach=args.reattach, retry_failed=args.retry_failed)
             else:
+                if _takes_vlm_turn(folder):
+                    remote.take_vlm_turn(folder, lambda why: rounds.show_waiting(folder, why))
                 rounds.run(folder, retry_failed=args.retry_failed)
         finally:
-            # The rounds it paused to go first carry on.
+            # The rounds it paused to go first carry on, and the next round may ask the VLM.
             remote.release(remote._relative(folder))
+            remote.let_go_vlm_turn(folder)
+
+
+def _takes_vlm_turn(folder: Path) -> bool:
+    """Whether a round run here waits for the VLM's turn: one that asks it, unless the watcher on the machine that
+    started it here took the turn for it."""
+    import json
+    import os
+
+    from aomma.ops import remote, rounds
+
+    if os.environ.get(remote.TURN_TAKEN):
+        return False
+    return rounds.asks_vlm(json.loads((folder / rounds.STATE).read_text()).get("plan") or {})
 
 
 def _run_mirror(args: argparse.Namespace) -> None:

@@ -19,7 +19,7 @@ from pathlib import Path
 
 from PIL import Image
 
-KINDS = ("round", "fix", "gate", "report", "audit", "digest")
+KINDS = ("round", "fix", "gate", "report", "audit", "digest", "pair")
 VERDICTS = ("pass", "fail", "unsure")
 # What each verdict means, shown at the top of every item, by kind; an item can give its own.
 MEANINGS = {
@@ -41,6 +41,8 @@ MEANINGS = {
     "digest": {"pass": "read: nothing in it needs me beyond what it lists",
                "fail": "something in it needs acting on: say what in the note",
                "unsure": "I need more than the digest shows to say"},
+    # A blind pair of the agreement test (loop/agreement.py, which gives the full wording).
+    "pair": {"pass": "A", "fail": "B", "unsure": "about the same"},
 }
 LOG = "verdicts.jsonl"
 # What the user has typed on an item and not yet saved as a verdict, kept as they type so a reload loses nothing.
@@ -88,10 +90,17 @@ def _copy_picture(source: Path, into: Path, name: str) -> str:
 
 
 def ask(root: Path, kind: str, title: str, question: str, text: str = "", groups: list[dict] | None = None,
-        source: str = "", item_id: str | None = None, change: str = "", meanings: dict | None = None) -> str:
+        source: str = "", item_id: str | None = None, change: str = "", meanings: dict | None = None,
+        marks: list[str] | None = None, choices: dict | None = None) -> str:
     """Add an item to the queue; returns its id. `groups` is [{"label": ..., "pictures": [{"label": ..., "path": ...}]}],
-    paths to pictures anywhere; each is copied in. A group may carry `links` ([{"label", "url"}]), shown under it. `meanings` says what pass, fail and unsure mean for this item (the
-    kind's by default)."""
+    paths to pictures anywhere; each is copied in. A group may carry `links` ([{"label", "url"}]), shown under it, and
+    `layout: "stack"` to show its pictures one a row; a picture may carry `side`, text shown beside it. `meanings` says what pass, fail and unsure mean for this item (the
+    kind's by default). `marks` (1 to 9) puts a button per mark under every picture, with keys 1-9 for the next unmarked
+    one, so many pictures are each answered in one stroke: the mark is kept as that picture's note. `choices` gives the
+    verdict buttons other words (a blind pair's A, B and about the same); the verdict saved is still pass, fail or
+    unsure."""
+    if marks is not None and not 1 <= len(marks) <= 9:
+        raise ValueError("an item takes 1 to 9 marks")
     if kind not in KINDS:
         raise ValueError(f"kind must be one of {', '.join(KINDS)}")
     item_id = item_id or f"{datetime.now():%Y%m%d-%H%M%S}-{kind}-{_slug(title)}"
@@ -107,13 +116,17 @@ def ask(root: Path, kind: str, title: str, question: str, text: str = "", groups
                 pictures.append({"label": picture.get("label", ""), "missing": str(source_path)})
                 continue
             name = _copy_picture(source_path, folder / "pics", f"{g:02d}-{p:02d}")
-            pictures.append({"label": picture.get("label", source_path.name), "file": name, "from": str(source_path)})
+            pictures.append({"label": picture.get("label", source_path.name), "file": name, "from": str(source_path),
+                             **({"side": picture["side"]} if picture.get("side") else {})})
         shown.append({"label": group.get("label", ""), "role": group.get("role", ""), "note": group.get("note", ""),
-                      "pictures": pictures, "links": group.get("links", [])})
+                      "pictures": pictures, "links": group.get("links", []),
+                      **({"layout": group["layout"]} if group.get("layout") else {})})
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "item.json").write_text(json.dumps({
         "id": item_id, "kind": kind, "title": title, "change": change, "question": question, "text": text, "groups": shown,
-        "source": source, "meanings": {**MEANINGS[kind], **(meanings or {})}, "created": time.time()}, indent=1))
+        "source": source, "meanings": {**MEANINGS[kind], **(meanings or {})}, "marks": marks or [], "choices": choices or {},
+        "created": time.time()},
+        indent=1))
     return item_id
 
 

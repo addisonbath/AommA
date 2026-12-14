@@ -33,11 +33,21 @@ class ViewScore:
     capped_cm: float | None = None
     coverage: float | None = None
     covered_median_cm: float | None = None
+    # Share of valid pixels built but at least `CAP_M` off, so the capped mean splits into not built (1 - coverage),
+    # built badly wrong (this) and the rest's error: one pixel at the cap weighs as 50 pixels 1 cm off, so the mean
+    # alone cannot say which (`specs/score.md`). Reported, never accepted on.
+    built_at_cap: float | None = None
     # The same over the valid pixels an input saw (`specs/score.md`, "Seen by an input"), when there are enough.
     seen_share: float | None = None
     capped_seen_cm: float | None = None
     coverage_seen: float | None = None
     covered_median_seen_cm: float | None = None
+    built_at_cap_seen: float | None = None
+    # The same over the valid pixels no input saw: reported beside the headline, never for acceptance (`specs/score.md`).
+    capped_unseen_cm: float | None = None
+    coverage_unseen: float | None = None
+    covered_median_unseen_cm: float | None = None
+    built_at_cap_unseen: float | None = None
 
 
 def _block_median(values: np.ndarray, block: int, ignore: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -74,29 +84,35 @@ def lidar_valid(depth: np.ndarray, conf: np.ndarray) -> np.ndarray:
     return (conf == 2) & np.isfinite(depth) & (depth > 0)
 
 
-def _errors(rendered: np.ndarray, reference: np.ndarray, where: np.ndarray) -> tuple[float, float, float | None]:
-    """Capped mean (cm), coverage and covered median (cm) over the pixels `where`."""
+def _errors(rendered: np.ndarray, reference: np.ndarray,
+            where: np.ndarray) -> tuple[float, float, float | None, float]:
+    """Capped mean (cm), coverage, covered median (cm) and the share built at the cap, over the pixels `where`."""
     found, truth = rendered[where], reference[where]
     finite = np.isfinite(found)
     off = np.abs(np.where(finite, found, 0.0) - truth)
     error = np.where(finite, np.minimum(off, CAP_M), CAP_M)
     return (float(error.mean() * 100), float(finite.mean()),
-            float(np.median(off[finite]) * 100) if finite.any() else None)
+            float(np.median(off[finite]) * 100) if finite.any() else None, float((finite & (off >= CAP_M)).mean()))
 
 
 def score_view(rendered: np.ndarray, reference: np.ndarray, valid: np.ndarray, seen: np.ndarray | None = None) -> ViewScore:
     """One view: `rendered` and `reference` on the same grid, metres; `rendered` inf where the scene has no surface;
-    `seen`, where given, the pixels an input saw."""
+    `seen`, where given, the pixels an input saw (the seen variant over them, the unseen over the rest)."""
     count = int(valid.sum())
     if count < MIN_VALID:
         return ViewScore(False, count)
-    capped, coverage, median = _errors(rendered, reference, valid)
-    score = ViewScore(True, count, capped_cm=capped, coverage=coverage, covered_median_cm=median)
+    capped, coverage, median, at_cap = _errors(rendered, reference, valid)
+    score = ViewScore(True, count, capped_cm=capped, coverage=coverage, covered_median_cm=median, built_at_cap=at_cap)
     if seen is not None:
         both = valid & seen
         score.seen_share = float(both.sum() / count)
         if both.sum() >= MIN_VALID:
-            score.capped_seen_cm, score.coverage_seen, score.covered_median_seen_cm = _errors(rendered, reference, both)
+            (score.capped_seen_cm, score.coverage_seen, score.covered_median_seen_cm,
+             score.built_at_cap_seen) = _errors(rendered, reference, both)
+        rest = valid & ~seen
+        if rest.sum() >= MIN_VALID:
+            (score.capped_unseen_cm, score.coverage_unseen, score.covered_median_unseen_cm,
+             score.built_at_cap_unseen) = _errors(rendered, reference, rest)
     return score
 
 
@@ -254,7 +270,7 @@ def score_runs(runs: list, into, scene: str = "boxes.usda") -> dict:
     from pathlib import Path
 
     from aomma.data.capture import _manifest
-    from aomma.data.views import run_scan, run_to_scan
+    from aomma.data.views import given_views, run_scan, run_to_scan
 
     into = Path(into)
     into.mkdir(parents=True, exist_ok=True)
@@ -270,8 +286,8 @@ def score_runs(runs: list, into, scene: str = "boxes.usda") -> dict:
             from aomma.scoring.failures import part_kinds
 
             found_cells: dict = {}
-            scores = score_scene(capture, run / scene, scan_to_scene, references, into / "renders" / run.name, [shot],
-                                 part_kinds(run), found_cells)
+            scores = score_scene(capture, run / scene, scan_to_scene, references, into / "renders" / run.name,
+                                 given_views(run, capture, shot), part_kinds(run), found_cells)
         except (Exception, SystemExit) as error:  # noqa: BLE001 - one run's failure is reported, the rest still scored
             problems.append({"run": str(run), "why": repr(error)})
             continue
@@ -279,14 +295,15 @@ def score_runs(runs: list, into, scene: str = "boxes.usda") -> dict:
         for view, by_reference in scores.items():
             for reference, score in by_reference.items():
                 manifest = _manifest(run)
-                rows.append({"run": run.name, "capture": capture.name, "venue": venue, "input": shot.name,
+                rows.append({"run": run.name, "capture": capture.name, "venue": venue, "input": shot.name if shot else None,
                              "source": manifest.get("dataset", OUR_SCANS), "condition": manifest.get("condition"), "view": view, "reference": reference,
                              **score.__dict__, **found_cells.get(view, {}).get(reference, {})})
     with open(into / "views.jsonl", "w") as out:
         out.writelines(json.dumps(row) + "\n" for row in rows)
     summary: dict = {"runs": len(runs), "problems": problems, "scene": scene}
     for reference in sorted({r["reference"] for r in rows}):
-        for field in ("capped_cm", "capped_seen_cm", "coverage", "coverage_seen"):
+        for field in ("capped_cm", "capped_seen_cm", "coverage", "coverage_seen", "built_at_cap", "built_at_cap_seen",
+                      "capped_unseen_cm", "coverage_unseen"):
             by_venue: dict[str, list[ViewScore]] = {}
             for r in (r for r in rows if r["reference"] == reference):
                 by_venue.setdefault(r["venue"], []).append(ViewScore(**{k: r[k] for k in ViewScore.__dataclass_fields__}))
@@ -304,7 +321,7 @@ def describe(summary: dict, aggregate_only: bool = False) -> str:
             continue
         values = [v for v in by_venue.values() if v is not None]
         if values:
-            unit = "" if "coverage" in key else " cm"
+            unit = "" if "coverage" in key or "at_cap" in key else " cm"
             spread = "" if aggregate_only else f"min {min(values):.3g}, max {max(values):.3g}; "
             lines.append(f"{key}: mean {np.mean(values):.3g}{unit} over {len(values)} venues "
                          f"({spread}{len(by_venue) - len(values)} without)")
@@ -398,7 +415,35 @@ def compare_scores(before, after, seed: int, one_sided: bool = False, drop: list
                 raise ValueError(f"{name} has no rows for {missing}: name inputs as <venue>:<input>, as views.jsonl does")
         rows = [[r for r in arm if f"{r['venue']}:{r['input']}" not in drop] for arm in rows]
     result = {"before": str(before), "after": str(after), **compare_rows(*rows, seed, one_sided)}
+    result.update(_form(rows, one_sided))
+    result.update(_objects(rows, seed, one_sided))
     return {**result, "dropped": drop} if drop else result
+
+
+def _dense_arms(rows: list[list[dict]]) -> list[dict[str, str]]:
+    """Each arm's per-venue (dense) runs, venue -> run, from its rows; empty for arms of one-photo runs."""
+    return [{r["venue"]: r["run"] for r in arm if r.get("input") is None and r.get("source") == "arkitscenes"}
+            for arm in rows]
+
+
+def _objects(rows: list[list[dict]], seed: int, one_sided: bool) -> dict:
+    """The object measure (`scoring.objects`) on both arms' per-venue runs, reported beside the depth scores."""
+    from aomma.scoring import objects
+
+    arms = _dense_arms(rows)
+    return objects.compare_runs(*arms, seed, one_sided) if arms[0] and arms[1] else {}
+
+
+def _form(rows: list[list[dict]], one_sided: bool) -> dict:
+    """The twin's form (`scoring.form`) in both arms' per-venue (dense) runs, each venue's run by arm from the rows; a
+    one-sided comparison is val's, whose venues are held out, so it keeps counts only. A one-photo run is one of a
+    venue's several inputs and builds no twin, so arms of those have none."""
+    from aomma.scoring import form
+
+    arms = _dense_arms(rows)
+    if not arms[0] or not arms[1]:
+        return {}
+    return form.compare_runs(*arms, named=not one_sided)
 
 
 def read_rows(folder) -> list[dict]:
@@ -476,8 +521,10 @@ def describe_comparison(result: dict) -> str:
     lines = [f"{result['after']} minus {result['before']}: {result['rows']} paired rows, seed {result['seed']}"]
     if result.get("dropped"):
         lines.append(f"without {len(result['dropped'])} inputs, left out of both arms: {', '.join(result['dropped'])}")
+    from aomma.scoring import form, objects
+
     for key, entry in result.items():
-        if not isinstance(entry, dict):
+        if not isinstance(entry, dict) or key in ("form", "objects"):
             continue
         if "venues" not in entry:
             lines.append(f"{key}: no venue scored")
@@ -487,4 +534,4 @@ def describe_comparison(result: dict) -> str:
         lines.append(f"{key}: {entry['before_cm']:.2f} -> {entry['after_cm']:.2f} cm, difference "
                      f"{entry['mean_difference_cm']:+.2f} cm, {interval} over {entry['venues']} venues"
                      f" ({len(entry['venues_without_score'])} without a score); MDE {entry['mde_cm']:.2f} cm")
-    return "\n".join(lines)
+    return "\n".join(lines + form.describe(result) + objects.describe(result))

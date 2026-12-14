@@ -66,3 +66,15 @@ def test_groups_average_by_venue_and_sum_to_the_headline():
     # wall 1.5; the headline is (4 + 6) / 2 = 5.
     assert [(g["cell"], g["cost_cm"], g["venues"]) for g in ranked] == [("none/unbuilt", 3.5, 2), ("wall/behind", 1.5, 1)]
     assert sum(g["cost_cm"] for g in ranked) == pytest.approx(5.0)
+
+
+def test_part_kinds_of_a_twin_name_its_planes_and_its_boxes_by_their_masks(tmp_path):
+    from aomma.stages import instances as I
+    from aomma.stages import twin as T
+
+    T.Twin({"floor": 1, "wall": 2}, [0, 1], {"called part of the room": [2]}).write(tmp_path)
+    found = [I.Instance(n, label, 60, [0, 0, 0], [0, 0, 0], [1, 1, 1]) for n, label in enumerate(["sofa", None, "wall"])]
+    I.Instances("run", 1000, 500, 3, 3, found).write(tmp_path)
+    (tmp_path / "walls.json").write_text(json.dumps([{"id": "ignored"}]))
+    assert failures.part_kinds(tmp_path) == {"floor_1": "floor", "wall_1": "wall", "wall_2": "wall",
+                                             "box_0": "box", "box_1": "box-no-mask"}

@@ -264,24 +264,59 @@
   </ul>
 
   <h2 id="where-it-stands">Where it stands</h2>
-  <p class="meta">Updated 9 December 2026. This table is chapter 2's plan; it changes with each publish.</p>
+  <p class="meta">Updated 14 December 2026. This table is chapter 2's plan; it changes with each publish. Numbers here
+  come from ARKitScenes' train and dev rooms, the ones development may look at.</p>
   <div class="table-wrap"><table>
-    <tr><th>Built (4–9 December)</th><th>Next</th></tr>
-    <tr><td>Splits frozen; ARKitScenes read through the same input contract as my scans, frames turned upright</td><td>Block 1's other two changes; whether Qwen or Claude proposes each is mine to choose</td></tr>
-    <tr><td>The score, twice, agreeing; paired comparison and the acceptance rule as code</td><td>What the loop misses by design, such as changes that only make the score less noisy: mine to look for</td></tr>
-    <tr><td>Laser references registered and audited; failure groups ranked by cost; the development baseline</td><td>5–8 test rooms scanned on my phone, in homes never scanned before</td></tr>
-    <tr><td>The 35 held-out rooms built and their run-to-run noise measured, seen by agents only in aggregate; the floor and val's noise set from them</td><td>The headset review on a real headset; "edits needed per scene" as a measure</td></tr>
-    <tr><td>The loop as commands over an append-only ledger: a change registered, tried on dev, confirmed on val, merged by me; blocks with the stop rule and the photo guard; the audit; a weekly digest</td><td>Builds in parallel, to shorten a dev attempt (four and a half hours on the dry run)</td></tr>
-    <tr><td>A dry run of the whole chain with a change that does nothing. Dev rejected it, and every difference traced to the vision model answering the same question differently between builds. Two rules came of it: those flipped answers are left out of dev's verdict, and a guarded score's loss counts only at or above the held-out rooms' noise. Every flip between two builds is now listed for review in the dashboard</td><td></td></tr>
-    <tr><td>Block 1 started (8 December). Its first proposer, the local Qwen model, chased the costliest failure group and registered nothing: the error had two causes, and the only fix it found for one was a constant tuned to the rooms, which the rules forbid</td><td></td></tr>
+    <tr><th>Built (10–14 December)</th><th>Next</th></tr>
+    <tr><td>The pipeline, end to end, from the whole walk: one run per room, given its 3 inputs and 20 photo frames.
+    The frames' depth is fused; the shell (floor, ceiling, walls) is built from that geometry alone; the things inside
+    it are found once, in 3D; the vision model names each once, on views the geometry chose; each gets an upright box
+    fitted to its measured points; the twin is the shell plus one box per thing. On the 10 train rooms the twin beats
+    the shell alone by 2.45 cm of depth error against the laser</td>
+    <td>The faults the boxes still have, fixed by hand before the loop runs again: duplicate boxes on one object (the
+    fault I name most often), merged objects, and parts of the room (doors, baseboards, cabinet doors) boxed as
+    objects</td></tr>
+    <tr><td>Block 2, the first block on that pipeline. Two changes passed on depth, gaining 3–8 cm, by turning objects
+    into skins of loose cells; my audit reopened both and I closed the block. Depth rewards whatever surface stands
+    where the depth is, so the twin's form is now a rule: shell planes and one box per thing, nothing else. The form
+    check refuses all three of block 2's changes, on every dev room (<a href="depth-not-enough.html">when depth wasn't enough</a>)</td>
+    <td>A record of empty space: where the depth rays passed and where the camera walked, so every place is seen
+    solid, seen empty or never seen. A box may grow past its points only to a measured limit, and a wall is never
+    built where the camera walked</td></tr>
+    <tr><td>An object measure: of the objects the inputs saw, how many the twin boxes as one thing each, matched by
+    place against Apple's exhaustive CA-1M boxes. Dev at first: 15.8% (109 of 688), precision 33%. Reported, not yet
+    trusted: it must first agree with my eye on blind pairs</td>
+    <td>That test: the measure against my verdicts on fresh blind pairs, within 10 points of my own agreement with
+    myself on repeats</td></tr>
+    <tr><td>Things found by SAM 3.1's masks, linked across views, instead of a labelled segmenter. A prompting bug was
+    found by tracing the merges (43–60% of the frames' object pixels were never asked about) and fixed. Then a rule giving
+    pieces no mask covered to the group they touch. On 8 train rooms, recall 14.4% → 19.7% → 22.1%, at the cost of
+    duplicate boxes (precision 33.6% → 25.9%). My eye, blind: SAM 5, the old segmenter 3, the same 2; the grow rule
+    5, without it 1, the same 4. Both are on</td>
+    <td>Every baseline rebuilt with both on, then the loop's next block, once the measure agrees with my eye and no
+    large known defect is left</td></tr>
+    <tr><td>The structure tax: what the box form itself costs. With the right boxes (CA-1M's) in place of ours, dev's
+    seen depth error is 12.2 cm worse than the fused cells it came from, so a depth loss of that size is the form's
+    price, not a fault. Objects now lead what a change is accepted on; depth guards, within a tolerance set from this
+    measurement</td>
+    <td>5–8 test rooms scanned on my phone, in homes never scanned before</td></tr>
+    <tr><td>A literature review, every citation checked against the papers: how twins are measured, lifting masks to
+    3D, fitting boxes, walls and openings, naming with a vision model, poses and depth. Its decisions are taken one by
+    one: the empty-space record, objects first, doors and windows as parts of their wall, naming changes</td>
+    <td>Openings: doors, windows and passages, found by geometry, named once by the vision model</td></tr>
+    <tr><td>A room of my own through the whole pipeline, scanned with my capture app, as a dev room</td>
+    <td>Builds in parallel, to shorten a dev attempt</td></tr>
   </table></div>
-  <p>Everything in the left column is in the <a href="https://github.com/addisonbath/AommA">repository</a> with its
-  tests: the loop's rules are <code>specs/loop-protocol.md</code>, the score's <code>specs/score.md</code>, the
-  numbers and the reason for each <code>config/protocol.json</code>, and the code <code>src/aomma/loop/</code>.</p>
+  <p>Built before (4–9 December): the frozen splits, the score twice, the loop as commands over an append-only ledger,
+  and its dry run; the <a href="https://github.com/addisonbath/AommA/blob/main/CHANGELOG.md">changelog</a> lists each
+  publish. Everything in the left column is in the <a href="https://github.com/addisonbath/AommA">repository</a> with
+  its tests: the loop's rules are <code>specs/loop-protocol.md</code>, the score's <code>specs/score.md</code>, the
+  numbers and the reason for each <code>config/protocol.json</code>, and the code <code>src/aomma/</code>.</p>
 
-  <div class="note"><strong>No chapter-2 scores on this page, by rule.</strong> None will be published until the test
-  rooms scanned on my own phone are captured and scored, so the first number says how the twin does on a device and
-  rooms nobody developed on, not on the data the loop was steered by.</div>
+  <div class="note"><strong>No held-out or test scores on this page, by rule.</strong> The numbers above come from
+  the rooms development may look at. None from the held-out rooms or the test rooms will be published until the test
+  rooms scanned on my own phone are captured and scored, so that number says how the twin does on a device and rooms
+  nobody developed on, not on the data the loop was steered by.</div>
 
   <h2>What would show it works, and what would show it doesn't</h2>
   <ul>
@@ -308,6 +343,10 @@
     <li><strong>Run the loop on a change that does nothing first.</strong> It showed where the noise comes from
     before any real change could be credited with it.</li>
     <li><strong>Noise isn't always a spread.</strong> Look at what moved before trusting a single number for it.</li>
+    <li><strong>A score optimises whatever it can reach.</strong> Block 2's winners gained on depth by giving up the
+    twin's form; the form is now checked before any score is read.</li>
+    <li><strong>Trace a disappointing result before judging the idea.</strong> SAM's first try lost to the old
+    segmenter; tracing its merges found a bug that had left most object pixels unasked, and once fixed it won.</li>
   </ul>
 </main>
 </body>

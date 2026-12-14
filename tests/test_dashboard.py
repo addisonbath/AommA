@@ -332,3 +332,126 @@ def test_the_viewer_shows_the_scored_boxes_of_a_staged_build(tmp_path):
     assert viewer_scene(run) == run / "scene.usda"
     assert viewer_scene(run, "boxes") == run / "boxes.usda"
     assert viewer_scene(run, "nonsense") == run / "scene.usda"
+    (run / "twin.usda").write_text("#usda 1.0\n")  # a per-venue run's twin: its only scene
+    assert viewer_scene(run) == run / "twin.usda" and viewer_scene(run, "built") == run / "scene.usda"
+    assert viewer_scene(run, "nonsense") == run / "twin.usda"
+
+
+def test_list_runs_shows_twins_and_hides_held_out(tmp_path, monkeypatch):
+    from aomma.dashboard import dashboard
+
+    monkeypatch.setattr(dashboard, "_held_out_names", lambda: frozenset({"99999999"}))
+    photo = tmp_path / "20261201-000000-photo"
+    photo.mkdir()
+    (photo / "input.jpg").write_bytes(b"")
+    for name in ("20261210-000001-arkitscenes-11111111-dense", "20261210-000002-arkitscenes-99999999-dense"):
+        run = tmp_path / name
+        run.mkdir()
+        (run / "twin.usda").write_text("#usda 1.0\n")
+        (run / "twin.json").write_text(json.dumps({"planes": [], "boxed": [1, 2, 3], "left_out": []}))
+    (tmp_path / "20261210-000003-arkitscenes-22222222-dense").mkdir()  # not built to a twin yet
+    assert dashboard.list_runs(tmp_path) == [
+        {"name": "20261210-000001-arkitscenes-11111111-dense", "objects": 3},
+        {"name": "20261201-000000-photo", "objects": 0},
+    ]
+    assert dashboard.has_scene(tmp_path / "20261210-000001-arkitscenes-11111111-dense")
+    assert dashboard._held_out_run("20261210-000002-arkitscenes-99999999-dense/twin.usda")
+    assert not dashboard._held_out_run("20261210-000001-arkitscenes-11111111-dense/twin.usda")
+
+
+def _toy_venue_run(run):
+    """A per-venue run of two instances on a 2 m floor, written through the stages' own types and file names."""
+    import numpy as np
+
+    from aomma.stages import fuse as F
+    from aomma.stages import fusedshell as S
+    from aomma.stages import instances as I
+    from aomma.stages import meaning as M
+    from aomma.stages import shape as SH
+    from aomma.stages import twin as T
+
+    run.mkdir()
+    floor = np.array([[x, y, 0.0] for x in np.arange(0, 2, 0.1) for y in np.arange(0, 2, 0.1)])
+    things = np.array([[0.5, 0.5, 0.3], [0.55, 0.5, 0.3], [1.5, 1.5, 0.3]])
+    points = np.vstack([floor, things])
+    np.save(run / F.POINTS_FILE, points.astype(np.float32))
+    np.save(run / F.NORMALS_FILE, np.tile([0.0, 0.0, 1.0], (len(points), 1)).astype(np.float32))
+    np.save(run / F.COUNTS_FILE, np.ones(len(points), np.int32))
+    (run / F.SUMMARY_FILE).write_text(json.dumps({"frame": "run (+z up, metres)", "voxel_m": 0.02, "cells": len(points),
+                                                  "points": 3 * len(points), "confidence": 2,
+                                                  "frames": [{"name": "1.000", "kind": "input"}]}))
+    (run / "frames" / "1.000").mkdir(parents=True)
+    (run / "frames" / "1.000" / "input.jpg").write_bytes(b"")
+    plane = S.Plane("floor", np.zeros(3), np.array([1.0, 0, 0]), np.array([0, 1.0, 0]), np.array([0, 0, 1.0]),
+                    np.ones((40, 40), bool))
+    ceiling = S.Plane("ceiling", np.array([0, 0, 2.4]), np.array([1.0, 0, 0]), np.array([0, 1.0, 0]),
+                      np.array([0, 0, -1.0]), np.ones((40, 40), bool))
+    found = {"floor": {"found": True, "level": 0.0}, "ceiling": {"found": True, "level": 2.4},
+             "walls": {"found": 1, "kept": 0, "refused": {"short": 1, "sparse": 0}}, "seed": 0}
+    (run / S.SHELL_FILE).write_text(json.dumps({"frame": "run (+z up, metres)", "cell_m": S.CELL_M,
+                                                "planes": [plane.to_json(), ceiling.to_json()], "found": found}))
+    np.save(run / I.CELLS_FILE, np.array([I.SHELL] * len(floor) + [0, 0, 1], np.int32))
+    I.Instances("run (+z up, metres)", len(points), 3, 2, 2, [
+        I.Instance(0, "chair", 2, [0.5, 0.5, 0.3], [0.5, 0.5, 0.3], [0.55, 0.5, 0.3]),
+        I.Instance(1, None, 1, [1.5, 1.5, 0.3], [1.5, 1.5, 0.3], [1.5, 1.5, 0.3])]).write(run)
+    M.Meanings("qwen4", 2, [M.Meaning(0, [M.Shown("1.000", 2)], "chair", "chair", 1),
+                            M.Meaning(1, [M.Shown("1.000", 1)], "wall", "room", 1)]).write(run)
+    (run / "asks").mkdir()
+    (run / "asks" / "0000.json").write_text(json.dumps({"label": "meaning of instance 0", "image": "0000.jpg"}))
+    (run / "asks" / "0000.jpg").write_bytes(b"")
+    SH.Shapes("run (+z up, metres)", [SH.Box(0, 2, [0.4, 0.4, 0.8], [0.5, 0.5, 0.0], 30.0, "faces", 0.9, "floor"),
+                                      SH.Box(1, 1, [0.2, 0.2, 0.2], [1.5, 1.5, 0.2], 0.0, "footprint", 0.5)]).write(run)
+    T.Twin({"floor": 1, "ceiling": 1}, [0], {"called part of the room": [1]}).write(run)
+    (run / T.TWIN_USD).write_text("#usda 1.0\n")
+    (run / "run.json").write_text(json.dumps({"source": "toy", "condition": "dense", "commit": "abc"}))
+
+
+def test_venue_page_reads_each_stage(tmp_path):
+    from aomma.dashboard import venue
+
+    run = tmp_path / "20261210-000000-arkitscenes-11111111-dense"
+    _toy_venue_run(run)
+    assert venue.is_venue_run(run)
+    detail = venue.venue_detail(run)
+    assert detail["kind"] == "venue" and len(detail["frames"]) == 1 and detail["frames"][0]["picture"]
+    assert detail["shell"]["height_m"] == pytest.approx(2.4)  # floor to ceiling, as measured
+    assert detail["shell"]["walls_refused"] == {"short": 1}  # reasons that refused nothing are left out
+    chair, wall = detail["objects"]
+    assert (chair["name"], chair["twin"], chair["box"]["stood"]) == ("chair", "boxed", "floor")
+    assert chair["asked"]["path"].endswith("asks/0000.jpg") and wall["asked"] is None
+    assert wall["label"] is None and wall["twin"] == "called part of the room"
+    assert detail["twin"] == {"boxed": 1, "left_out": {"called part of the room": 1}}
+    plan = run / venue.PLAN_FILE
+    assert detail["plan"] and plan.exists()
+    drawn = plan.stat().st_mtime
+    venue.plan_picture(run)
+    assert plan.stat().st_mtime == drawn  # not drawn again while its inputs are unchanged
+
+
+def test_venue_plan_is_drawn_from_above(tmp_path):
+    import numpy as np
+
+    from aomma.dashboard import venue
+
+    run = tmp_path / "20261210-000000-arkitscenes-11111111-dense"
+    _toy_venue_run(run)
+    image = np.asarray(venue.draw_plan(run))
+    colours = {tuple(c) for c in image.reshape(-1, 3)}
+    assert venue.PALETTE[0] in colours  # the chair's cells and its box, in its colour
+    assert (243, 233, 210) in colours  # the floor built
+    # x right and y up: the chair (0.5, 0.5) is drawn left of and below the wall-thing at (1.5, 1.5).
+    ys, xs = np.nonzero(np.all(image == venue.PALETTE[0], axis=-1))
+    ys1, xs1 = np.nonzero(np.all(image == venue.PALETTE[1], axis=-1))
+    assert xs.mean() < xs1.mean() and ys.mean() > ys1.mean()
+
+
+def test_a_venue_runs_reference_pose_is_the_scans_own_in_the_viewer():
+    import numpy as np
+
+    from aomma.dashboard.dashboard import BLENDER_TO_GLTF
+    from aomma.data.capture import VENUE_RUN_TO_SCAN
+
+    # The run's world is the scan's turned to +z up and Blender's export turns it back, so a pose passes unchanged.
+    assert np.allclose(BLENDER_TO_GLTF @ np.linalg.inv(VENUE_RUN_TO_SCAN), np.eye(4))
+    # And the export's own turn: Blender's up (+z) is glTF's up (+y), Blender's forward (+y) glTF's -z.
+    assert np.allclose(BLENDER_TO_GLTF @ [0, 0, 1, 0], [0, 1, 0, 0]) and np.allclose(BLENDER_TO_GLTF @ [0, 1, 0, 0], [0, 0, -1, 0])

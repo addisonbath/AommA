@@ -160,6 +160,57 @@ def test_fixture_8_cloud_reference():
     assert values.covered_median_cm == pytest.approx(10.0, abs=EPS)
 
 
+def test_fixture_9_unseen_variant():
+    """Unseen pixels drive the unseen variant; too few of them unscore it alone."""
+    reference = np.full((ROWS, COLS), 2.0)
+    rendered = np.full((ROWS, COLS), 2.1)
+    rendered[:, :20] = np.inf
+    valid = np.ones((ROWS, COLS), dtype=bool)
+
+    # Seen in the left 20 columns only: the seen half is the unbuilt half, so
+    # the unseen half is the built one.
+    seen = np.zeros((ROWS, COLS), dtype=bool)
+    seen[:, :20] = True
+    values = view_values(rendered, reference, valid, seen)
+    assert values.scored
+    # The seen half is all unbuilt: the full cap, nothing covered, no median.
+    assert values.seen_scored
+    assert values.capped_seen_cm == pytest.approx(50.0, abs=EPS)
+    assert values.coverage_seen == pytest.approx(0.0, abs=EPS)
+    assert values.covered_median_seen_cm is None
+    # The unseen half is all built and 10 cm off: 10 cm, fully covered.
+    assert values.unseen_scored
+    assert values.capped_unseen_cm == pytest.approx(10.0, abs=EPS)
+    assert values.coverage_unseen == pytest.approx(1.0, abs=EPS)
+    assert values.covered_median_unseen_cm == pytest.approx(10.0, abs=EPS)
+    # Whole-view values are the same as fixture 2.
+    assert values.capped_cm == pytest.approx(30.0, abs=EPS)
+    assert values.coverage == pytest.approx(0.5, abs=EPS)
+    assert values.covered_median_cm == pytest.approx(10.0, abs=EPS)
+
+    # Seen everywhere but row 0: 40 unseen pixels is under the minimum, so the
+    # unseen variant is not scored while the seen variant is.
+    seen_almost = np.ones((ROWS, COLS), dtype=bool)
+    seen_almost[0, :] = False
+    values_almost = view_values(rendered, reference, valid, seen_almost)
+    assert values_almost.scored
+    assert values_almost.seen_scored
+    assert not values_almost.unseen_scored
+    assert values_almost.capped_unseen_cm is None
+    assert values_almost.coverage_unseen is None
+    assert values_almost.covered_median_unseen_cm is None
+
+    # With no seen mask: neither variant is scored, and seen_share is null.
+    values_none = view_values(rendered, reference, valid)
+    assert values_none.scored
+    assert not values_none.seen_scored
+    assert not values_none.unseen_scored
+    assert values_none.seen_share is None
+    assert values_none.capped_unseen_cm is None
+    assert values_none.coverage_unseen is None
+    assert values_none.covered_median_unseen_cm is None
+
+
 def test_reduce_2x2_shapes():
     """A (2H, 2W) render reduces to (H, W)."""
     render = np.arange(24, dtype=float).reshape(4, 6)

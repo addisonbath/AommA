@@ -5,6 +5,7 @@ keeps a snapshot; the page polls that snapshot as JSON once a second. Run and
 experiment results are read straight from their folders on each request.
 """
 
+import functools
 import hashlib
 import io
 import json
@@ -22,13 +23,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import httpx
+import numpy as np
 from PIL import Image, UnidentifiedImageError
 from pxr import Sdf, UsdUtils
 from websockets.sync.client import connect
 
 from aomma.backends.comfy import CLIENT_ID
 from aomma.config import Config
-from aomma.dashboard import agents, eye
+from aomma.dashboard import agents, eye, venue
 from aomma.ops import background, rounds
 from aomma.ops.batch import live_batches
 from aomma.ops.jobqueue import JobQueue
@@ -614,13 +616,43 @@ def record_action(folder: Path, action: str, still_open: bool = False) -> dict:
 
 
 def list_runs(runs_dir: Path) -> list[dict]:
-    """Runs that have at least been perceived, newest first."""
+    """Runs that have at least been perceived (a photo run's input.jpg) or fused (a per-venue run, which has no
+    single input picture), newest first. Held-out ARKitScenes venues are left out: their twins are
+    pictures of data no one may look at, and the page shows them in 3D."""
+    from aomma.data import arkitscenes
+
+    held_out = _held_out_names()
     runs = []
     for run_dir in sorted(runs_dir.glob("*/"), reverse=True):
+        if arkitscenes.is_held_out(run_dir.name, held_out):
+            continue
         if (run_dir / "input.jpg").exists():
             inventory = _load(run_dir / "inventory.json") or {"objects": []}
             runs.append({"name": run_dir.name, "objects": len(inventory["objects"])})
+        elif venue.is_venue_run(run_dir):
+            twin = _load(run_dir / "twin.json") or {}
+            runs.append({"name": run_dir.name, "objects": len(twin.get("boxed", []))})
     return runs
+
+
+@functools.cache
+def _held_out_names() -> frozenset[str]:
+    """The held-out venues' names, read once: the splits are frozen, and every runs request checks them."""
+    from aomma.data import arkitscenes
+
+    return frozenset(arkitscenes.held_out_names())
+
+
+def _held_out_run(relative: str) -> bool:
+    """Whether a path under the runs folder belongs to a held-out ARKitScenes venue's run (its first part names it)."""
+    from aomma.data import arkitscenes
+
+    return arkitscenes.is_held_out(relative.split("/")[0], _held_out_names())
+
+
+def has_scene(run_dir: Path) -> bool:
+    """Whether the 3D view has something to show: a photo run's scene.usda or a per-venue run's twin.usda."""
+    return (run_dir / "scene.usda").is_file() or (run_dir / VIEWER_SCENES["twin"]).is_file()
 
 
 _export_lock = threading.Lock()
@@ -629,18 +661,41 @@ _export_lock = threading.Lock()
 # Which scene the 3D view shows: "boxes" is the box layout the end-to-end score renders (boxes.usda), "built" the
 # run's scene.usda. A staged build (the loop's) writes scene.usda at the shell stage and never again, so its
 # scene.usda is the empty room while boxes.usda holds every item: the view shows boxes.usda when it is the newer.
-VIEWER_SCENES = {"boxes": "boxes.usda", "built": "scene.usda"}
+VIEWER_SCENES = {"boxes": "boxes.usda", "built": "scene.usda", "twin": "twin.usda"}
 
 
 def viewer_scene(run_dir: Path, which: str | None = None) -> Path:
-    """The scene file the 3D view shows: `which` if named and present, else the scored boxes where they are newer than
-    scene.usda (a staged build), else scene.usda (a run built on to its models)."""
+    """The scene file the 3D view shows: `which` if named and present, else a per-venue run's twin (`stages.twin`,
+    its only scene), else the scored boxes where they are newer than scene.usda (a staged build), else scene.usda (a
+    run built on to its models)."""
     if which in VIEWER_SCENES and (run_dir / VIEWER_SCENES[which]).is_file():
         return run_dir / VIEWER_SCENES[which]
+    if (run_dir / VIEWER_SCENES["twin"]).is_file():
+        return run_dir / VIEWER_SCENES["twin"]
     boxes, built = run_dir / "boxes.usda", run_dir / "scene.usda"
     if boxes.is_file() and (not built.is_file() or boxes.stat().st_mtime >= built.stat().st_mtime):
         return boxes
     return built
+
+
+# Blender's glTF export turns its +z-up world to glTF's +y-up: (x, y, z) -> (x, z, -y).
+BLENDER_TO_GLTF = np.array([[1.0, 0, 0, 0], [0, 0, 1, 0], [0, -1, 0, 0], [0, 0, 0, 1]])
+
+
+def viewer_camera(run_dir: Path, view_name: str) -> dict:
+    """Where the 3D view should stand to see the twin as the reference photo `view_name` saw the room: that camera's
+    pose in the viewer's world (the run's world, as the GLB export turns it) and its vertical field of view and aspect.
+    Camera axes x right, y up, looking down -z, as both ARKit and three.js have them. A per-venue run's world is its
+    scan's turned to +z up and the export turns it back, so the pose is the scan's own (`test_dashboard` checks)."""
+    from aomma.data.views import run_scan, run_to_scan
+
+    capture, shot = run_scan(run_dir)
+    view = capture.view(view_name)
+    pose = BLENDER_TO_GLTF @ np.linalg.inv(run_to_scan(run_dir, shot)) @ np.asarray(view.camera_to_world, float)
+    width, height = view.size
+    return {"view": view_name, "position": pose[:3, 3].tolist(), "forward": (-pose[:3, 2]).tolist(),
+            "up": pose[:3, 1].tolist(), "fov_y_deg": float(np.degrees(2 * np.arctan(height / 2 / view.k[1, 1]))),
+            "aspect": width / height}
 
 
 def scene_glb(run_dir: Path, which: str | None = None) -> Path:
@@ -654,7 +709,12 @@ def scene_glb(run_dir: Path, which: str | None = None) -> Path:
     # One export at a time: each is a Blender process, and two tabs may ask at once.
     with _export_lock:
         if not glb.exists() or glb.stat().st_mtime < scene.stat().st_mtime:
-            usd_to_glb(scene, glb)
+            # A twin's camera is an empty placeholder at the origin (13 degrees wide, nothing nearer than 1 m): the
+            # viewer would open from it and show next to nothing, so a twin is exported without, and the viewer
+            # opens on an overview.
+            # Its parts keep their names (floor_1, wall_2, box_7), which the viewer colours by.
+            twin = scene.name == VIEWER_SCENES["twin"]
+            usd_to_glb(scene, glb, cameras=not twin, part_names=twin)
     return glb
 
 
@@ -680,7 +740,10 @@ def _stage_pictures(run_dir: Path, files: str | list[list[str]]) -> list[dict | 
 
 
 def run_detail(run_dir: Path) -> dict:
-    """Everything the page shows for one run: stage pictures, numbers, per-object results."""
+    """Everything the page shows for one run: stage pictures, numbers, per-object results. A per-venue run has its
+    own page (`venue.venue_detail`), since it is built from many frames, not one photo."""
+    if venue.is_venue_run(run_dir):
+        return venue.venue_detail(run_dir)
 
     def picture(relative: str) -> dict | None:
         path = run_dir / relative
@@ -718,7 +781,7 @@ def run_detail(run_dir: Path) -> dict:
         "name": run_dir.name,
         "source": (_load(run_dir / "run.json") or {}).get("source"),
         "input": picture("input.jpg"),
-        "scene": picture("scene.usda"),
+        "scene": picture("scene.usda") or picture(VIEWER_SCENES["twin"]),
         # Every stage is listed, with a picture once it has run.
         "stages": [
             {"title": title, "caption": caption, "pictures": _stage_pictures(run_dir, files)}
@@ -938,6 +1001,10 @@ def serve(config: Config, job_log: Path, runs_dir: Path, hosts: list[str], port:
                 if target is None or root not in target.parents:
                     self.send_error(404)
                     return
+                # A held-out venue's run is never shown, even by a typed address (list_runs leaves it out).
+                if root == runs_root and _held_out_run(rest):
+                    self.send_error(404)
+                    return
                 if kind == "run" and target.is_dir():
                     body, content_type = json.dumps(run_detail(target)).encode(), "application/json"
                 elif kind == "labels" and (target / "labels.json").is_file():
@@ -949,9 +1016,17 @@ def serve(config: Config, job_log: Path, runs_dir: Path, hosts: list[str], port:
                 elif kind == "model" and (glb := target.parent / "assets" / target.name / f"{target.name}.glb").is_file():
                     # One object's own model, as generated, before it is placed in the scene.
                     body, content_type = glb.read_bytes(), "model/gltf-binary"
-                elif kind == "viewer" and (target / "scene.usda").is_file():
+                elif kind == "viewer" and has_scene(target):
                     body, content_type = _VIEWER.read_bytes(), "text/html; charset=utf-8"
-                elif kind == "scene" and (target / "scene.usda").is_file():
+                elif kind == "camera" and has_scene(target):
+                    # The pose of one reference view, for the 3D view to open from (`viewer_camera`).
+                    wanted = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("view", [None])[0]
+                    try:
+                        body, content_type = json.dumps(viewer_camera(target, wanted)).encode(), "application/json"
+                    except (KeyError, ValueError, OSError, TypeError) as error:
+                        self.send_error(404, explain=str(error))
+                        return
+                elif kind == "scene" and has_scene(target):
                     which = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("scene", [None])[0]
                     try:
                         body, content_type = scene_glb(target, which).read_bytes(), "model/gltf-binary"

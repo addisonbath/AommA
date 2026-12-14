@@ -50,7 +50,7 @@ def add_parsers(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--still-open", action="store_true", help="part of the action is still to be done")
     p.set_defaults(run=_run_experiment_acted)
     p = sub.add_parser("eye-ask", help="put something in the dashboard's Review tab for the user's eye (a fix, a gate failure, a report)")
-    p.add_argument("spec", type=Path, help='a JSON file: {"kind": "fix|gate|report|round", "title", "question", "text", "source", "meanings": {"pass", "fail", "unsure"}, '
+    p.add_argument("spec", type=Path, help='a JSON file: {"kind": "fix|gate|report|round", "title", "question", "text", "source", "meanings": {"pass", "fail", "unsure"}, "marks": [...], '
                    '"groups": [{"label", "pictures": [{"label", "path"}]}]}')
     p.set_defaults(run=_run_eye)
     p = sub.add_parser("eye-round", help="put a round in the Review tab now (finished rounds are added on their own)")
@@ -61,6 +61,10 @@ def add_parsers(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--again", action="store_true", help="replace the round's item if it has one and is not yet judged")
     p.add_argument("--first", type=Path, help='a JSON list of {"shot", "build", "look"}: shot builds to put at the top, in order, with what to look for (default: the plan\'s [eye] first)')
     p.set_defaults(run=_run_eye)
+    p = sub.add_parser("agreement-pairs", help="the agreement test's blind pairs in the Review tab (loop/agreement.py): post the first pairs a round drew, post the repeats once the first are judged and 24 hours have passed, or collect the answers into the round's verdicts.json; never reads the key")
+    p.add_argument("folder", type=Path, help="the round that drew the pairs (its pairs.json)")
+    p.add_argument("action", choices=("post", "repeats", "collect"))
+    p.set_defaults(run=_run_agreement_pairs)
     p = sub.add_parser("eye-verdicts", help="the user's verdicts from the Review tab not yet read, oldest first; marks them read")
     p.add_argument("--peek", action="store_true", help="do not mark them read")
     p.add_argument("--waiting", action="store_true", help="instead, list the items still waiting for the user")
@@ -139,7 +143,7 @@ def _run_eye(args: argparse.Namespace) -> None:
         spec = json.loads(args.spec.read_text())
         print(eye.ask(root, spec["kind"], spec["title"], spec["question"], spec.get("text", ""),
                       spec.get("groups"), spec.get("source", ""), change=spec.get("change", ""),
-                      meanings=spec.get("meanings")))
+                      meanings=spec.get("meanings"), marks=spec.get("marks")))
     elif args.command == "eye-round":
         item = root / f"round-{args.folder.name}"
         if args.again and item.is_dir():
@@ -157,6 +161,22 @@ def _run_eye(args: argparse.Namespace) -> None:
             print(f"{datetime.fromtimestamp(record['at']):%d %b %H:%M}  {record['verdict'].upper():6} {record['id']}"
                   + (f"\n    {record['note']}" if record["note"] else "")
                   + "".join(f"\n    [{n['shot']} / {n['picture']}] {n['note']}" for n in record.get("pictures", [])))
+
+
+def _run_agreement_pairs(args: argparse.Namespace) -> None:
+    """`aomma agreement-pairs`."""
+    from aomma.loop import agreement
+
+    root = Path("eye")
+    if args.action == "collect":
+        found = agreement.collect(args.folder, root)
+        answered = found["answers"]
+        first = sum(1 for k, v in answered.items() if "of" not in v)
+        print(f"{first} of {found['first']} first pairs and {len(answered) - first} of {found['repeats']} repeats "
+              f"answered; written to {args.folder / agreement.VERDICTS}")
+        return
+    made = agreement.post(args.folder, root, "first" if args.action == "post" else "repeats")
+    print(f"{len(made)} pairs put in the Review tab" + (f": {made[0]} to {made[-1]}" if made else " (all already there)"))
 
 
 def _run_switches_check(args: argparse.Namespace) -> None:

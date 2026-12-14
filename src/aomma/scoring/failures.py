@@ -5,7 +5,10 @@ each pixel's capped error belongs to one cell, and a view's cells sum to its sco
 about the pixel:
 
 - which part of the twin drew it, by the kind the run itself gave that part (a wall from `walls.json`, otherwise the
-  class `labels.json` gave its id: floor, ceiling, builtin, large, small, ...), or `none` where nothing was built;
+  class `labels.json` gave its id: floor, ceiling, builtin, large, small, ...), or `none` where nothing was built. A
+  per-venue run's twin (`stages.twin`) names its own parts: its planes by kind (floor, ceiling, wall) and its boxes
+  as `box`, or `box-no-mask` where the instance was grouped by geometry alone, no frame's mask landing on it (such
+  groups join what touches: a sofa's seat and a lamp in one 1.9 m box on a train room);
 - how it is wrong: `unbuilt` (no surface, counted at the cap), `front` (the surface is nearer than the room's, so
   something stands where there is nothing), `behind` (farther, so a surface is missing or set back), or `close`
   (within the tolerance the scorer already trusts a LiDAR match at, `endtoend.SEEN_WITHIN_M`).
@@ -27,8 +30,26 @@ OTHER = "other"  # a part the run's files do not name
 HOWS = ("unbuilt", "front", "behind", "close")
 
 
+def twin_kinds(run: Path) -> dict[str, str]:
+    """A per-venue run's twin parts by the names its scene gives them (`stages.twin`): each plane `<kind>_<n>` its
+    kind, each box `box_<instance>` `box`, or `box-no-mask` where no frame's mask named the instance."""
+    from aomma.stages import instances as I
+    from aomma.stages import twin as T
+
+    record = T.Twin.read(run)
+    kinds = {f"{kind}_{n}": kind for kind, count in record.planes.items() for n in range(1, count + 1)}
+    masked = {i.id: i.label is not None for i in I.Instances.read(run).instances}
+    kinds.update({f"box_{n}": "box" if masked.get(n) else "box-no-mask" for n in record.boxed})
+    return kinds
+
+
 def part_kinds(run: Path) -> dict[str, str]:
-    """Each part's kind as the run's own files give it: walls from `walls.json`, the rest by `labels.json`'s class."""
+    """Each part's kind as the run's own files give it: a per-venue run's twin by its record (`twin_kinds`); else
+    walls from `walls.json`, the rest by `labels.json`'s class."""
+    from aomma.stages.twin import TWIN_FILE
+
+    if (run / TWIN_FILE).exists():
+        return twin_kinds(run)
     kinds: dict[str, str] = {}
     labels_path = run / "labels.json"
     if labels_path.exists():

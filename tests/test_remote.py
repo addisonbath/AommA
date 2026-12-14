@@ -27,6 +27,19 @@ def test_inputs_finds_named_paths_and_their_scans(tmp_path, monkeypatch):
     assert remote.inputs(state) == ["lab/old/boxes/r2", "lab/old/match.json", "runs/r1", "scans/Scan-Office-1"]
 
 
+def test_inputs_follows_a_run_list_to_its_runs_and_their_scans(tmp_path, monkeypatch):
+    # A scorer reading a run list (--runs-from) reads each run's scan too: ARKitScenes' annotations live there.
+    monkeypatch.chdir(tmp_path)
+    venue = "datasets/arkitscenes/data/raw/Training/1"
+    (tmp_path / venue).mkdir(parents=True)
+    (tmp_path / "runs/r1").mkdir(parents=True)
+    (tmp_path / "runs/r1/run.json").write_text(json.dumps({"scan": venue}))
+    (tmp_path / "lab/base").mkdir(parents=True)
+    (tmp_path / "lab/base/depth.txt").write_text("== a log line\nruns/r1\nruns/missing\n")
+    state = _state(["x --runs-from lab/base/depth.txt"])
+    assert remote.inputs(state) == [venue, "lab/base/depth.txt", "runs/r1"]
+
+
 def test_inputs_leaves_out_paths_inside_others(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     (tmp_path / "lab/old/boxes/r2").mkdir(parents=True)
@@ -355,3 +368,116 @@ def test_a_round_sent_again_shows_as_waiting_not_ended(lab, monkeypatch):
         {k: json.loads((folder / rounds.STATE).read_text())[k] for k in ("started", "finished", "outcome")}) or [])
     remote.run_on(folder, "jai")
     assert seen[0] == {"started": None, "finished": None, "outcome": None}
+
+
+# --- the VLM's turn
+
+
+def _asking(lab, name, priority=0, held=False, waiting=None, plan=None, paused=False):
+    """A round under way here that asks the VLM (or not, with `plan`), holding its turn or waiting for it."""
+    folder = _running_here(lab, name, priority, paused)
+    state = json.loads((folder / rounds.STATE).read_text())
+    (folder / rounds.STATE).write_text(json.dumps({**state, "plan": plan or {"title": name}}))
+    if held:
+        (folder / rounds.VLM_TURN).write_text("1.0")
+    if waiting is not None:
+        (folder / rounds.VLM_WAITING).write_text(str(waiting))
+    return folder
+
+
+def test_a_round_holding_the_vlm_keeps_it_from_one_of_its_priority(lab):
+    _asking(lab, "first", held=True)
+    folder = _asking(lab, "second")
+    assert remote.try_vlm_turn(folder) == (False, "the VLM is asked by first")
+    assert (folder / rounds.VLM_WAITING).exists() and not (folder / rounds.VLM_TURN).exists()
+
+
+def test_the_turn_is_taken_once_free_and_then_keeps_the_next_round_out(lab):
+    first = _asking(lab, "first")
+    assert remote.try_vlm_turn(first) == (True, "")
+    assert (first / rounds.VLM_TURN).exists() and not (first / rounds.VLM_WAITING).exists()
+    assert not remote.try_vlm_turn(_asking(lab, "second"))[0]
+    remote.let_go_vlm_turn(first)
+    assert not (first / rounds.VLM_TURN).exists()
+
+
+def test_a_round_that_asks_nothing_neither_holds_nor_waits_for_the_turn(lab):
+    _asking(lab, "fusing", held=True, plan={"no_vlm_why": "fuses only"})
+    assert remote.try_vlm_turn(_asking(lab, "asking"))[0]
+
+
+def test_a_higher_round_asks_the_one_holding_the_vlm_to_pause_then_takes_it(lab):
+    lower = _asking(lab, "lower", held=True)
+    folder = _asking(lab, "urgent", priority=1)
+    assert remote.try_vlm_turn(folder) == (False, "asked lower to pause after its current step")
+    assert (lower / rounds.YIELD / "urgent").exists()
+    state = json.loads((lower / rounds.STATE).read_text())  # it reaches the end of its step and pauses
+    (lower / rounds.STATE).write_text(json.dumps({**state, "paused": {"for": ["urgent"], "since": 2.0}}))
+    assert remote.try_vlm_turn(folder) == (True, "")
+
+
+def test_waiting_rounds_go_by_priority_then_in_the_order_they_came(lab):
+    _asking(lab, "early", waiting=100.0)
+    late = _asking(lab, "late", waiting=200.0)
+    assert remote.vlm_place(late, remote.under_way(), ask=False) == ("blocked", "early waits for the VLM first (priority 0)")
+    rounds.set_priority(late, 1)
+    assert remote.vlm_place(late, remote.under_way(), ask=False)[0] == "free"
+
+
+def test_a_round_started_on_another_machine_does_not_wait_again_there(lab, monkeypatch):
+    from aomma.commands import operate
+
+    folder = _asking(lab, "there")
+    assert operate._takes_vlm_turn(folder)
+    monkeypatch.setenv(remote.TURN_TAKEN, "1")
+    assert not operate._takes_vlm_turn(folder)
+
+
+def test_files_in_the_checkouts_way_are_removed_when_the_same_and_kept_aside_when_not():
+    committed = {"lab/a/run.log": "h1", "lab/b/run.log": "h2", "src/x.py": "h3"}
+    same, differ = remote.in_the_way(["lab/a/run.log", "lab/b/run.log", "lab/c/run.log"], committed,
+                                     {"lab/a/run.log": "h1", "lab/b/run.log": "other"})
+    assert same == ["lab/a/run.log"] and differ == ["lab/b/run.log"]  # lab/c is not the commit's: left alone
+
+
+def test_a_checkout_goes_through_an_untracked_log_the_commit_tracks(tmp_path, monkeypatch):
+    import subprocess
+
+    def git(where, *args):
+        return subprocess.run(["git", "-C", str(where), *args], capture_output=True, text=True, check=True).stdout
+
+    here, there = tmp_path / "here", tmp_path / "there"
+    here.mkdir()
+    git(here, "init", "-q")
+    git(here, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "start")
+    git(tmp_path, "clone", "-q", str(here), str(there))
+    for name, text in (("same", "log\n"), ("differs", "jai's log\n")):
+        (there / f"{name}.log").write_text(text)  # a round wrote them there, untracked
+        (here / f"{name}.log").write_text("log\n")  # the mirror's copy, committed here
+    git(here, "add", ".")
+    git(here, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "logs")
+    commit = git(here, "rev-parse", "HEAD").strip()
+    git(there, "fetch", "-q", "origin")
+    monkeypatch.setattr(remote, "CODE_ROOT", here)
+    monkeypatch.setattr(remote, "ssh", lambda machine, command, timeout=120: subprocess.run(
+        ["/bin/sh", "-c", command], cwd=there, capture_output=True, text=True, check=True).stdout)
+    remote._clear_the_way({"name": "jai"}, commit)
+    git(there, "checkout", "-q", "--detach", commit)
+    assert (there / "same.log").read_text() == "log\n"
+    assert (there / f"differs.log.before-{commit[:12]}").read_text() == "jai's log\n"
+
+
+def test_ca1m_boxes_go_only_for_the_venues_a_round_reads_and_never_held_out(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    data = tmp_path / "ca1m"
+    for video in ("111", "222", "999"):
+        (data / video).mkdir(parents=True)
+    monkeypatch.setattr(remote.arkitscenes, "held_out_names", lambda: {"999"})
+    (tmp_path / "runs" / "r1").mkdir(parents=True)
+    (tmp_path / "runs" / "r1" / "run.json").write_text('{"scan": "datasets/arkitscenes/data/raw/Training/222"}')
+    (tmp_path / "lab" / "arms" / "20261210-114831-arkitscenes-111-dense").mkdir(parents=True)
+    # A run's scan and the runs in a folder of arms name their venues; 333 has no boxes here, so nothing goes for it.
+    assert remote.ca1m_for(["runs/r1", "lab/arms", "runs/20261210-arkitscenes-333-dense"], data) == [
+        str(data / "111"), str(data / "222")]
+    with pytest.raises(SystemExit, match="held-out"):
+        remote.ca1m_for(["runs/20261210-114831-arkitscenes-999-dense"], data)

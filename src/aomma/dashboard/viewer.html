@@ -13,6 +13,9 @@
   [hidden] { display: none !important; }
   #note { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 16px; }
   #bar { position: absolute; left: 10px; top: 10px; display: flex; gap: 6px; }
+  #legend { position: absolute; left: 10px; bottom: 10px; padding: 8px 10px; border-radius: 8px; background: var(--card);
+            border: 1px solid var(--line); font-size: 13px; line-height: 1.7; max-width: 260px; }
+  #legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
   button, a.which { text-decoration: none; font: inherit; padding: 6px 10px; border-radius: 7px; border: 1px solid var(--line); background: var(--card); color: var(--text); cursor: pointer; }
 </style>
 <!-- three.js comes from a CDN, so the device showing this page needs internet access. -->
@@ -24,8 +27,16 @@
 <body>
 <div id="note">Preparing the 3D scene…</div>
 <div id="bar" hidden><button id="photo-view">Photo view</button>
+  <button id="ceiling" hidden>Hide ceiling</button>
   <a class="which" href="?scene=boxes" title="The box layout the end-to-end score renders">Scored boxes</a>
   <a class="which" href="?scene=built" title="The run's scene.usda: for a staged build, the room alone">Built scene</a></div>
+<div id="legend" hidden>
+  <div><i style="background:#c9b48f"></i>floor</div>
+  <div><i style="background:#9fb3c8"></i>walls</div>
+  <div><i style="background:#ddd8cc"></i>ceiling</div>
+  <div><i style="background:linear-gradient(90deg,#e6194b,#3cb44b,#0082c8)"></i>a box per thing, outlined, one colour each</div>
+  <div><i style="background:linear-gradient(90deg,#f3a3b6,#a6dcb0,#99cde9)"></i>a thing's measured surface (paler, no outline)</div>
+</div>
 <script type="module">
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
@@ -33,9 +44,14 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
 
 const note = document.getElementById("note");
+// A failure while the scene is set up would otherwise leave the page at "Loading… 100%": say what went wrong.
+addEventListener("error", (event) => { note.textContent = `The 3D scene could not be shown: ${event.message}`; });
+addEventListener("unhandledrejection", (event) => { note.textContent = `The 3D scene could not be shown: ${event.reason}`; });
 const run = decodeURIComponent(location.pathname.split("/").pop());
 // With ?model=<object>, show that one object's model instead of the whole scene.
 const model = new URLSearchParams(location.search).get("model");
+// A reference view's name (?view=): open where that photo was taken, so the twin is seen as the photo sees the room.
+const referenceView = new URLSearchParams(location.search).get("view");
 
 const renderer = new THREE.WebGLRenderer({antialias: true});
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -79,8 +95,62 @@ function photoView() {
 
 const loader = new GLTFLoader();
 loader.setDRACOLoader(new DRACOLoader().setDecoderPath("https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/libs/draco/"));
+// A twin has no textures, and the even white light that suits a photo's textures leaves it all white: its parts are
+// coloured by kind instead (named on their nodes: floor_1, wall_2, ceiling_1, box_7) and lit from one side so faces
+// read apart. Boxes take the plan picture's colours by instance (dashboard/venue.py, PALETTE), so the two agree.
+const PALETTE = [0xe6194b, 0x3cb44b, 0x0082c8, 0xf58230, 0x911eb4, 0x46c8c8, 0xf032e6, 0xa0a014, 0x008080, 0xaa6e28,
+                 0x800000, 0x000080];
+const SHELL = {floor: 0xc9b48f, wall: 0x9fb3c8, ceiling: 0xddd8cc};
+const ceilings = [];
+
+function colourTwin(root) {
+  let found = false;
+  root.traverse((node) => {
+    if (!node.isMesh) return;
+    let part = node;
+    while (part && !/^(floor|ceiling|wall|box)_\d+$/.test(part.name)) part = part.parent;
+    if (!part) return;
+    found = true;
+    const [, kind, id] = part.name.match(/^(floor|ceiling|wall|box)_(\d+)$/);
+    const geometry = node.geometry;
+    const triangles = (geometry.index ? geometry.index.count : geometry.attributes.position.count) / 3;
+    // A box is 12 triangles; a thing drawn as its measured cells is many small squares.
+    const surface = kind === "box" && triangles > 12;
+    const colour = new THREE.Color(kind === "box" ? PALETTE[Number(id) % PALETTE.length] : SHELL[kind]);
+    if (surface) colour.lerp(new THREE.Color(0xffffff), 0.4);
+    node.material = new THREE.MeshLambertMaterial({color: colour, side: surface ? THREE.DoubleSide : THREE.FrontSide});
+    if (kind === "box" && !surface) {
+      node.add(new THREE.LineSegments(new THREE.EdgesGeometry(geometry, 30), new THREE.LineBasicMaterial({color: 0x1c1c1a})));
+    }
+    if (kind === "ceiling") ceilings.push(node);
+  });
+  return found;
+}
+
 loader.load(model ? `/model/${encodeURIComponent(run)}/${encodeURIComponent(model)}` : `/scene/${encodeURIComponent(run)}${location.search}`, (gltf) => {
   scene.add(gltf.scene);
+  if (!model && colourTwin(gltf.scene)) {
+    scene.environment = null;
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8a80, 1.4));
+    const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+    sun.position.set(0.6, 1.0, 0.4);  // from above and to one side, so walls facing different ways shade differently
+    scene.add(sun);
+    // The light that follows the camera keeps whatever faces the eye readable from any side.
+    const head = new THREE.DirectionalLight(0xffffff, 0.5);
+    head.target.position.set(0, 0, -1);  // straight ahead of the camera
+    camera.add(head, head.target);
+    scene.add(camera);
+    document.getElementById("legend").hidden = false;
+    for (const link of document.querySelectorAll("a.which")) link.hidden = true;  // a twin has neither
+    const button = document.getElementById("ceiling");
+    button.hidden = !ceilings.length;
+    button.addEventListener("click", () => {
+      const shown = !ceilings[0].visible;
+      for (const node of ceilings) node.visible = shown;
+      button.textContent = shown ? "Hide ceiling" : "Show ceiling";
+      draw();
+    });
+  }
   scene.updateMatrixWorld(true);
 
   const bounds = new THREE.Box3();
@@ -100,11 +170,26 @@ loader.load(model ? `/model/${encodeURIComponent(run)}/${encodeURIComponent(mode
              fovY: shot.fov * Math.PI / 180, aspect: shot.aspect};
   } else {
     const size = bounds.getSize(new THREE.Vector3()).length();
-    photo = {position: centre.clone().add(new THREE.Vector3(0, size * 0.3, size)), target: centre, fovY: 0.87, aspect: 1};
+    // One model is seen from the front and a little above; a whole room (a twin, which has no camera) from high up,
+    // where the walls' and ceiling's backs, facing away, are not drawn, so the room is seen into from above.
+    const lift = model ? 0.3 : 0.6;
+    photo = {position: centre.clone().add(new THREE.Vector3(0, size * lift, size * (model ? 1 : 0.45))), target: centre,
+             fovY: 0.87, aspect: 1};
   }
-  note.remove();
-  document.getElementById("bar").hidden = false;
-  photoView();
+  const show = () => { note.remove(); document.getElementById("bar").hidden = false; photoView(); };
+  if (!referenceView || model) return show();
+  fetch(`/camera/${encodeURIComponent(run)}?view=${encodeURIComponent(referenceView)}`)
+    .then((answer) => { if (!answer.ok) throw new Error(`no pose for view ${referenceView}`); return answer.json(); })
+    .then((pose) => {
+      const position = new THREE.Vector3(...pose.position), forward = new THREE.Vector3(...pose.forward);
+      // Orbit about a point ahead on the line of sight, at the objects' distance as with a scene's own camera.
+      const reach = Math.max(centre.clone().sub(position).dot(forward), 1.0);
+      photo = {position, target: position.clone().addScaledVector(forward, reach),
+               fovY: pose.fov_y_deg * Math.PI / 180, aspect: pose.aspect};
+      document.getElementById("photo-view").textContent = "Reference photo's view";
+      show();
+    })
+    .catch((error) => { console.warn(error); show(); });  // no pose: the overview, as without a view
 }, (progress) => {
   if (progress.total) note.textContent = `Loading the 3D scene… ${Math.round(100 * progress.loaded / progress.total)}%`;
 }, () => { note.textContent = "The 3D scene could not be loaded."; });

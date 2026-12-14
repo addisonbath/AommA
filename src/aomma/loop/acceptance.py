@@ -128,32 +128,63 @@ def judge(comparison: dict, split: str, protocol: Protocol) -> Verdict:
                 checks.append(Check(f"{key} no fall beyond spread",
                                     None if spread is None else entry["mean_difference_cm"] <= spread,
                                     _interval(entry) + " against a spread of " + ("(not set)" if spread is None else f"{spread:.2f} cm")))
+    checks += _form(comparison)
     gating = [c.passed for c in checks if c.gates]
     accepted = False if False in gating else None if None in gating else True
     return Verdict(split, accepted, checks)
 
 
-def judge_conditions(confirming: dict, other: dict, protocol: Protocol, other_name: str = "photo") -> Verdict:
-    """Dev's verdict when one condition confirms and the other is guarded (specs/loop-protocol.md, "The score and the
-    two conditions"): the confirming condition's comparison judged by the rule above, and the other's accepted scores
-    must show no loss, by their own 95% interval (wholly on the side of a loss, by at least the smallest loss refused,
-    fails). Each condition is compared on
-    its own, since e2e-compare pools whatever conditions its two folders hold, and a gain on depth could hide a loss
-    on photo."""
+def _form(comparison: dict) -> list[Check]:
+    """The twin's form (`scoring.form`, specs/loop-protocol.md): a change whose twin leaves the form on any venue is
+    refused, on dev and val alike, whatever its scores. A baseline already out of form is reported, not judged: the
+    change did not make it so. No check where the comparison has no twins (one-photo runs)."""
+    form = comparison.get("form")
+    if not form:
+        return []
+    after, before = form["after"], form["before"]
+    checks = [Check("twin form kept", after["broken_count"] == 0,
+                    f"out of form on {after['broken_count']} of {after['checked']} venues")]
+    if before["broken_count"]:
+        checks.append(Check("twin form, baseline (reported)", None,
+                            f"the baseline is out of form on {before['broken_count']} of {before['checked']} venues",
+                            gates=False))
+    return checks
+
+
+def judge_conditions(confirming: dict, protocol: Protocol, guarded: dict[str, dict] | None = None) -> Verdict:
+    """Dev's verdict when one condition confirms and others are guarded (specs/loop-protocol.md, "The score and the
+    conditions"): the confirming condition's comparison judged by the rule above, and each guarded condition's
+    accepted scores (`guarded`: name -> comparison) must show no loss, by their own 95% interval (wholly on the side
+    of a loss, by at least the smallest loss refused, fails). Each condition is compared on its own, since
+    e2e-compare pools whatever conditions its two folders hold, and a gain on depth could hide a loss on photo. With
+    nothing guarded (`dense`), the verdict is the confirming condition's alone."""
     verdict = judge(confirming, "dev", protocol)
-    if other.get("one_sided"):
-        raise ValueError("the guarded condition is judged on a two-sided comparison")
-    for score in protocol.accept_on:
-        key = f"{protocol.accept_source}/{score}"
-        entry = _entry(other, key)
-        if "venues" not in entry:
-            # As on the confirming condition: a guard with nothing scored has shown no absence of loss.
-            verdict.checks.append(Check(f"{other_name} {key} no loss", False, "no venue scored"))
-            continue
-        verdict.checks.append(_no_loss(f"{other_name} {key} no loss", entry, protocol))
+    for name, other in (guarded or {}).items():
+        if other.get("one_sided"):
+            raise ValueError("a guarded condition is judged on a two-sided comparison")
+        for score in protocol.accept_on:
+            key = f"{protocol.accept_source}/{score}"
+            entry = _entry(other, key)
+            if "venues" not in entry:
+                # As on the confirming condition: a guard with nothing scored has shown no absence of loss.
+                verdict.checks.append(Check(f"{name} {key} no loss", False, "no venue scored"))
+                continue
+            verdict.checks.append(_no_loss(f"{name} {key} no loss", entry, protocol))
     gating = [c.passed for c in verdict.checks if c.gates]
     verdict.accepted = False if False in gating else None if None in gating else True
     return verdict
+
+
+def unset(protocol: Protocol, condition: str) -> list[str]:
+    """The numbers a block confirmed in `condition` reads that are not set: each accepted score's floor, the smallest
+    loss refused, val's noise in that condition. A block does not open while any is unset, so nothing is judged on a
+    number the protocol does not have."""
+    missing = [f"floors_cm.{s}" for s in protocol.accept_on if protocol.floors_cm.get(s) is None]
+    if protocol.smallest_loss_cm is None:
+        missing.append("smallest_loss_cm")
+    if protocol.val_noise_cm.get(condition) is None:
+        missing.append(f"val_noise_cm.{condition}")
+    return missing
 
 
 def describe(verdict: Verdict) -> str:

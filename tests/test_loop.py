@@ -3,6 +3,8 @@
 Every expected value here is worked out by hand from the rules in specs/loop-protocol.md, not read from the code.
 """
 
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
@@ -32,10 +34,13 @@ def _score(mean, high, low=None):
     return Score(mean_cm=mean, low_cm=low, high_cm=high, venues=35, mde_cm=0.5, one_sided=low is None)
 
 
+COST = loopledger.Cost(added_s_per_venue=0.7, iteration_share=0.025, scene_mb=2.7, measured_by="lab/cost")
+
+
 def _registration(pid="fix-floor", gain=3.0):
     return proposals.Registration(id=pid, target_group="floor/behind", target_cost_cm=4.06, hypothesis="h",
                                   expected_score="lidar.capped_seen_cm", expected_gain_cm=gain,
-                                  change=Change(kind="switch", name="floor_on_plane"))
+                                  change=Change(kind="switch", name="floor_on_plane"), cost=COST)
 
 
 @pytest.fixture
@@ -60,7 +65,7 @@ def test_every_kind_round_trips_and_a_bad_line_is_refused():
     ]
     for entry in examples:
         assert loopledger.parse(loopledger.dump(entry)) == entry
-    assert len(loopledger.KINDS) == 14  # 13 and merged
+    assert len(loopledger.KINDS) == 15  # 13, merged and block-closed
     with pytest.raises(ValidationError):
         loopledger.parse('{"kind": "attempt", "at": "x", "commit": "y"}')  # fields missing
     with pytest.raises(ValidationError):
@@ -302,3 +307,132 @@ def test_growth_is_proposed_on_a_small_expected_gain_or_two_val_failures():
     for p in ("x", "y"):
         entries.append(ValVerdict(at=AT, commit=COMMIT, proposal=p, accepted=False, condition="depth", scores={}))
     assert "2 dev-accepted changes failed on val" in blocks.growth_due(entries)
+
+
+def test_a_block_closes_without_a_verdict_only_with_nothing_open_and_the_next_starts_the_loop_afresh():
+    entries = [blocks.block_start([], {"depth": "d", "photo": "p"}, {"depth": "vd", "photo": "vp"}, 35, COMMIT, AT)]
+    entries.append(Registered(at=AT, commit=COMMIT, proposal="p", registration_hash="h", block=1, target_group="g",
+                              target_cost_cm=1, expected_score="s", expected_gain_cm=2, condition="depth",
+                              change=Change(kind="switch", name="x")))
+    with pytest.raises(ValueError, match="no outcome: p"):
+        blocks.block_close(entries, "the pipeline it measures was replaced", COMMIT, AT)
+    entries.append(Outcome(at=AT, commit=COMMIT, proposal="p", result="abandoned", reason="r"))
+    with pytest.raises(ValueError, match="reason"):
+        blocks.block_close(entries, " ", COMMIT, AT)
+    assert not blocks.at_boundary(entries)
+    closed = blocks.block_close(entries, "the pipeline it measures was replaced", COMMIT, AT)
+    assert loopledger.parse(loopledger.dump(closed)) == closed and closed.by == "the user"
+    entries.append(closed)
+    assert blocks.current_block(entries) is None and blocks.at_boundary(entries)
+    with pytest.raises(ValueError, match="no block under way"):
+        blocks.block_close(entries, "again", COMMIT, AT)
+    started = blocks.block_start(entries, {"depth": "d", "photo": "p"}, {"depth": "vd", "photo": "vp"}, 35, COMMIT, AT)
+    assert (started.block, started.size, started.loop_start) == (2, 3, True)
+
+
+# ---- dense: one condition, nothing guarded (the user, 10 December)
+
+
+def _dense_block(entries):
+    """Block 1 closed (its pipeline replaced), the condition changed to dense, block 2 started on dense alone."""
+    entries = entries or [blocks.block_start([], {"depth": "d", "photo": "p"}, {"depth": "vd", "photo": "vp"}, 35,
+                                             COMMIT, AT)]
+    entries.append(blocks.block_close(entries, "the pipeline it measures was replaced", COMMIT, AT))
+    entries.append(blocks.condition_change(entries, "dense", "the 3D-first pipeline", COMMIT, AT))
+    entries.append(blocks.block_start(entries, {"dense": "dd"}, {"dense": "vdd"}, 35, COMMIT, AT))
+    return entries
+
+
+def test_a_dense_block_names_dense_baselines_alone_and_starts_the_loop_afresh():
+    entries = _dense_block([])
+    assert (entries[-1].block, entries[-1].condition, entries[-1].loop_start) == (2, "dense", True)
+    assert loopledger.arms("dense") == ("dense",) and loopledger.arms("depth") == ("depth", "photo")
+    with pytest.raises(ValueError, match="names dev's baseline in dense"):
+        blocks.block_start(entries[:-1], {"dense": "dd", "photo": "p"}, {"dense": "vdd"}, 35, COMMIT, AT)
+    with pytest.raises(ValueError, match="no such condition"):
+        blocks.condition_change(entries[:-1], "shots", "not a condition", COMMIT, AT)
+
+
+def test_dense_is_judged_alone_with_nothing_guarded(folder):
+    entries = [proposals.register(_registration(), 2, "dense", COMMIT, AT)]
+    gain = _comparison(-2.0, -3.0, -1.0)
+    verdict = proposals.dev_verdict(entries, "fix-floor", 1, {"dense": gain}, PROTOCOL, COMMIT, AT)
+    assert verdict.accepted is True and set(verdict.scores) == {"dense"}
+    assert acceptance.judge_conditions(gain, PROTOCOL).checks == acceptance.judge(gain, "dev", PROTOCOL).checks
+    with pytest.raises(ValueError, match="dev compares dense"):
+        proposals.dev_verdict(entries, "fix-floor", 1, {"dense": gain, "photo": gain}, PROTOCOL, COMMIT, AT)
+    rejected = proposals.dev_verdict(entries, "fix-floor", 1, {"dense": _comparison(-0.6, -1.0, -0.2)}, PROTOCOL,
+                                     COMMIT, AT)
+    assert rejected.accepted is False and not proposals._other_gained(rejected)
+
+
+def test_dense_plans_build_the_twin_and_score_it(folder, tmp_path):
+    registered = proposals.register(_registration(), 2, "dense", COMMIT, AT)
+    for name, text in (("attempt.toml", proposals.attempt_plan(registered, 1, {"dense": "lab/b/score-dense"})),
+                       ("val.toml", proposals.val_plan(registered, "lab/b/val-score-dense"))):
+        (tmp_path / name).write_text(text)
+        plan = rounds.load_plan(tmp_path / name)
+        commands = [s["command"] for s in plan["step"]]
+        baseline = "lab/b/score-dense" if name == "attempt.toml" else "lab/b/val-score-dense"
+        assert f"python lab/with.py floor_on_plane venue-twin {{run}} --vlm qwen4 --replay-from {baseline}" in commands
+        assert not any("staged" in c or "photo" in c for c in commands)
+        assert any("e2e-score" in c and c.endswith("--scene twin.usda") for c in commands)
+    attempt = rounds.load_plan(tmp_path / "attempt.toml")
+    assert [s["id"] for s in attempt["step"] if s["id"].startswith("compare")] == ["compare-dense"]
+    assert attempt["step"][-1]["command"].endswith("--dense {out}/compare-dense")
+
+
+def test_a_dense_block_ends_with_no_guard_steps_and_no_guard(tmp_path):
+    entries = _dense_block([])
+    for p in "abc":
+        entries.append(Registered(at=AT, commit=COMMIT, proposal=p, registration_hash="h", block=2, target_group="g",
+                                  target_cost_cm=4, expected_score="lidar.capped_seen_cm", expected_gain_cm=2,
+                                  condition="dense", change=Change(kind="switch", name="x")))
+        entries.append(DevVerdict(at=AT, commit=COMMIT, proposal=p, attempt=1, accepted=True, condition="dense",
+                                  scores={"dense": {"lidar.capped_seen_cm": _score(-2.0, -0.5, -3)}}))
+        entries.append(Outcome(at=AT, commit=COMMIT, proposal=p, result="accepted", reason="r"))
+    (tmp_path / "end.toml").write_text(blocks.end_plan(entries))
+    plan = rounds.load_plan(tmp_path / "end.toml")
+    ids = [s["id"] for s in plan["step"]]
+    assert not any(i.startswith("guard") for i in ids)
+    assert {"val-dense", "dev-dense", "build-val-dense", "build-dev-dense", "score-val-dense", "score-dev-dense",
+            "val-change"} <= set(ids)
+    builds = {s["id"]: s["command"] for s in plan["step"] if s["id"].startswith("build")}
+    assert builds == {"build-val-dense": "aomma venue-twin {run} --vlm qwen4 --replay-from vdd",
+                      "build-dev-dense": "aomma venue-twin {run} --vlm qwen4 --replay-from dd"}
+    end = blocks.block_end(entries, {"lidar.capped_seen_cm": _score(-5.0, -3.0)}, 0.3, {}, "lidar.capped_seen_cm",
+                           COMMIT, AT)
+    assert (end.guard, end.guard_passed, end.decision) == ({}, True, "continue")
+
+
+def test_a_number_a_block_reads_unset_is_named():
+    assert acceptance.unset(PROTOCOL, "dense") == ["val_noise_cm.dense"]
+    bare = PROTOCOL.model_copy(update={"floors_cm": {SCORES[0]: None, SCORES[1]: 1.0}, "smallest_loss_cm": None,
+                                       "val_noise_cm": {"dense": 0.2}})
+    assert acceptance.unset(bare, "dense") == [f"floors_cm.{SCORES[0]}", "smallest_loss_cm"]
+
+
+def test_a_registration_without_its_measured_cost_is_refused_and_one_with_it_records_it(folder):
+    bare = _registration().model_copy(update={"cost": None})
+    with pytest.raises(ValueError, match="costs an iteration"):
+        proposals.register(bare, 2, "dense", COMMIT, AT, accept_on=list(SCORES))
+    entry = proposals.register(_registration(), 2, "dense", COMMIT, AT, accept_on=list(SCORES))
+    assert entry.cost == COST and loopledger.parse(loopledger.dump(entry)).cost == COST
+    # Block 1's entries, registered before a cost was asked, still read.
+    old = loopledger.dump(entry).replace(',"cost":' + COST.model_dump_json(), "")
+    assert loopledger.parse(old).cost is None
+
+
+@pytest.mark.skipif(not Path("tools/proposal_cost.py").exists(),
+                    reason="tools/proposal_cost.py is private: it runs lab/with.py, which is not published")
+def test_the_cost_tool_refuses_a_change_outside_the_twin_step():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("proposal_cost", "tools/proposal_cost.py")
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    changes = {"carve": {"stages.twin.CARVE_BOXES": True}, "split": {"stages.instances.SPLIT": True},
+               "both": {"stages.twin.A": True, "stages.shape.B": True}}
+    assert tool.uncostable(["carve"], changes) == []
+    assert tool.uncostable(["split", "both", "nope"], changes) == [
+        "split sets stages.instances.SPLIT", "both sets stages.shape.B", "nope is not in loop.switches.CHANGES"]

@@ -74,9 +74,9 @@ def test_the_wrong_kind_of_interval_or_a_missing_score_is_an_error():
 def test_a_guarded_condition_with_nothing_scored_rejects():
     gain = _comparison(arkitscenes__lidar_cm=_entry(-2.0, -3.0, -1.0))
     flat = _comparison(arkitscenes__lidar_cm=_entry(0.0, -0.5, 0.5))
-    assert a.judge_conditions(gain, flat, _protocol()).accepted is True
+    assert a.judge_conditions(gain, _protocol(), {"photo": flat}).accepted is True
     unscored = _comparison(arkitscenes__lidar_cm={"venues_without_score": ["v1", "v2"]})
-    verdict = a.judge_conditions(gain, unscored, _protocol())
+    verdict = a.judge_conditions(gain, _protocol(), {"photo": unscored})
     assert verdict.accepted is False and verdict.checks[-1].detail == "no venue scored"
 
 
@@ -86,7 +86,7 @@ def test_a_sure_loss_under_the_smallest_refused_passes_and_one_at_it_fails():
         loss = _entry(mean, 0.01, mean + 0.05)
         c = _comparison(arkitscenes__lidar_cm=_entry(-2.0, -3.0, -1.0), arkitscenes__laser_cm=loss)
         assert a.judge(c, "dev", _protocol()).accepted is passed
-        assert a.judge_conditions(gain, _comparison(arkitscenes__lidar_cm=loss), _protocol()).accepted is passed
+        assert a.judge_conditions(gain, _protocol(), {"photo": _comparison(arkitscenes__lidar_cm=loss)}).accepted is passed
 
 
 def test_the_smallest_loss_not_set_leaves_only_a_sure_loss_undecided():

@@ -8,7 +8,8 @@ in a loop re-reads the same file), its commits, and any read of a file its brief
 must not read the first; a read found here is grounds to stop it, and review checks the log again).
 
 A session folder holds `session.jsonl`, and may hold `agent.json` (AgentInfo) saying what the session is.
-`run.log`'s "starts" and "ends" lines, as the launch scripts write them, say whether it is running.
+`run.log`'s "starts" and "ends" lines, as the launch scripts write them, say whether it is running; a "stopped" line,
+written when a session is stopped by hand and the launcher never writes its "ends", ends it too.
 """
 
 import json
@@ -73,13 +74,13 @@ def _what(tool: str, given: dict | None, worktree: str = "") -> str:
 
 
 def _state(folder: Path) -> tuple[bool, float | None]:
-    """Whether the session runs (its run.log's last start has no end after it), and when it ended if it has."""
+    """Whether the session runs (its run.log's last start has no end or stop after it), and when it ended if it has."""
     path = folder / RUN_LOG
     if not path.exists():
         return False, None
     lines = path.read_text().splitlines()
     starts = [i for i, line in enumerate(lines) if " starts" in line]
-    ends = [i for i, line in enumerate(lines) if " ends" in line]
+    ends = [i for i, line in enumerate(lines) if " ends" in line or " stopped" in line]
     running = bool(starts) and (not ends or ends[-1] < starts[-1])
     return running, None if running or not ends else path.stat().st_mtime
 

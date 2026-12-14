@@ -43,6 +43,22 @@ def test_ask_copies_pictures_and_waits(tmp_path):
         eye.ask(tmp_path / "eye", "nonsense", "t", "q")
 
 
+def test_marks_are_kept_on_the_item_and_saved_as_picture_notes(tmp_path):
+    root = tmp_path / "eye"
+    shots = [_picture(tmp_path / f"{n}.png") for n in range(2)]
+    item = eye.ask(root, "gate", "shell or thing", "Object or room?",
+                   groups=[{"label": f"instance {n}", "pictures": [{"label": "views", "path": str(p)}]}
+                           for n, p in enumerate(shots)], marks=["an object", "part of the room"])
+    [shown] = eye.items(root)
+    assert shown["marks"] == ["an object", "part of the room"]
+    files = [g["pictures"][0]["file"] for g in shown["groups"]]
+    record = eye.judge(root, item, "pass", "", {files[0]: "an object", files[1]: "part of the room — a curtain"})
+    assert [(n["shot"], n["note"]) for n in record["pictures"]] == [
+        ("instance 0", "an object"), ("instance 1", "part of the room — a curtain")]
+    with pytest.raises(ValueError):
+        eye.ask(root, "gate", "too many", "q", marks=[str(n) for n in range(10)])
+
+
 def test_judge_logs_and_unread_reads_once(tmp_path):
     root = tmp_path / "eye"
     item = eye.ask(root, "report", "a report", "Does it hold?")
@@ -183,3 +199,20 @@ def test_shot_builds_named_first_lead_the_item_with_what_to_look_for(tmp_path):
                           ("OfficeScan 005 · base", "look first (2), changed: check nothing is worse"),
                           ("KitchenScan 008 · base", "target")]
     assert item["groups"][0]["note"].startswith("Look for: the corner")
+
+
+def test_a_stacked_group_and_a_pictures_side_text_are_kept(tmp_path):
+    import json
+
+    from PIL import Image
+
+    from aomma.dashboard import eye
+
+    picture = tmp_path / "a.png"
+    Image.new("RGB", (4, 4)).save(picture)
+    ident = eye.ask(tmp_path / "eye", "pair", "Blind pair", "Which?", groups=[
+        {"label": "From above", "layout": "stack", "pictures": [{"label": "A", "path": str(picture), "side": "1  sofa"}]},
+        {"label": "Plain", "pictures": [{"label": "B", "path": str(picture)}]}])
+    groups = json.loads((tmp_path / "eye" / ident / "item.json").read_text())["groups"]
+    assert groups[0]["layout"] == "stack" and groups[0]["pictures"][0]["side"] == "1  sofa"
+    assert "layout" not in groups[1] and "side" not in groups[1]["pictures"][0]

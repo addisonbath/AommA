@@ -3,6 +3,28 @@
 Each entry is one publish of this repository: a curated snapshot of the private development repository
 (`tools/publish.py`), so each is one commit here.
 
+## Chapter 2: the twin end to end, the form as a rule, objects measured (December 2026)
+
+- The pipeline from the whole walk (`pipeline/venue.py`, `aomma venue-twin`): one run per room given its 3 inputs and
+  20 photo frames; fused depth, a shell from geometry (`stages/fusedshell.py`), things found once in 3D
+  (`stages/instances.py`), named once by the vision model on views the geometry chose, an upright box each
+  (`stages/shape.py`), the twin as shell plus boxes (`stages/twin.py`). On the 10 train rooms it beats the shell
+  alone by 2.45 cm against the laser.
+- Block 2 on that pipeline, closed after the audit reopened both accepted changes: they gained on depth by turning
+  objects into loose cells. The twin's form is now checked (`scoring/form.py`, `aomma twin-form`): shell planes and
+  one box per thing; a change out of form on any room is refused.
+- An object measure against Apple's CA-1M boxes (`scoring/objectkey.py`, `aomma object-key`): recall of the objects
+  the inputs saw, matched by place; reported until it agrees with my eye on blind pairs, drawn and judged in the
+  dashboard's Review tab (`loop/agreement.py`).
+- Things from SAM 3.1's masks linked across views (`stages/masks.py`), and pieces no mask covered joined to the group
+  they touch: both on by default. Train-room recall 14.4% to 22.1%.
+- The score reports the share of pixels built at the depth cap beside each capped mean.
+- A write-up, "When depth wasn't enough": block 2's changes won on depth by giving up the twin's form; the structure
+  tax showed depth can't reliably tell the right boxes from ours; objects now lead, depth guards.
+- The README lists every third-party model and dataset with its licence. This repository's code is all rights
+  reserved; the four scripts that run inside Blender are GPL-3.0-or-later (`LICENSES/`).
+- Code cites only what is published: the last references to private chapter-1 plans removed.
+
 ## Chapter 2: a phone scan to an editable twin, improved by an agent loop (December 2026)
 
 - The code moves to chapter 2: a phone scan's frames, LiDAR depth, poses and mesh read through one input contract,

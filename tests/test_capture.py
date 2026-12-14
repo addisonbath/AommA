@@ -350,3 +350,69 @@ def test_a_photo_run_takes_its_up_from_gravity_only_when_switched_on(tmp_path, m
     monkeypatch.setattr(shell, "PHOTO_GRAVITY", True)
     known = shell.known_floor(photo, floor, points)
     assert set(known) == {"up"} and np.allclose(known["up"], inputs(photo)["up"])
+
+
+def _venue_scan(tmp_path, monkeypatch):
+    """A chapter-2 scan of two input shots and a reference 2 m to the side (so the keyframe is not near it), run from
+    `tmp_path`, whose `refs` is then the default the runs read back through `inputs`."""
+    monkeypatch.chdir(tmp_path)
+    folder = _make_chapter2(scan(tmp_path, ("input", "input", "reference")))
+    shots = json.loads((folder / "shots" / "shots.json").read_text())
+    aside = TURN.copy()
+    aside[3, 2] = 2.0
+    shots[2]["transform"] = aside.ravel().tolist()
+    (folder / "shots" / "shots.json").write_text(json.dumps(shots))
+    np.full((8, 6), 2.0, "<f4").tofile(folder / "frames" / "000000.depth")
+    np.full((8, 6), 2, "u1").tofile(folder / "frames" / "000000.conf")
+    return folder
+
+
+def test_a_dense_import_makes_one_run_for_the_whole_scan_given_every_frame(tmp_path, monkeypatch):
+    folder = _venue_scan(tmp_path, monkeypatch)
+    [run_dir] = import_capture(folder, Path("runs"), Path("refs"), condition="dense")
+    assert run_dir.name.endswith("-Scan-Office-123-dense")
+    manifest = json.loads((run_dir / "run.json").read_text())
+    assert (manifest["condition"], manifest["dataset"], "shot" in manifest) == ("dense", "aommacapture", False)
+    assert json.loads((run_dir / "left_out.json").read_text()) == {"views": []}
+    # The keyframe draw is written once, under the scan's refs, and the run is given it beside the inputs.
+    assert (Path("refs") / "Scan-Office-123" / "keyframes.json").exists()
+    assert {(f.kind, f.name) for f in inputs(run_dir)["frames"]} == {("input", "000"), ("input", "001"),
+                                                                       ("keyframe", "000000")}
+    # References are written per shot, as the per-shot import writes them.
+    assert {p.name for p in (Path("refs") / "Scan-Office-123").iterdir() if p.is_dir()} == {"000", "001", "002"}
+
+
+def test_a_dense_run_leaves_out_a_shot_whose_pose_failed_and_says_why(tmp_path, monkeypatch):
+    from aomma.data.capture import LeftOut, LeftOutView
+
+    folder = _venue_scan(tmp_path, monkeypatch)
+    check = Path("refs") / "Scan-Office-123" / "pose_check.json"
+    check.parent.mkdir(parents=True)
+    check.write_text(json.dumps({"shots": {"001": {"verdict": {"ok": False, "why": "off by 7 cm"}}}}))
+    [run_dir] = import_capture(folder, Path("runs"), Path("refs"), condition="dense")
+    assert LeftOut.read(run_dir).views == [LeftOutView("001", "input", "pose failed gate 0: off by 7 cm")]
+    assert "001" not in {f.name for f in inputs(run_dir)["frames"]}
+
+
+def test_a_scan_that_fails_its_check_gets_no_dense_run(tmp_path, monkeypatch):
+    folder = _venue_scan(tmp_path, monkeypatch)
+    monkeypatch.setattr(scancheck, "marker_scale", lambda marker, views, measured=None: {"status": "off by +1.2%", "ok": False})
+    with pytest.raises(SystemExit, match="failed its check"):
+        import_capture(folder, Path("runs"), Path("refs"), condition="dense")
+    assert not Path("runs").exists()
+
+
+def test_a_dense_run_needs_a_scan_holding_final_poses_and_photo_runs_stay_one_per_shot(tmp_path, monkeypatch):
+    folder = _venue_scan(tmp_path, monkeypatch)
+    assert len(import_capture(folder, Path("runs"), Path("refs"))) == 2
+    shots = json.loads((folder / "shots" / "shots.json").read_text())
+    (folder / "shots" / "shots.json").write_text(json.dumps([s | {"poseSource": "capture"} for s in shots]))
+    with pytest.raises(SystemExit, match="final world map"):
+        import_capture(folder, Path("runs-dense"), Path("refs"), condition="dense")
+    assert not Path("runs-dense").exists()
+
+
+def test_a_scan_gives_a_views_photo_as_the_app_wrote_it(tmp_path):
+    whole = Scan(scan(tmp_path, ("input",)))
+    photo = whole.photo(whole.shot("000"))
+    assert photo.mode == "RGB" and photo.size == (WIDTH, HEIGHT)

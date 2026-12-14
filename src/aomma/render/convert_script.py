@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Runs inside Blender and uses its Python API, so it is published under the GPL, as Blender asks of such scripts.
 """Runs inside Blender: convert a GLB model into a normalised USD asset.
 
 The asset follows the project conventions: Z-up, meters, default prim

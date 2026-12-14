@@ -17,7 +17,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from aomma.data.capture import Capture, View, _manifest, open_capture
+from aomma.data.capture import VENUE_RUN_TO_SCAN, Capture, View, _manifest, open_capture
 from aomma.layout import SceneLayout
 from aomma.render.blender import render_depth_views
 
@@ -46,17 +46,30 @@ class Rendered:
         return self.ids == self.names.index(name) + 1 if name in self.names else np.zeros(self.ids.shape, bool)
 
 
-def run_scan(run_dir: Path) -> tuple[Capture, View]:
-    """The scan and shot a capture run was made from."""
+def run_scan(run_dir: Path) -> tuple[Capture, View | None]:
+    """The scan and shot a capture run was made from; no shot for a per-venue run (`capture.PER_VENUE`)."""
     manifest = _manifest(run_dir)
     if "scan" not in manifest:
         raise SystemExit(f"{run_dir} was not made from a scan")
     scan = open_capture(Path(manifest["scan"]))
-    return scan, scan.view(manifest["shot"])
+    return scan, scan.view(manifest["shot"]) if "shot" in manifest else None
 
 
-def run_to_scan(run_dir: Path, shot: View) -> np.ndarray:
-    """The 4x4 transform from the run's world (Z up) to its scan's (ARKit's, +y up), by the shot's pose."""
+def given_views(run_dir: Path, scan: Capture, shot: View | None) -> list[View]:
+    """The frames `run_dir` was given, for the score's seen test (`specs/score.md`): under `dense`, its capture's
+    input shots and drawn keyframes (`data.keyframes`); under any other condition, its own shot."""
+    if _manifest(run_dir).get("condition") == "dense":
+        from aomma.data.keyframes import given
+
+        return [s for s in scan.shots if s.role == "input"] + given(scan)
+    return [shot]
+
+
+def run_to_scan(run_dir: Path, shot: View | None) -> np.ndarray:
+    """The 4x4 transform from the run's world (Z up) to its scan's (ARKit's, +y up): by the shot's pose for a run
+    from one shot, which builds in its camera's frame; fixed for a per-venue run, built in the scan's own world."""
+    if shot is None:
+        return VENUE_RUN_TO_SCAN.copy()
     layout = SceneLayout.model_validate_json((run_dir / "layout.json").read_text())
     return shot.camera_to_world @ np.linalg.inv(layout.camera.matrix)
 

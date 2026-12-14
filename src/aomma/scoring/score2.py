@@ -6,14 +6,16 @@ either is trusted. It holds the plain-numpy arithmetic for a single reference
 view: reducing a twice-size render onto the grid, deciding where each reference
 (lidar, laser, cloud) is valid, and turning a view's rendered, reference, valid
 and seen arrays into the score's per-view values -- the capped error, coverage
-and covered median, and the same three over the pixels an input saw. It also
-holds the seen-by-an-input arithmetic: an input shot's LiDAR sampled at image
-points, and the mask of a view's pixels at least one input saw. Two further
-pure entry points glue a render to values: :func:`grid_camera` builds the
-camera model for a grid view, and :func:`view_rows` turns a twice-size render
-into the per-view values. The run-level entry point :func:`score_run` reads one
-run and its scan, renders the run's scene at every reference view in one
-Blender call, and gives one row per (reference view, reference).
+and covered median, the same three over the pixels an input saw (the seen
+variant) and over the pixels none did (the unseen variant). It also holds the
+seen-by-an-input arithmetic: an input's LiDAR sampled at image points, and the
+mask of a view's pixels at least one input saw. Two further pure entry points
+glue a render to values: :func:`grid_camera` builds the camera model for a grid
+view, and :func:`view_rows` turns a twice-size render into the per-view values.
+The run-level entry point :func:`score_run` reads one run and its scan, renders
+the run's scene at every reference view in one Blender call, and gives one row
+per (reference view, reference). Under ``dense`` a run is one run per venue,
+given its venue's input shots and the capture's keyframes as its inputs.
 
 Everywhere here arrays are (rows, columns) in metres along the camera's axis;
 ``inf`` marks a pixel the run's scene has no surface at.
@@ -52,8 +54,9 @@ class ViewValues:
     """The per-view values of one reference view.
 
     ``scored`` says whether the whole-view values were scored, ``seen_scored``
-    whether the seen variant was. A value that is not scored is ``None``; with no
-    seen mask given the seen variant is not scored either.
+    whether the seen variant was, and ``unseen_scored`` whether the unseen
+    variant was. A value that is not scored is ``None``; with no seen mask given
+    (no input was given) neither variant is scored.
     """
 
     scored: bool
@@ -66,6 +69,10 @@ class ViewValues:
     capped_seen_cm: float | None
     coverage_seen: float | None
     covered_median_seen_cm: float | None
+    unseen_scored: bool
+    capped_unseen_cm: float | None
+    coverage_unseen: float | None
+    covered_median_unseen_cm: float | None
 
 
 def reduce_2x2(render: np.ndarray) -> np.ndarray:
@@ -169,8 +176,9 @@ def view_values(
 
     ``rendered``, ``reference`` and ``valid`` are on the view's grid and share
     its shape; ``rendered`` must already be reduced onto the grid (see
-    :func:`reduce_2x2`). ``seen`` is the mask of pixels an input saw, or ``None``
-    when no seen mask was given, in which case the seen variant is not scored.
+    :func:`reduce_2x2`). ``seen`` is the mask of pixels at least one of the
+    frames the run was given saw, or ``None`` when no seen mask was given, in
+    which case neither variant is scored.
     """
     rendered = np.asarray(rendered, dtype=float)
     reference = np.asarray(reference, dtype=float)
@@ -189,60 +197,60 @@ def view_values(
             capped_seen_cm=None,
             coverage_seen=None,
             covered_median_seen_cm=None,
+            unseen_scored=False,
+            capped_unseen_cm=None,
+            coverage_unseen=None,
+            covered_median_unseen_cm=None,
         )
 
     capped_cm, coverage, covered_median_cm = _three_values(rendered, reference, valid)
 
-    if seen is None:
-        return ViewValues(
-            scored=True,
-            valid_pixels=n_valid,
-            capped_cm=capped_cm,
-            coverage=coverage,
-            covered_median_cm=covered_median_cm,
-            seen_scored=False,
-            seen_share=None,
-            capped_seen_cm=None,
-            coverage_seen=None,
-            covered_median_seen_cm=None,
-        )
-
-    seen = np.asarray(seen, dtype=bool)
-    seen_valid = valid & seen
-    n_seen = int(seen_valid.sum())
     # seen_share is reported wherever the view is scored and an input was given,
     # the seen variant scored or not: under MIN_VALID seen pixels it says why the
     # seen variant is missing (0 = the input never looked this way, a sliver =
-    # it glimpsed a corner), as specs/score.md says.
-    seen_share = n_seen / n_valid
-    if n_seen < MIN_VALID:
-        return ViewValues(
-            scored=True,
-            valid_pixels=n_valid,
-            capped_cm=capped_cm,
-            coverage=coverage,
-            covered_median_cm=covered_median_cm,
-            seen_scored=False,
-            seen_share=seen_share,
-            capped_seen_cm=None,
-            coverage_seen=None,
-            covered_median_seen_cm=None,
-        )
+    # it glimpsed a corner), as specs/score.md says. The unseen variant is the
+    # same three values over the pixels valid and not seen, scored where there
+    # are at least MIN_VALID of them and only where an input was given at all --
+    # with no seen mask neither variant is scored. Whether the seen variant
+    # itself reached MIN_VALID does not decide the unseen variant's scoring:
+    # the spec makes it depend on an input having been given, not on the seen
+    # variant having been scored.
+    seen_scored = False
+    unseen_scored = False
+    seen_share = capped_seen_cm = coverage_seen = covered_median_seen_cm = None
+    capped_unseen_cm = coverage_unseen = covered_median_unseen_cm = None
+    if seen is not None:
+        seen = np.asarray(seen, dtype=bool)
+        seen_valid = valid & seen
+        n_seen = int(seen_valid.sum())
+        seen_share = n_seen / n_valid
+        seen_scored = n_seen >= MIN_VALID
+        if seen_scored:
+            capped_seen_cm, coverage_seen, covered_median_seen_cm = _three_values(
+                rendered, reference, seen_valid
+            )
+        unseen_valid = valid & ~seen
+        if int(unseen_valid.sum()) >= MIN_VALID:
+            unseen_scored = True
+            capped_unseen_cm, coverage_unseen, covered_median_unseen_cm = _three_values(
+                rendered, reference, unseen_valid
+            )
 
-    capped_seen_cm, coverage_seen, covered_median_seen_cm = _three_values(
-        rendered, reference, seen_valid
-    )
     return ViewValues(
         scored=True,
         valid_pixels=n_valid,
         capped_cm=capped_cm,
         coverage=coverage,
         covered_median_cm=covered_median_cm,
-        seen_scored=True,
+        seen_scored=seen_scored,
         seen_share=seen_share,
         capped_seen_cm=capped_seen_cm,
         coverage_seen=coverage_seen,
         covered_median_seen_cm=covered_median_seen_cm,
+        unseen_scored=unseen_scored,
+        capped_unseen_cm=capped_unseen_cm,
+        coverage_unseen=coverage_unseen,
+        covered_median_unseen_cm=covered_median_unseen_cm,
     )
 
 
@@ -254,9 +262,10 @@ SEEN_WITHIN = 0.05
 
 @dataclass
 class InputShot:
-    """One input shot the run was given.
+    """One frame the run was given as an input: an input shot, or under
+    ``dense`` a keyframe of its venue's capture.
 
-    ``camera_to_world`` poses the shot's image; ``depth_to_world`` poses the
+    ``camera_to_world`` poses the frame's image; ``depth_to_world`` poses the
     frame its LiDAR came from, which may differ slightly. ``k`` is the 3x3
     intrinsics in pixels of the image of size ``size`` (width, height).
     ``lidar`` is the depth map in metres and ``confidence`` its per-pixel
@@ -363,7 +372,7 @@ def seen_mask(
     camera_to_world: np.ndarray,
     inputs: list[InputShot],
 ) -> np.ndarray:
-    """Where a view's valid pixels are seen by at least one input shot.
+    """Where a view's valid pixels are seen by at least one frame the run was given.
 
     ``reference`` is the view's measured depth on its grid and ``k_grid`` its
     intrinsics already scaled to the grid (see :func:`scale_k`); the result
@@ -534,10 +543,17 @@ VENUE_COLUMNS = (
     "capped_seen_cm",
     "coverage_seen",
     "covered_median_seen_cm",
+    "capped_unseen_cm",
+    "coverage_unseen",
+    "covered_median_unseen_cm",
 )
 
 # The seen variant's columns, scored only where the view's seen pixels reach MIN_VALID (`seen_scored`).
 SEEN_COLUMNS = ("capped_seen_cm", "coverage_seen", "covered_median_seen_cm")
+
+# The unseen variant's columns, scored only where the view has at least MIN_VALID unseen pixels and an input
+# was given (`unseen_scored`).
+UNSEEN_COLUMNS = ("capped_unseen_cm", "coverage_unseen", "covered_median_unseen_cm")
 
 # The number of bootstrap resamples. Ten thousand is enough that the percentiles
 # stop moving with the seed at the precision this reports (a tenth of a centimetre)
@@ -568,11 +584,15 @@ def venue_scores(rows: list[dict], reference: str, value: str) -> dict[str, floa
         # The venue is recorded whether or not its view is scored, so a venue
         # whose every view is unscored comes back as None rather than not at all.
         values = per_venue.setdefault(row["venue"], [])
-        # The seen variant has its own "scored": a view whose whole view is scored can have too few seen pixels
-        # (specs/score.md, Per view), and its venue score is then "over the views where it is scored" (Per venue).
+        # Each variant has its own "scored": a view whose whole view is scored can have too few seen or too few
+        # unseen pixels (specs/score.md, Per view), and its venue score is then "over the views where it is
+        # scored" (Per venue).
         # A scored view where the scene drew nothing has no covered median (specs/score.md, Per view: "null where
         # there are none"); the venue's median is "the median's mean over views" that have one.
-        if (row["seen_scored"] if value in SEEN_COLUMNS else row["scored"]) and row[value] is not None:
+        gate = ("seen_scored" if value in SEEN_COLUMNS
+                else "unseen_scored" if value in UNSEEN_COLUMNS
+                else "scored")
+        if row[gate] and row[value] is not None:
             values.append(float(row[value]))
 
     if rows and not seen_reference:
@@ -781,6 +801,7 @@ def score_run(run_dir: Path, work: Path, scene: str = "boxes.usda") -> list[dict
     match the scene on disk, and a stale depth is worse than a slow Blender
     start.
     """
+    from aomma.data import keyframes
     from aomma.data.capture import _manifest
     from aomma.data.views import run_scan, run_to_scan
     from aomma.render.blender import render_depth_views
@@ -795,20 +816,29 @@ def score_run(run_dir: Path, work: Path, scene: str = "boxes.usda") -> list[dict
     # pose (grid_camera does the composition itself).
     scan_to_run = np.linalg.inv(run_to_scan(run_dir, shot))
 
-    # The run was given one input shot, and the seen variant is over its pixels:
-    # the shot's LiDAR, sampled at image points in scan space, like every other
-    # pose and intrinsics here (the seen arithmetic never touches the run frame).
-    lidar, confidence = scan.depth(shot)
-    inputs = [
-        InputShot(
-            camera_to_world=shot.camera_to_world,
-            depth_to_world=shot.depth_to_world,
-            k=shot.k,
-            size=shot.size,
-            lidar=lidar,
-            confidence=confidence,
+    # What the run was given, and so what the seen variant counts (specs/score.md,
+    # "What it measures"): its one input shot under the single-shot conditions;
+    # under dense, one run per venue given its venue's input shots and the capture's
+    # keyframes. Each frame's LiDAR is sampled at image points in scan space, like
+    # every other pose and intrinsics here (the seen arithmetic never touches the
+    # run frame).
+    if manifest.get("condition") == "dense":
+        given = [s for s in scan.shots if s.role == "input"] + keyframes.given(scan)
+    else:
+        given = [shot]
+    inputs = []
+    for frame in given:
+        lidar, confidence = scan.depth(frame)
+        inputs.append(
+            InputShot(
+                camera_to_world=frame.camera_to_world,
+                depth_to_world=frame.depth_to_world,
+                k=frame.k,
+                size=frame.size,
+                lidar=lidar,
+                confidence=confidence,
+            )
         )
-    ]
 
     # One job per (view, reference), in plan order. Each job is
     # (view, reference name, reference array or None, valid array or None,
@@ -860,6 +890,10 @@ def score_run(run_dir: Path, work: Path, scene: str = "boxes.usda") -> list[dict
                 capped_seen_cm=None,
                 coverage_seen=None,
                 covered_median_seen_cm=None,
+                unseen_scored=False,
+                capped_unseen_cm=None,
+                coverage_unseen=None,
+                covered_median_unseen_cm=None,
             )
         else:
             note = None
@@ -876,7 +910,8 @@ def score_run(run_dir: Path, work: Path, scene: str = "boxes.usda") -> list[dict
                 "run": run_dir.name,
                 "capture": scan.name,
                 "venue": venue,
-                "input": shot.name,
+                # A dense run was given its venue's frames, not one shot: no input names its row.
+                "input": shot.name if shot is not None else None,
                 "source": source,
                 "condition": manifest.get("condition"),
                 "view": view.name,

@@ -60,11 +60,11 @@ within that. Here are a few of the key decisions I have made.
   overfitting, and the protocol chapter 2's loop runs under (block sizes, intervals, the half-the-gain stop rule, the
   audit's sampling, the held-out set's size). The plan was to set the smallest gain worth accepting by eye; I can't
   judge depth reliably below about 5 cm on one twin, and that limit is per twin, not on a mean over rooms. So the
-  floor is the smallest gain the held-out rooms can confirm (1.36 cm), and the audit checks on real changes whether
-  what the score accepts is visible.
+  floor is the smallest gain the held-out rooms can confirm (1.3 cm), and the audit checks on real changes whether
+  what the score accepts is visible. The audit did its job in block 2: it reopened both accepted changes.
 - **The calls that changed the project.** Holding rooms out before I needed them; "build only what is measured" (no
   scale from standard heights, no floor placed out of view); dropping RoomPlan; the pivot itself; scoring on the
-  pixels an input actually saw.
+  pixels an input actually saw; after block 2, the twin's form as a checked rule and objects ahead of depth.
 - **Seeing what the loop is blind to.** The loop accepts a change only for a mean gain it can confirm, so some
   things it misses by design, and finding them is mine. The first I raised: a change that makes the score less noisy
   without raising it can never pass. Asking the model each decisive question three times and taking the majority
@@ -87,14 +87,17 @@ within that. Here are a few of the key decisions I have made.
 
 ## Status
 
-The loop is built end to end, from a change's registration to its merge and audit, with its floors and noise set
-from 35 held-out rooms. A dry run of the whole chain with a change that does nothing passed through it and gave two
-rules on the vision model's flipped answers. Block 1, the first real changes, started on 8 December; its first
-proposer, a local Qwen model, found no change worth registering. What is built and what comes next, kept current with each publish:
+The pipeline is built end to end on the whole walk: fused depth, a shell from geometry, things found once in 3D,
+named once by the vision model, one box each. The loop is built too, with its floors and noise set from 35 held-out
+rooms. Its second block showed that a depth score can be won by giving up the twin's form, so the form is now a
+checked rule, and objects, measured against Apple's CA-1M boxes, are to lead what a change is accepted on, once that
+measure agrees with my eye on blind pairs. Before the loop runs again, its large known faults are being fixed by hand:
+SAM's masks and a grow rule raised object recall on the train rooms from 14.4% to 22.1%; duplicate boxes are next.
+What is built and what comes next, kept current with each publish:
 [where it stands](https://addisonbath.github.io/AommA/writeups/chapter2.html#where-it-stands).
 
-No chapter-2 scores are published until the test rooms on my own phone are scored. Chapter 2's rules are
-[`specs/loop-protocol.md`](specs/loop-protocol.md), their numbers and reasons
+Train and dev numbers are published; none from the held-out or test rooms until the test rooms on my own phone are
+scored. Chapter 2's rules are [`specs/loop-protocol.md`](specs/loop-protocol.md), their numbers and reasons
 [`config/protocol.json`](config/protocol.json), and the score [`specs/score.md`](specs/score.md).
 
 ## How a change is judged
@@ -314,6 +317,34 @@ improved by a loop that keeps only changes that pass on measured data. Files und
   send it their model work; **one asker at a time** on its VLM, since a second request in flight changes answers.
 - **VLM**: the vision-language model that reads the photo (lists objects, names walls, answers checks).
 - **Gate** (chapter 1): one stage's pass/fail check (pose, shell, items, layout, models) against a reference.
+
+## Third-party models and data
+
+AommA is a personal, non-commercial research project. It redistributes no model weights and no dataset files: the
+code downloads each from its publisher, and each stays under its own terms, which bind whoever runs the code.
+Several allow non-commercial use only.
+
+| What | Used for | Licence |
+| --- | --- | --- |
+| [Qwen 4 35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B) | the vision-language model | Apache 2.0 |
+| [SAM 3 and 3.1](https://github.com/facebookresearch/sam3) | masks of the things in a photo or frame | SAM License |
+| [Mask2Former](https://github.com/facebookresearch/Mask2Former) (Swin-L, ADE20K panoptic) | labelled segments | MIT |
+| [MoGe-2](https://github.com/microsoft/MoGe) | depth from one photo (the photo path) | CC BY-NC-SA 4.0, non-commercial |
+| [FLUX.1 Fill [dev]](https://huggingface.co/black-forest-labs/FLUX.1-Fill-dev) | filling hidden parts of a crop (chapter 1) | FLUX.1 [dev] Non-Commercial License |
+| [FLUX.2 [klein] 4B](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B) | isolating an object, textures (chapter 1) | Apache 2.0 |
+| [Qwen-Image 2.1](https://github.com/QwenLM/Qwen-Image-2.1) | image editing (chapter 1) | Qwen Research License, research use only |
+| [Pixal3D](https://github.com/TencentARC/Pixal3D) | image to 3D model (chapter 1) | MIT; its DINOv3 encoder under Meta's DINOv3 License |
+| [TRELLIS.2](https://huggingface.co/microsoft/TRELLIS.2-4B) | image to 3D model, compared (chapter 1) | MIT |
+| [Hunyuan3D 2.1](https://huggingface.co/tencent/Hunyuan3D-2.1) | image to 3D model, compared (chapter 1) | Tencent Hunyuan Community License; not licensed in the EU, the UK or South Korea |
+| [ARKitScenes](https://github.com/apple/ARKitScenes) | rooms to develop and test on, with laser scans | ARKitScenes licence, personal non-commercial use |
+| [CA-1M](https://github.com/apple/ml-cubifyanything) | the object measure's boxes | CC BY-NC-ND 4.0, non-commercial, no derivatives |
+
+This repository's own code is all rights reserved: published to be read, not licensed for reuse. The exception is
+the four scripts that run inside Blender (`src/aomma/render/*_script.py`), which use its Python API and so are
+GPL-3.0-or-later ([`LICENSES/`](LICENSES/GPL-3.0-or-later.txt)), as Blender asks of such scripts; the rest of the code only starts Blender as a separate program.
+
+This project uses the SAM Materials (SAM 3 and 3.1), as the SAM License asks published research to acknowledge. No file
+derived from CA-1M is published here; scores measured against its boxes are reported in the write-ups.
 
 ## About this repository
 

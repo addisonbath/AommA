@@ -434,6 +434,57 @@ def contents(recording: Recording) -> Contents:
     )
 
 
+# A given frame's pose passes the audit when its sure LiDAR and Apple's laser depth at the same pose agree within this
+# (median over the frame): the score's own limit for a point to be seen (`endtoend.SEEN_WITHIN_M`), so a frame that
+# passes would see the laser's surface where it is. Dev's given frames measured 1.2-3.3 cm (median per video), the
+# worst frame 4.4 cm.
+POSE_AUDIT_LIMIT_M = 0.05
+# Fewer laser cells than this compared and the frame cannot be judged; the video then fails.
+POSE_AUDIT_MIN_CELLS = 200
+
+
+def audit_poses(recording: Recording, frames: list[View]) -> dict:
+    """Whether the poses of the frames a run is given can be taken as final: each frame's sure LiDAR against Apple's
+    laser depth projected at that frame's pose, on the score's laser grid. A drifted pose puts the laser's surface
+    where the LiDAR did not see it.
+
+    Apple kept a high-resolution frame only where laser and LiDAR agreed, so this rules out a badly posed frame but
+    not drift along the walk between frames; that shows in the fused shell's check against the laser."""
+    from aomma.scoring.endtoend import laser_grid
+
+    worst, unjudged = 0.0, 0
+    for frame in frames:
+        laser = recording.laser_depth(frame)
+        if laser is None:
+            unjudged += 1
+            continue
+        grid, valid = laser_grid(laser)
+        rows, cols = grid.shape
+        v, u = np.nonzero(valid)
+        pixels = np.c_[(u + 0.5) * frame.size[0] / cols, (v + 0.5) * frame.size[1] / rows]
+        off = recording.depth_at(frame, pixels, sure=True) - grid[v, u]
+        off = off[np.isfinite(off)]
+        if len(off) < POSE_AUDIT_MIN_CELLS:
+            unjudged += 1
+            continue
+        worst = max(worst, float(np.median(np.abs(off))))
+    return {"passed": unjudged == 0 and worst <= POSE_AUDIT_LIMIT_M, "frames": len(frames), "unjudged": unjudged,
+            "worst_frame_cm": round(worst * 100, 2), "limit_cm": POSE_AUDIT_LIMIT_M * 100}
+
+
+def write_audit(recording: Recording, frames: list[View], path: Path | None = None) -> dict:
+    """Audit the recording's given frames (`audit_poses`) and write the verdict to `POSE_AUDIT`, replacing any older
+    one for the video: the verdict follows the frames, which are frozen."""
+    from datetime import date
+
+    path = path or POSE_AUDIT
+    record = json.loads(path.read_text()) if path.exists() else {}
+    verdict = audit_poses(recording, frames) | {"made": str(date.today())}
+    record[recording.video_id] = verdict
+    path.write_text(json.dumps(record, indent=1, sort_keys=True) + "\n")
+    return verdict
+
+
 # A LiDAR frame with no kept `wide` frame within this is from a moment the high-resolution set filtered out. Half a
 # second is about one step of a slow walk: closer than that, the kept frame sees nearly the same view.
 FILTERED_GAP_S = 0.5
@@ -549,9 +600,11 @@ def choose_roles(recording: Recording, rule: RoleRule) -> dict[str, str]:
 DOWNLOADS = DATA / "data"
 # What a scored video needs: LiDAR and its confidence, the `wide` frames with their intrinsics and laser depth, the
 # pose track, the mesh, and the LiDAR frames' own intrinsics (a few hundred kB) so filtered moments can be reference
-# views. The 256x192 `lowres_wide` colour is left out: nothing reads it, and it is a third of a video.
+# views. The 256x192 `lowres_wide` colour is left out: nothing reads it, and it is a third of a video. The 3D
+# annotations (labelled oriented boxes of furniture-sized things, about 10 kB) are object-level truth for judging the
+# VLM's answers; like the laser, truth only, never given to a run.
 VIDEO_ASSETS = ("lowres_depth.zip", "confidence.zip", "wide.zip", "wide_intrinsics.zip", "highres_depth.zip",
-                "lowres_wide.traj", "{video}_3dod_mesh.ply", "lowres_wide_intrinsics.zip")
+                "lowres_wide.traj", "{video}_3dod_mesh.ply", "lowres_wide_intrinsics.zip", "{video}_3dod_annotation.json")
 
 
 def video_folder(venue: Venue, video: str, root: Path = DOWNLOADS) -> Path:
@@ -874,6 +927,20 @@ def import_recording(recording: Recording, runs: Path = Path("runs"), condition:
                     dataset="arkitscenes", **({"seed_offset": seed_offset} if seed_offset else {}))
         made.append(run_dir)
     return made
+
+
+def import_venue(recording: Recording, runs: Path = Path("runs"), condition: str = "dense") -> Path:
+    """One run for the whole recording under a per-venue condition (`capture.PER_VENUE`): `run.json` names the
+    recording and the condition, no shot and no photo; the run gets its frames only through `capture.inputs`.
+    Refused until the recording's keyframes are drawn and its poses pass the audit, which `inputs` would refuse
+    later anyway."""
+    from aomma.data.capture import PER_VENUE, start_venue_run
+    from aomma.data.keyframes import given
+
+    if condition not in PER_VENUE:
+        raise SystemExit(f"{condition!r} is a run per input shot: import_recording")
+    given(recording)
+    return start_venue_run(recording, runs, condition, f"arkitscenes-{recording.video_id}", "arkitscenes")
 
 
 DERIVED = DOWNLOADS / "derived"

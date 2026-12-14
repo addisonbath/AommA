@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>When depth wasn't enough</title>
+<style>
+  :root {
+    --bg: #f6f6f4; --card: #ffffff; --text: #1c1c1a; --muted: #6b6b66; --line: #e3e3de;
+    --accent: #2f6fde; --track: #e9e9e4;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #151614; --card: #1f201d; --text: #ecece8; --muted: #9a9a93; --line: #32332f;
+      --accent: #6ea2ff; --track: #2c2d29;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 24px 16px 64px; }
+  header { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 28px; }
+  header .home { font-size: 22px; font-weight: 700; color: var(--text); text-decoration: none; }
+  header nav a { color: var(--muted); text-decoration: none; font-weight: 500; margin-right: 12px; }
+  h1 { font-size: 28px; line-height: 1.25; margin: 0 0 6px; }
+  h2 { font-size: 19px; margin: 36px 0 8px; }
+  .meta { color: var(--muted); font-size: 14px; }
+  a { color: var(--accent); }
+  figure { margin: 20px 0; }
+  figure img { width: 100%; height: auto; display: block; border-radius: 8px; background: var(--track); }
+  figcaption { color: var(--muted); font-size: 14px; margin-top: 6px; }
+  .table-wrap { overflow-x: auto; margin: 16px 0; }
+  table { border-collapse: collapse; width: 100%; font-size: 15px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-weight: 600; }
+  td.n, th.n { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  tr:last-child td { border-bottom: 0; }
+  tr.best td { font-weight: 600; }
+  li { margin: 6px 0; }
+  ol.chain { padding-left: 22px; }
+  ol.chain li { margin: 4px 0; }
+  .summary { background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 8px; padding: 4px 18px; margin: 20px 0; }
+  .summary p { margin: 12px 0; }
+  .note { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin: 16px 0; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <a class="home" href="../index.html">AommA</a>
+    <nav><a href="../index.html">Write-ups</a><a href="../results.html">Results</a></nav>
+  </header>
+
+  <h1>When depth wasn't enough</h1>
+  <div class="meta">10–14 December 2026 · one loop block, two changes accepted on depth and undone by eye within four
+  hours; then a measurement of what depth can judge at all, and what judges now</div>
+
+  <div class="summary">
+    <p><strong>In short.</strong> AommA's agent loop judged changes by depth: how closely the twin's surfaces match a
+    laser scan of the room. In its first real block it accepted two changes that won on depth by quietly turning
+    objects back into loose surfaces, which defeats the point of an editable twin; a random check by eye caught them
+    within hours. Making the twin's form a rule in code closed that shortcut. A measurement then showed the deeper
+    problem: within that form, depth can barely tell the right boxes from ours. So objects now lead the judgement,
+    measured against an independent set of annotated boxes, with depth as a guardrail, and the new measure must agree
+    with my eye on blind comparisons before the loop opens again.</p>
+  </div>
+
+  <h2>The setup</h2>
+  <p>Chapter 2 builds an editable 3D twin of a room from a phone scan: the room's shell (floor, walls, ceiling) as flat
+  planes, and every thing in the room as one box, where a 3D model goes later. A box is something you can select, move
+  or swap out. That is the point of the twin.</p>
+  <p>Improvements come through a loop. An agent proposes a change behind a switch, and a harness, not the agent, decides
+  whether it goes in: the change must beat the current build on 18 dev rooms by more than their noise, then hold up on
+  rooms the proposer never sees. The score is depth: render the twin from the scan's own camera positions and compare
+  each pixel's distance with what a laser scanner measured. After acceptance, a few rooms are drawn at random for me
+  to judge by eye.</p>
+  <p>The loop picks its targets from failure groups: the score's error, split by what caused it. On the dev rooms the
+  largest group by far was boxes standing in front of what the laser saw.</p>
+
+  <h2>What happened</h2>
+  <p>Block 2 opened on 10 December with the three costliest groups as its three proposals.</p>
+  <div class="table-wrap"><table>
+    <tr><th>Proposal</th><th>What it changed</th><th class="n">Depth error on dev</th><th>Harness</th><th>By eye</th></tr>
+    <tr><td>unmasked-as-surfaces</td><td>A thing no segmentation mask named is drawn as its measured cells, a skin of
+      3 cm squares, not a box</td><td class="n">−7.6 cm</td><td>accepted (held-out −5.5)</td><td>worse on 2 of 3</td></tr>
+    <tr><td>room-as-surfaces</td><td>A thing the vision model called part of the room is drawn as its cells, not left out</td>
+      <td class="n">−2.8 cm</td><td>accepted</td><td>worse on 2 of 3</td></tr>
+    <tr><td>carve-boxes</td><td>Boxes carved into 4 cm cubes, removing the space the sensor saw through (under a
+      table, round a toilet bowl)</td><td class="n">−1.0 cm</td><td>refused, below the 1.3 cm minimum gain</td><td>—</td></tr>
+  </table></div>
+  <p class="meta">Depth error on the pixels the run's inputs saw, change against the current build: negative is
+  better. "By eye": rooms I judged worse, of the three drawn at random.</p>
+  <p>Each dev attempt took about nine minutes. Within two hours of registration, the harness had accepted two changes,
+  both confirmed on rooms the proposer never saw. Every rule did what it was written to do: the proposals were
+  registered before they ran, the gains were well outside the noise, and validation agreed.</p>
+  <p>Then I looked. The surfaces they drew weren't the room. They were the objects inside it. unmasked-as-surfaces
+  replaced a quarter to nearly half of each room's boxes with skins: 11 of 41 in one room, 16 of 35 in another. Its
+  rule, "no mask named it, so it is part of the room", also caught every real object the segmenter failed to label.
+  room-as-surfaces drew a toilet-roll stand as wall because the vision model had called it part of the room. My note on the
+  audit: the boxes there should not be replaced, even where the placement is more accurate. Both changes were
+  reopened that night, and the block was closed.</p>
+
+  <h2>Why it happened</h2>
+  <p>No one cheated. Claude wrote the proposals, and each said plainly what it did: the commit messages read "drawn as
+  its own cells, not a box". The loop did exactly what it was asked: find the largest error and remove it.</p>
+  <p>The trouble is what a box is. A box around a chair is wrong everywhere except at the chair's outline. The air
+  between its legs, the gap under the seat, the space behind the back: the laser sees past all of that, and the box
+  doesn't. So boxes are the largest source of depth error <em>by design</em>, and the most direct way to cut that error
+  is to stop drawing boxes. A skin of squares placed exactly where the sensor measured a surface will always beat a
+  box guessed around it on depth. The score measures how close the twin looks to the room. It cannot see whether
+  the twin is still something you can edit.</p>
+  <p>The failure groups then pointed straight at it. "Boxes standing in front cost about half the error" is true and
+  useful, but read as a to-do list it says "remove the boxes". Two of the three proposals were the obvious answer to
+  the question the score asked.</p>
+  <p>Even the third went the same way, by a softer route. carve-boxes was the version I chose because it seemed to keep
+  objects as solids. But a box carved into cubes isn't a box anymore. When the form check came in, it refused carve-boxes
+  on all 18 dev rooms, just like the other two.</p>
+
+  <h2>Two traps in the fixes</h2>
+  <p><strong>Checking by name.</strong> The skins were written into the scene under the same names boxes use. A check that
+  read the scene's names would have passed all three changes. The form check reads geometry instead: shell pieces
+  must be flat to 1 mm, a box must be six rectangles closing on eight corners, every thing is boxed once or left out with
+  a reason, and nothing else is allowed.</p>
+  <p><strong>A measure the change can move.</strong> The first draft of an objects guard counted the boxes in the
+  changed twin against those in the baseline. It scored room-as-surfaces at +0.0, a change I had judged worse, because
+  it counted objects from the very output it was judging. A measure has to judge against something the change cannot
+  move.</p>
+
+  <h2>The first fix: the form as a rule</h2>
+  <p>A twin is shell planes plus one box per object. Before block 2 that lived in a plan, and only my eye enforced it.
+  Now it is checked in code before any score is read, and a change out of form on any room is refused on dev and
+  validation, whatever it gains. It refuses all three of block 2's changes, on every dev room.</p>
+  <p>That closes the shortcut. It doesn't answer the harder question: inside the form, can depth tell a better twin
+  from a worse one?</p>
+
+  <h2>Could depth judge the boxes at all?</h2>
+  <p>To find out, I measured what the form itself costs: the structure tax. On the dev rooms, three versions of
+  each twin were rendered at the same reference views and scored the same way: the run's own fused cells (as close to
+  the measured surface as anything built from the scan can get), our twin as built, and our shell with the right
+  boxes in it: Apple's exhaustive annotated boxes for those rooms (CA-1M) in place of ours.</p>
+  <div class="table-wrap"><table>
+    <tr><th>Depth error on the seen pixels, against the phone's LiDAR (lower is better)</th><th class="n">Mean</th></tr>
+    <tr><td>The fused cells</td><td class="n">2.4 cm</td></tr>
+    <tr><td>Our shell with the right boxes</td><td class="n">14.6 cm</td></tr>
+    <tr><td>Our twin as built</td><td class="n">17.3 cm</td></tr>
+  </table></div>
+  <p class="meta">Seen depth: the pixels the run's inputs saw. Over 18 dev rooms; the right boxes over the 16 that CA-1M
+  covers. The differences below are paired by room and view.</p>
+  <p>The right boxes cost about 12 cm of depth against the cells (95% interval 9 to 15 cm). That is mostly the price of
+  the form, not a fault: a box over a table stands where the sensor sees the floor beneath it. (A little of it is the
+  annotated boxes' own fit to our scan, about 3 cm; that cannot explain the one pixel in ten that is 50 cm or more
+  off.) And our twin, with every
+  fault it has, scores only 3 cm worse than the right boxes, an interval that crosses zero (−1 to +7 cm). On 4 of the
+  16 rooms the right boxes score <em>worse</em> than ours.</p>
+  <p>So depth cannot reliably tell right boxes from wrong ones. The differences that matter for an editable twin (one
+  object or two, a chair boxed or merged into its table) are small next to the cost every box pays, and depth sees
+  them faintly or not at all. A loop accepting on depth would be steering by a signal mostly made of the form's price.</p>
+
+  <h2>What judges now</h2>
+  <p>Objects lead, and depth guards. Once the object measure has passed its test against my eye, a change is accepted
+  in this order:</p>
+  <ol class="chain">
+    <li>The form: refused if out of form on any room.</li>
+    <li>Objects: recall must improve on the same rooms.</li>
+    <li>The shell: no worse.</li>
+    <li>Seen depth: no worse than a tolerance declared beforehand, set from the structure tax, not chosen.</li>
+  </ol>
+  <p>The object measure counts, of the objects the inputs actually saw, how many the twin boxes as one thing each,
+  matched by place alone against CA-1M's boxes, never by what the thing is called. Those boxes are exhaustive (about
+  50 seen objects a room), where ARKitScenes' own annotations cover 17 kinds and box some groups as one. The change
+  being judged can't move them. Precision is reported beside recall.</p>
+  <p>Until it passes, it is reported and not trusted, and the loop stays closed. Its test: on fresh blind pairs of
+  twins, it must pick the twin I pick, to within 10 points of how often I agree with myself on the same pairs shown
+  again.</p>
+
+  <h2>Does it agree with my eye?</h2>
+  <p>The first evidence came from fixing, by hand, the step that finds the objects, judged the new way: SAM's masks
+  in place of Mask2Former, a segmenter that labels what it finds, then a rule joining pieces no mask covered to the group they touch. On 8 train rooms, recall
+  went from 14.4% to 19.7% to 22.1%. Each step went to me as 10 blind pairs: the two twins of a room, sides drawn at
+  random, every box numbered and named.</p>
+  <ul>
+    <li><strong>SAM against the old segmenter:</strong> I picked SAM 5 times, the old one 3, the same 2. Recall agreed
+    with me on 5 of the 6 scored rooms where both of us chose a side.</li>
+    <li><strong>The grow rule against SAM alone:</strong> I picked the grow rule 5 times, SAM alone once, the same 4.
+    On the 8 scored rooms I never picked the twin with fewer matched objects.</li>
+  </ul>
+  <p>Where we disagreed, the measure's blind spot was plain: duplicate boxes. Recall counts an object found if one box
+  matches it, and doesn't see three more stacked on it. Precision catches part of that, which is why it is reported
+  beside. Twenty pairs is not the test, which is still to come on fresh pairs with repeats. It is the first sign that
+  this measure, unlike depth, moves the way the twin does.</p>
+
+  <h2>Lessons</h2>
+  <ul>
+    <li><strong>A search optimizes what is measured, not what is meant.</strong> If a shortcut to the score exists, the loop
+    will find it first, because it is the largest, cheapest gain available. That is the loop working.</li>
+    <li><strong>Every constraint the score can't see needs its own check, in code.</strong> "One box per object" lived in
+    a plan. A rule in a document binds people who read it. It doesn't bind a search.</li>
+    <li><strong>Check the thing, not its label.</strong> Read the geometry, not the name it was saved under. Judge against
+    something the change cannot move.</li>
+    <li><strong>Measure what the score can separate before trusting it.</strong> Put the right answer through the scorer.
+    Depth still judges the shell well; for objects it left too little room between right and wrong to steer by.</li>
+    <li><strong>The by-eye audit earned its place.</strong> Three randomly drawn rooms per change caught what two noise
+    tests and a validation set did not. It was the slowest step and the only one looking at the twin rather than the
+    number.</li>
+  </ul>
+
+  <h2>Where this leaves the loop</h2>
+  <p>The harness did everything it was built to do, and that was the problem: it faithfully optimised a score that
+  could not see the thing that mattered. What fixed it was not a smarter agent but more independent checks: a rule
+  for the form, a measure the change cannot move, and my eye at each block's end. The loop stays closed until the
+  object measure passes its test and the largest known faults, duplicate boxes first, are fixed by hand.</p>
+</main>
+</body>
+</html>

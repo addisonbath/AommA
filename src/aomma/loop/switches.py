@@ -25,6 +25,10 @@ _SHELL = ("shell", "large", "staged", "run")
 _LABELS = ("labels", "relook", "staged", "run")
 # Every command that asks the VLM for boxes.
 _BOXES = ("perceive", "shell", "large", "small", "relook", "staged", "run")
+# The per-venue twin's own step.
+_TWIN = ("venue-twin",)
+# Every per-venue command that may build the instances (each builds the steps before it that are missing).
+_INSTANCES = ("venue-instances", "venue-meaning", "venue-shape", "venue-twin")
 
 
 @dataclass(frozen=True)
@@ -71,6 +75,9 @@ SWITCHES = {s.name: s for s in [
     Switch("aomma.stages.labels", "WALL_GROW_NEAR", _LABELS, formerly=("labels.WALL_GROW_NEAR",)),
     Switch("aomma.stages.inventory", "BOXES_CHECKED", _BOXES),
     Switch("aomma.backends.vlm", "FIRM_BOX_WORDING", _BOXES),
+    Switch("aomma.stages.twin", "ROOM_ONLY_IF_FLAT", _TWIN),
+    Switch("aomma.stages.instances", "SAM_MASKS", _INSTANCES),
+    Switch("aomma.stages.instances", "GROW_GROUPS", _INSTANCES),
 ]}
 
 # The names a round's arm is given by (`lab/with.py <names> ...`, `aomma switches-check --expect <names>`).
@@ -92,6 +99,11 @@ CHANGES = {
     "firm_box_wording": {"backends.vlm.FIRM_BOX_WORDING": True},
     "walls_upright": {"stages.wallconfirm.WALLS_UPRIGHT": True},
     "photo_gravity": {"pipeline.shell.PHOTO_GRAVITY": True},
+    "room_only_if_flat": {"stages.twin.ROOM_ONLY_IF_FLAT": True},
+    "sam_masks": {"stages.instances.SAM_MASKS": True},
+    "grow_groups": {"stages.instances.GROW_GROUPS": True},
+    "no_sam_masks": {"stages.instances.SAM_MASKS": False},
+    "no_grow_groups": {"stages.instances.GROW_GROUPS": False},
     # lab/without.py's flags (its other names patch functions and are only recorded, in `applied`).
     "one_surface": {"stages.room.ONE_SURFACE_NOT_THROUGH": False},
     "whole_built_ins": {"stages.shell.WHOLE_BUILT_INS": False},

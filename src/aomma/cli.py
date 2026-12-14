@@ -30,6 +30,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main() -> None:
     """Run the command named on the command line."""
     args = build_parser().parse_args()
+    _refuse_ad_hoc(args)
     detaching = getattr(args, "detach", False) or (args.command in _DETACHED_BY_DEFAULT and not args.foreground)
 
     # Record the code before the command changes the run: a run is often carried on with later code, and its
@@ -45,6 +46,21 @@ def main() -> None:
     else:
         # Each command's handler is set beside its arguments (`p.set_defaults(run=...)` in `aomma.commands`).
         args.run(args)
+
+
+def _refuse_ad_hoc(args: argparse.Namespace) -> None:
+    """On a machine that runs only rounds, stop a command typed there by hand (`rounds.ad_hoc_refusal`)."""
+    import os
+
+    from aomma.config import load_config
+    from aomma.ops import rounds
+
+    if not load_config().rounds_only:
+        return
+    target = getattr(args, "target", None)
+    refusal = rounds.ad_hoc_refusal(args.command, target if isinstance(target, Path) else None, dict(os.environ))
+    if refusal:
+        raise SystemExit(refusal)
 
 
 def _detach(args: argparse.Namespace) -> None:

@@ -14,6 +14,11 @@ change at work and stays, flips after it included. Inputs without recorded asks 
 they flipped. The full comparison is kept beside the flip-free one and recorded with it, so the rule can be judged
 and undone from the records.
 
+Under `dense` nothing is left out (the user, 10 December): an input is a whole venue there, and a flip in one of its
+35 or so questions must not throw it out. An attempt's build reuses the baseline's reply to every question asked the
+same way instead (`vlm.replay`), so a flip cannot enter the comparison; `LEAVE_OUT` names the conditions this module
+still leaves inputs out of.
+
 It reads the two arms' score folders (`views.jsonl`, which names each row's run) and the runs' recorded asks
 (`vlm.asks`). Dev only: val is held out, and nothing per venue of it is printed.
 """
@@ -28,6 +33,11 @@ from pathlib import Path
 
 from aomma.scoring import endtoend
 from aomma.vlm.asks import RecordedAsk, read_asks
+
+
+# The conditions whose flipped inputs are left out of dev's verdict: block 1's one-photo conditions, three inputs a
+# venue. Under dense an input is a venue, and replay keeps flips out instead.
+LEAVE_OUT = frozenset({"depth", "photo"})
 
 # Below this an input's mean score is the same in both arms: the renders and the scorer repeat to well under it, so
 # a smaller difference is float noise, not a different build.
