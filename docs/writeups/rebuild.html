@@ -1,0 +1,332 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rebuilt from the inputs up</title>
+<style>
+  :root {
+    --bg: #f6f6f4; --card: #ffffff; --text: #1c1c1a; --muted: #6b6b66; --line: #e3e3de;
+    --accent: #2f6fde; --track: #e9e9e4;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #151614; --card: #1f201d; --text: #ecece8; --muted: #9a9a93; --line: #32332f;
+      --accent: #6ea2ff; --track: #2c2d29;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 24px 16px 64px; }
+  header { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 28px; }
+  header .home { font-size: 22px; font-weight: 700; color: var(--text); text-decoration: none; }
+  header nav a { color: var(--muted); text-decoration: none; font-weight: 500; margin-right: 12px; }
+  h1 { font-size: 28px; line-height: 1.25; margin: 0 0 6px; }
+  h2 { font-size: 19px; margin: 36px 0 8px; }
+  .meta { color: var(--muted); font-size: 14px; }
+  a { color: var(--accent); }
+  figure { margin: 20px 0; }
+  figure img { width: 100%; height: auto; display: block; border-radius: 8px; background: var(--track); }
+  figcaption { color: var(--muted); font-size: 14px; margin-top: 6px; }
+  .table-wrap { overflow-x: auto; margin: 16px 0; }
+  table { border-collapse: collapse; width: 100%; font-size: 15px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-weight: 600; }
+  td.n, th.n { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  tr:last-child td { border-bottom: 0; }
+  tr.best td { font-weight: 600; }
+  li { margin: 6px 0; }
+  ol.chain { padding-left: 22px; }
+  ol.chain li { margin: 4px 0; }
+  .summary { background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 8px; padding: 4px 18px; margin: 20px 0; }
+  .summary p { margin: 12px 0; }
+  .note { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin: 16px 0; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <a class="home" href="../index.html">AommA</a>
+    <nav><a href="../index.html">Write-ups</a><a href="../results.html">Results</a></nav>
+  </header>
+
+  <h1>Rebuilt from the inputs up: truth in place of each stage</h1>
+  <div class="meta">17–21 December 2026 · the hand fixes stopped; how much of each room a run was given; truth put in
+  place of one stage at a time to find where the error is; box fit rebuilt from its simplest version; the masks kept,
+  on a quarter of the frames; and the shell's walls built to their full height</div>
+
+  <div class="summary">
+    <p><strong>In short.</strong> For a week I fixed the twin's faults one at a time, judged by a new object measure.
+    The measure rose. The boxes I could see were right didn't: about one in four, before and after. Two questions had
+    never been asked. How much of the room was each run given? A third of what its walk measured. And did each stage
+    of the pipeline earn its place? None had been shown to. So I froze the pipeline as a control and started over from
+    the inputs. Each stage is now measured three ways: against its own truth, against its simplest version, and by
+    what it costs. Putting the truth in place of one stage at a time showed where the error is: the instances and the
+    boxes, hardly the shell or the names. The first stage rebuilt, box fit, went from four steps to one. The old fit
+    earned nothing over the simplest box. Of its four steps, one earned its place: on perfect instances a small depth
+    gain, and on real ones more objects as well. The masks earned theirs, since without them touching things merge. But a quarter of the frames'
+    masks do as well as all of them, at a quarter of the cost. The shell's walls now stand to their full measured
+    height, which stops strips of wall being boxed as things.</p>
+  </div>
+
+  <h2>Fixes that went nowhere</h2>
+  <p>By 14 December the twin was judged on objects: of the objects a run's frames saw, how many it holds as one box
+  each, matched by place against Apple's exhaustive annotated boxes (CA-1M). SAM's masks and a rule for leftover cells
+  had taken the train rooms from 14.4% to 22.1%, and the faults left were plain: duplicate boxes on one object, two
+  objects in one box, parts of the room boxed as things. I fixed them by hand, one at a time, each judged by rules
+  written before it ran.</p>
+  <p>Most were killed on those rules. Folding a frame's duplicate masks gained nothing. A 3D merge of touching groups
+  cut duplicates but lost 17 objects and 2.7 cm of depth. A rewrite of how masks are matched across views was killed
+  offline, and so was asking SAM for its whole candidate masks. What did move the measure was more frames for matching
+  masks: +21 matched objects on train and on dev.</p>
+  <p>On 17 December I looked at the boxes again. Across those days the train rooms' matched objects had gone from 79
+  to 142. By eye, about one box in four was right before SAM's masks and still was. The measure counted more objects
+  found; the twin I could see had more boxes, not more right ones. And the one change that helped was more frames,
+  not a cleverer stage.</p>
+
+  <h2>Two questions I hadn't asked</h2>
+  <p><strong>How much of the room does a run get?</strong> Each run was given 3 input frames and 20 keyframes from
+  its room's walk, and 6 other frames were held back to judge it. Measured against ARKit's mesh of the whole walk, those
+  23 frames covered a median 33% of it (9% to 66% by room). Every photo frame together would cover 63%. Most of the
+  loss came from the references. They were spread to the room's far corners, and every frame near one was held back
+  with it, so each took with it the only frames that saw its corner: a median 51% of the photo frames.</p>
+  <p><strong>Does each stage earn its place?</strong> The pipeline runs fuse, shell, masks, instances, box fit,
+  meaning and twin. Each had been built, checked by eye and improved on. None had been compared with the plainest way
+  of doing its job, or with its own right answer put in its place. Every fix was being built on stages nobody had
+  measured.</p>
+
+  <h2>The rebuild</h2>
+  <p>So on 18 December I stopped fixing and started over from the inputs. The pipeline as it stood is frozen as the
+  control, and every rebuilt stage is compared with it. The instruments stay as they were: the depth score against
+  the laser, the form check, the object measure. Each stage gets three numbers, defined before it is built:</p>
+  <ul>
+    <li><strong>Accuracy:</strong> its output against its own truth. For the masks, instances and boxes, that is
+    CA-1M's boxes; for the fused depth and the shell, the laser.</li>
+    <li><strong>Value:</strong> the end measures with the stage as built, against two others: its simplest version
+    (what it earns) and its truth in its place (what is left to win).</li>
+    <li><strong>Cost:</strong> wall seconds, GPU server seconds and model calls per room.</li>
+  </ul>
+  <p>A stage is kept when it beats its simplest version by more than a rebuild moves it, at a cost I accept. The
+  simplest versions were chosen before any was run: no masks at all (geometry alone) for the masks, the smallest box on
+  the room's grid for box fit, no names for the meaning stage.</p>
+
+  <h2>New inputs: the whole walk</h2>
+  <p>A run is now given every photo frame of its walk except 6 references, and the references are chosen where the
+  rest of the walk also sees what they see, so holding them back costs the run little. On a proxy of the overlap test,
+  that made 57% of the room buildable instead of 46%, and the run had measured 83% of what each reference shows instead
+  of 55%. The references now test mostly what the run measured, which is what changes are accepted on.</p>
+  <p>Two things were decided on measurement, not taken for granted:</p>
+  <ul>
+    <li><strong>Apple's depth-only frames stay out.</strong> A third of a typical walk has LiDAR depth but no photo,
+    because Apple kept a photo only where its laser and the phone agreed. With those frames a run would cover 94% of
+    its room. Tested frame by frame against the laser, they passed on 7 of 28 rooms; 10 failed on pose and 11 on depth.
+    They exist only because of how Apple filtered its photos, and my own scans have none: my capture app records colour
+    with every frame. Recovering them would raise ARKitScenes' numbers and leave my twins as they are. The dataset
+    should measure what carries over to my input, so its artefacts aren't worth fixing.</li>
+    <li><strong>Three rooms are set aside.</strong> Every photo frame of their walks reaches only 25–29% of the room.
+    A twin built from that says little about the pipeline.</li>
+  </ul>
+  <p>SAM is now asked once per frame, from the frame alone, and its masks are kept with the capture, so a build asks it
+  nothing. Filling that cache took 31.5 hours of GPU server time for the 25 rooms, ten times the 3.1 hours of the builds
+  themselves. That makes masks the costliest stage by far, and a stage that has to earn its cost.</p>
+  <p>The control rebuilt on the walk is the baseline: on the 21 train and dev rooms CA-1M annotates, it holds 30.1% of
+  the objects its frames saw (318 of 1,056), with 1.9 duplicate boxes per object matched, and a mean seen-depth error
+  of 17.9 cm against the laser. (These aren't comparable with the 22.1% above: the inputs are different, and the
+  measure's own corrections came in between.)</p>
+
+  <h2>Truth in place of one stage at a time</h2>
+  <p>Before rebuilding any stage, I wanted to know which held the error. So each stage's truth was put in its place,
+  one at a time, in copies of the control's runs, and everything after it was rebuilt by the control's own code. Each
+  of these is a rung of an <em>oracle ladder</em>; what each gains over the control is that stage's share of the error
+  budget.</p>
+  <div class="table-wrap"><table>
+    <tr><th>Truth in place of</th><th class="n">Matched objects a room</th><th class="n">Duplicates a room</th><th class="n">Seen depth</th></tr>
+    <tr class="best"><td>Box fit (true boxes on the control's instances)</td><td class="n">+10.8</td><td class="n">+2.9</td><td class="n">+0.4 cm</td></tr>
+    <tr class="best"><td>Instances</td><td class="n">+10.0</td><td class="n">−25.7</td><td class="n">−4.1 cm</td></tr>
+    <tr><td>Masks</td><td class="n">+5.5</td><td class="n">−21.3</td><td class="n">−0.5 cm</td></tr>
+    <tr><td>Meaning (true names)</td><td class="n">+0.5</td><td class="n">+5.0</td><td class="n">+0.3 cm</td></tr>
+    <tr><td>Shell (the laser's own)</td><td class="n">+0.0</td><td class="n">+1.7</td><td class="n">+0.9 cm</td></tr>
+    <tr><td>All of them together</td><td class="n">+25.5</td><td class="n">−28.8</td><td class="n">−4.2 cm</td></tr>
+  </table></div>
+  <p class="meta">Each rung against the control, mean over the 21 annotated rooms (the shell's over all 25). Depth: the
+  seen error against the laser, negative is better. The control holds 15.1 matched objects, 28.8 duplicates and 84
+  boxes a room. Intervals and paired tests are in the round's record; only the instances' and all together's depth
+  intervals clear zero.</p>
+  <p>What it says:</p>
+  <ul>
+    <li><strong>Box fit and the instances hold the objects.</strong> Either one made true is worth about ten more
+    matched objects a room.</li>
+    <li><strong>The instances hold all of the depth.</strong> True instances alone gain 4.1 cm, as much as every stage
+    made true at once. They also clear the junk: boxes fall from 84 a room to 37, and duplicates from 29 to 3.</li>
+    <li><strong>The masks help, but the instance stage loses most of what they give.</strong> True masks through
+    today's instance stage are worth +5.5 objects a room and no depth. Between true masks and true instances lie 95
+    matched objects and nearly all of the 4.1 cm.</li>
+    <li><strong>The shell and the names are worth almost nothing.</strong> A truer shell matches more walls and removes
+    false ones, but wins no object and no depth.</li>
+    <li><strong>The form has a limit.</strong> With every stage true, 853 objects match: all but one of the 854 the
+    frames measured enough of to build. Recall goes from 30% to 81%. But seen depth improves only from 17.9 to 13.7 cm.
+    About three quarters of the depth error is out of reach of every stage on the ladder: it lies in what CA-1M doesn't
+    box, objects of under 50 cells, shapes that aren't boxes, and fuse, which has no rung. The ladder can't split
+    those.</li>
+  </ul>
+  <p><strong>The oracle needed checking too.</strong> The first ladder's truth for instances gave each cell to the
+  smallest object box, grown by 5 cm, that held it. Checked against its own truth after the ladder ran, before its
+  report was written, that rule was wrong for small things: true instances under 30 cm held a median 51% of their
+  cells more than 2 cm outside their own box. A small thing on a shelf was being handed the shelf. The fix gives a
+  cell to a box that holds it within 2 cm first, with a line written for it: under 10% outside in every size band. It
+  came in at 2.1–2.6%, and the four rungs that depend on it were run again. Box fit's share hardly moved. The
+  instances' share more than doubled, from +4.3 to +10.0 objects a room. An instrument that puts the truth in place is
+  still code, and it gets checked like any other.</p>
+
+  <h2>Box fit, from its simplest version</h2>
+  <p>Box fit came first, ahead of its place in the pipeline, for two reasons. It held the largest single share of the
+  objects, and it can be judged on true instances, so nothing upstream is wrong while it is worked on. The bench: the
+  laser's shell, the true instances, every instance taken as a thing. Only the boxes differ.</p>
+  <p>On that bench the old fit and the simplest box were level:</p>
+  <div class="table-wrap"><table>
+    <tr><th>Box on each true instance</th><th class="n">Matched</th></tr>
+    <tr><td>The old fit: heading from faces, extent cut, backed onto walls, stood on levels</td><td class="n">64%</td></tr>
+    <tr><td>The simplest version: the smallest box on the room's grid</td><td class="n">65%</td></tr>
+    <tr><td>The old fit, at the true heading</td><td class="n">67%</td></tr>
+    <tr><td>The old fit, with the true bottom and top</td><td class="n">81%</td></tr>
+    <tr><td>The true footprint, with the old fit's bottom and top</td><td class="n">92%</td></tr>
+  </table></div>
+  <p class="meta">853 true instances over the 21 annotated rooms; matched means overlapping the object's annotated box
+  by IoU 0.25 or more.</p>
+  <p>So the loss isn't heading or standing; it is extent. Of the old fit's misses, 74% are objects whose cells span
+  under 70% of the true box along some axis. The frames never measured the whole object. Between them, the old fit's
+  four steps were 2.4 cm better on seen depth but a point worse on objects (318 matched against 324 on dev), and
+  objects lead. I kept the simplest version as the default, and put each of the old steps back on it
+  one at a time, with one new candidate:</p>
+  <div class="table-wrap"><table>
+    <tr><th>Added to the simplest box</th><th class="n">Matched on dev</th><th class="n">Seen depth on dev</th></tr>
+    <tr><td>Heading from the cells' faces</td><td class="n">324 → 322</td><td class="n">−0.07 cm</td></tr>
+    <tr class="best"><td>Cut: extent at the cells' 2nd and 98th percentiles</td><td class="n">324 → 326</td><td class="n">−2.14 cm</td></tr>
+    <tr class="best"><td>Each side moved in by the run's measured scatter (new)</td><td class="n">324 → 326</td><td class="n">−1.25 cm</td></tr>
+    <tr><td>Backed onto a measured wall</td><td class="n">324 → 322</td><td class="n">+0.01 cm</td></tr>
+    <tr><td>Stood on the measured level under it</td><td class="n">324 → 318</td><td class="n">−0.03 cm</td></tr>
+  </table></div>
+  <p class="meta">True instances, 14 dev rooms. Both kept steps' depth intervals lie wholly below zero; the other three
+  sit within 0.1 cm of it.</p>
+  <p>On perfect instances no step matched more objects, and two bought depth. Then the two kept steps went onto the
+  control's own instances, which are imperfect: their cells can reach into a neighbour or hold a few stray cells of
+  another thing. There they parted:</p>
+  <ul>
+    <li><strong>The cut won.</strong> +23 matched objects on dev over the simplest box (a real gain by the exact paired
+      test), and 6.3 cm better seen depth, level with true boxes on these instances. Two objects sharing one box
+      halved. The percentiles drop exactly the stray cells that stretch a box.</li>
+    <li><strong>The scatter step lost.</strong> Moving each side in by 2 cm does nothing to a stray cell far past it,
+      and costs thin objects their match: −11 on dev.</li>
+    <li><strong>Both together lost to the cut alone</strong> by 40 objects, and their duplicates were refused by the
+      measure's own guard.</li>
+  </ul>
+  <p>The rule written before that round said the kept steps go forward together. The result was one the rule didn't
+  foresee, and I chose the cut alone. Box fit is now one step where it was four, and it matches at least as many objects
+  as the old fit did. One more candidate, growing an object's unseen sides out to space the frames saw empty, failed on
+  the train rooms in every form tried, so it never reached dev. What box fit still misses is mostly the parts of an
+  object no frame saw: true boxes on the same instances match 115 more objects on dev than the cut.</p>
+  <p>Fuse, the stage before everything, went through the same questions and was kept as it is. Its simplest version
+  is already what it does. Its cells sit a median 1.26 cm from the laser, and no rule tried removes its 2.3% stray cells
+  without taking more good ones.</p>
+
+  <h2>Masks, kept on a quarter of the frames</h2>
+  <p>Next came the masks, the costliest stage: SAM had taken ten times the builds' time to fill the cache. Its simplest
+  version is no masks at all, where the instances are just the clusters of cells that touch. Four arms went through
+  today's instance stage, with the same names and the cut box fit after: no masks, SAM's, true masks, and true
+  instances for the ceiling.</p>
+  <div class="table-wrap"><table>
+    <tr><th>Masks</th><th class="n">Matched (21 rooms)</th><th class="n">Duplicates a match</th><th class="n">Seen depth on dev</th></tr>
+    <tr><td>None: geometry alone</td><td class="n">34</td><td class="n">0.97</td><td class="n">24.9 cm</td></tr>
+    <tr class="best"><td>SAM's</td><td class="n">333</td><td class="n">2.16</td><td class="n">19.3 cm</td></tr>
+    <tr><td>True masks</td><td class="n">455</td><td class="n">0.41</td><td class="n">21.0 cm</td></tr>
+    <tr><td>True instances (the ceiling)</td><td class="n">546</td><td class="n">0.11</td><td class="n">16.6 cm</td></tr>
+  </table></div>
+  <p class="meta">Matched of the 1,056 objects the frames saw on the 21 annotated rooms. Seen depth is the mean
+  error against the laser over the 14 dev rooms; lower is better.</p>
+  <ul>
+    <li><strong>Geometry alone isn't a stage.</strong> Touching things merge: of 139 checked objects, 106 were merged
+    with a neighbour. SAM's masks gained 177 matched objects on dev, with no dev room falling, and 5.6 cm of seen
+    depth (that interval crosses zero). So they stay.</li>
+    <li><strong>SAM's masks fail as pieces, not merges.</strong> Of the masks prompted on an object in the train
+    rooms, 9% isolate it and 60% cover only a piece. Pieces become duplicate boxes: 2.16 a match against 0.41 from true
+    masks.</li>
+    <li><strong>What's left splits between masks and the instance stage.</strong> Better masks add 122 matched objects
+    and no depth. A better instance stage adds 91 more, and all of the depth.</li>
+  </ul>
+  <p>Then the question of cost: does the instance stage need every frame's masks? It read the masks of 1 frame in 2, 4
+  or 8, picked either by time or by spreading the cameras' positions and directions. A frame left out counts as never
+  asked. Down to 1 in 4, no arm lost objects on dev. The one I took, 1 in 4 picked by camera pose, matched 378 against
+  333, though the test doesn't show that rise. Its seen depth was 1.6 cm better, and it costs a quarter of SAM's time:
+  the 25 rooms' cache would take about 8 hours where it took 31.5. At 1 in 8 a fall in objects could no longer be ruled
+  out. Fewer frames find more objects because they make fewer links between masks. Pieces stay apart more often, and
+  so do neighbours that every frame's links were joining wrongly: merged objects fell from 30 to 8–16 of the 139, and
+  split ones rose. With every frame read, the instance stage's linking joins things that are separate. That is the
+  instance stage's fault, not the masks', and it is that stage's to fix.</p>
+
+  <h2>The shell: walls to their full height</h2>
+  <p>The shell builds the floor, ceiling and walls from the fused cells, and whatever it leaves goes to the instance
+  stage. Its simplest version builds every wall line with enough cells behind it. Today's code adds four refusals (a
+  raised floor; a short, sparse or low wall; a wall the frames saw through; a wall just behind a parallel one), and
+  builds each wall only from 15 cm above the floor to 15 cm below the ceiling. The third arm is today's code with each
+  wall built over its full measured height. No arm was given names, so every instance was boxed, and any strip of wall
+  the shell left behind showed up as a box on the room's structure.</p>
+  <div class="table-wrap"><table>
+    <tr><th>Shell</th><th class="n">Matched (21 rooms)</th><th class="n">Boxes on structure</th><th class="n">Seen depth on dev</th><th class="n">False shell</th></tr>
+    <tr><td>Simplest: every wall line</td><td class="n">353</td><td class="n">317</td><td class="n">19.7 cm</td><td class="n">5.2%</td></tr>
+    <tr><td>Today's: four refusals, walls in a band</td><td class="n">378</td><td class="n">340</td><td class="n">20.1 cm</td><td class="n">2.7%</td></tr>
+    <tr class="best"><td>Today's, walls to full height</td><td class="n">375</td><td class="n">268</td><td class="n">16.0 cm</td><td class="n">3.0%</td></tr>
+  </table></div>
+  <p class="meta">A box on structure lies on an annotated wall, floor, ceiling or door frame. False shell is the share
+  of the laser's pixels where the shell stands 5 cm or more in front of what the laser saw, over the 25 rooms; it needs
+  no annotation.</p>
+  <ul>
+    <li><strong>Today's refusals earn objects, not depth.</strong> The simplest shell builds twice the planes but only 2
+    more of the 129 true walls. The rest are surfaces that aren't walls: they double the false shell and take things'
+    cells. Today's code matches 26 more objects on dev (a real gain), but neither of the lines it was judged on: no
+    fewer boxes on structure, no better depth.</li>
+    <li><strong>Full height earns its place.</strong> Against the simplest on dev: 3.7 cm better seen depth, the
+    interval wholly below zero, with 24 more objects matched, 36 fewer boxes on structure and the false shell halved. I
+    made it the default.</li>
+    <li><strong>Against today's code, a guard said no.</strong> Full height stands in front of the laser on a few more
+    pixels, worse on 9 dev rooms and better on none (2.4% to 2.5% on dev). Checked afterwards on the train rooms, those pixels
+    are measured surfaces, 95% of them on true walls: a 5 cm cell drawn whole where the surface steps back, a fault
+    every arm has.</li>
+    <li><strong>The gain end to end is likely smaller.</strong> These numbers box every instance. In a full build the
+    names call part of those wall strips room and drop them. The ladder's shell rung, with true names, gained no
+    depth.</li>
+  </ul>
+
+  <h2>What it cost</h2>
+  <p>The ladder took 10.2 hours of builds and scoring on one Mac, and its rerun 3.2. Box fit's three rounds took about
+  an hour each and asked the vision model nothing, since every arm took its names as given. The masks took two rounds,
+  2.4 and 2.8 hours. They asked SAM nothing, since every arm read the cached masks. The shell's bench took 67
+  minutes. On the way, the instance stage
+  was made 12 times faster with its output byte for byte the same: 8 minutes over the 25 rooms where it had taken
+  94.</p>
+
+  <h2>Lessons</h2>
+  <ul>
+    <li><strong>When the measure rises and the thing doesn't, look at the inputs.</strong> A week of fixes was spent on
+      stages working from a third of what the room's walk measured.</li>
+    <li><strong>Put the truth in place of each stage before fixing any.</strong> It says how much each stage could still
+      give, so the work goes where the error is, and it shows what no stage can win.</li>
+    <li><strong>A stage earns its place against its simplest version.</strong> Box fit's four steps had each been added
+      for a reason, and together they matched a point fewer objects than the smallest box.</li>
+    <li><strong>Judge on the real upstream as well as the ideal one.</strong> On perfect instances the cut looked like a
+      small depth gain. On real ones it was the only step that found more objects.</li>
+    <li><strong>An oracle is an instrument; check it against its truth before reading what it says.</strong> The first
+      one handed small objects their neighbours' cells, and halved what the instances looked worth.</li>
+    <li><strong>When a result outruns the rule, say so and decide in the open.</strong> The written rule would have
+      kept the pair; the record says why it didn't.</li>
+  </ul>
+
+  <h2>What's next</h2>
+  <p>The instances, then the names. The instances are where most of the rest lies: they have to put
+  SAM's pieces back together and stop joining separate things. On dev, true instances match 126 more objects than
+  SAM's masks through today's instance stage, and hold all of the depth still to win. Then the rebuilt pipeline against
+  the control end to end, with my blind pairs, and the held-out rooms once. The loop waits until that is done: it should improve a pipeline whose every stage has earned its
+  place, not one carrying a week of untested fixes.</p>
+</main>
+</body>
+</html>

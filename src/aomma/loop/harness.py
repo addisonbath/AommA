@@ -86,6 +86,47 @@ def branch_commit(proposal: str) -> str:
     return commit
 
 
+# What a proposal's branch may not change: what judges it, and what it is given. An attempt's round runs at the
+# branch's commit, so its comparison (and the form check inside it), its verdict and the round runner are the branch's
+# own code; a branch that edited them would grade itself. The scorers, references and judges; the loop's code (but
+# the switch list, where a proposal adds its switch); the round runner and the commands an attempt's steps call to
+# compare and decide; what a run is given and the splits (`data/`, `datasets/`); the arm's switch setter; the
+# protocol's numbers, the ledger and the specs. Prefixes end in "/".
+JUDGE_PATHS = (
+    "src/aomma/scoring/",
+    "src/aomma/references/",
+    "src/aomma/judges/",
+    "src/aomma/loop/",
+    "src/aomma/ops/",
+    "src/aomma/data/",
+    "src/aomma/commands/scoring.py",
+    "src/aomma/commands/loop.py",
+    "src/aomma/cli.py",
+    "datasets/",
+    "lab/with.py",
+    "config/protocol.json",
+    "loop/",
+    "specs/",
+)
+JUDGE_EXCEPTIONS = ("src/aomma/loop/switches.py",)
+
+
+def touches_judge(path: str) -> bool:
+    """Whether a proposal's branch changing `path` would change what judges it (`JUDGE_PATHS`)."""
+    if path in JUDGE_EXCEPTIONS:
+        return False
+    return any(path.startswith(j) if j.endswith("/") else path == j for j in JUDGE_PATHS)
+
+
+def _check_judges(proposal: str, commit: str) -> None:
+    """Refuse a round at `commit` when the branch, since it left dev, changed anything that judges it."""
+    changed = _git("diff", "--name-only", "--no-renames", baseline.fork_point(commit), commit).split()
+    touched = [p for p in changed if touches_judge(p)]
+    if touched:
+        raise SystemExit(f"{branch(proposal)} changes what judges it, which only the harness's owner may change: "
+                         + ", ".join(touched[:8]) + (f" and {len(touched) - 8} more" if len(touched) > 8 else ""))
+
+
 def _append(entry: Entry) -> Entry:
     loopledger.append(entry)
     return entry
@@ -135,6 +176,7 @@ def attempt(proposal: str, environment: dict | None = None) -> Path:
     if block is None or block.block != entry.block:
         raise SystemExit(f"{proposal} belongs to block {entry.block}, which is not under way")
     commit = branch_commit(proposal)
+    _check_judges(proposal, commit)
     _check_baseline(block, commit, block.dev_commit, environment)
     # A new switch is defined on the proposal's branch, not on dev: look for it in the branch's own switch list.
     known = _git("show", f"{commit}:src/aomma/loop/switches.py")
@@ -285,6 +327,7 @@ def val(proposal: str, environment: dict | None = None) -> Path:
         raise SystemExit(f"{proposal} belongs to block {entry.block}, which is not under way")
     plan = proposals.val_plan(entry, block.val_baseline_folders[entry.condition])
     commit = _git("rev-parse", tried.commit).strip()
+    _check_judges(proposal, commit)
     # Val's baseline is held to dev's commit when the block showed the two build the same.
     _check_baseline(block, commit, block.dev_commit if block.equivalent_by else block.val_commit, environment)
     return _start(plan, f"{proposal}-val", commit)

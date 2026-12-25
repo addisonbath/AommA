@@ -24,6 +24,9 @@ def add_parsers(sub: argparse._SubParsersAction) -> None:
     p = sub.add_parser("scan-check", help="check a scan's shots against its mesh, and its LiDAR's scale against the printed marker; writes refs/<scan>/scan_check.json")
     p.add_argument("scans", type=Path, nargs="+", help="scan folders")
     p.set_defaults(run=_run_scan_check)
+    p = sub.add_parser("stream-unpack", help="decode a scan's dense stream video (contract 0.12) once into upright sRGB JPEGs in cache/stream/<scan>/, its frame times checked against stream.json and its colour against the keyframes of the same ARKit frame (data/stream.py)")
+    p.add_argument("scans", type=Path, nargs="+", help="scan folders")
+    p.set_defaults(run=_run_stream_unpack)
     p = sub.add_parser("ref-items", help="list, segment and lift each large item in a scan's reference shots, for scoring; writes refs/<scan>/items.json")
     p.add_argument("scan", type=Path)
     p.add_argument("--all-shots", action="store_true", help="every shot that passed the scan check, not only the reference shots")
@@ -72,19 +75,53 @@ def add_parsers(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--filtered", type=int, default=0, help="references also from moments the high-resolution set filtered out (LiDAR frames; a diagnostic, never acceptance)")
     p.add_argument("--seed", type=int, default=20261204)
     p.set_defaults(run=_run_arkitscenes_roles_or_import)
-    p = sub.add_parser("keyframes-draw", help="draw, once, the keyframes a split's ARKitScenes videos give their runs (frozen: never drawn again); a held-out split prints counts only")
+    p = sub.add_parser("keyframes-draw", help="draw, once, the keyframes a split's ARKitScenes videos give their runs, or one of our scans' with --scan (frozen: never drawn again); a held-out split prints counts only")
     p.add_argument("--role", default="dev", help="the split (val only where held-out data lives; never test or reserve)")
     p.add_argument("--venues", nargs="*", help="only these venues (visit ids)")
+    p.add_argument("--association", action="store_true", help="draw the association frames instead (dense+assoc: "
+                   "eligible keyframes the keyframe draw left, for matching masks only; frozen too)")
+    p.add_argument("--scan", type=Path, help="one of our scans (scans/Scan-...) instead of a split: its draw is kept in "
+                   "refs/<scan>/ (a held-out scan is refused)")
     p.set_defaults(run=_run_keyframes_draw)
+    p = sub.add_parser("walk-draw", help="draw, once, each of a split's ARKitScenes videos' walk (data/walk.py): the references chosen where the rest of the walk also sees them, and every frame near none given (frozen: never drawn again); a held-out split prints counts only")
+    p.add_argument("--role", default="dev", help="the split (val only where held-out data lives; never test or reserve)")
+    p.add_argument("--venues", nargs="*", help="only these venues (visit ids)")
+    p.add_argument("--scan", type=Path, help="one of our scans (scans/Scan-...) instead of a split: its stream frames "
+                   "(or, without a stream, its keyframes) and shots walked, its draw kept in refs/<scan>/walk.json "
+                   "(a held-out scan is refused)")
+    p.set_defaults(run=_run_walk_draw)
+    p = sub.add_parser("sam-cache", help="SAM's masks for the frames each of a split's ARKitScenes walks gives (inputs and given keyframes, data/walk.py) whose masks the instance stage reads (stages.instances.frames_to_read: 1 in 4, spread by pose), asked once from the frame alone and kept beside the video (stages/samcache.py); frames already kept are skipped; a held-out split prints counts only")
+    p.add_argument("--role", default="dev", help="the split (val only where held-out data lives; never test or reserve)")
+    p.add_argument("--venues", nargs="*", help="only these venues (visit ids)")
+    p.add_argument("--scan", type=Path, help="one of our scans instead of a split, its walk drawn first: the frames "
+                   "its walk run will be given (scan-check and pose-check first, whose left-out shots it leaves out), "
+                   "their masks kept in refs/<scan>/sam/ (a held-out scan is refused)")
+    p.set_defaults(run=_run_sam_cache)
     p = sub.add_parser("pose-audit", help="whether each of a split's ARKitScenes videos' given frames (inputs and drawn keyframes) agree with Apple's laser at their poses; writes datasets/arkitscenes/pose_audit.json; a held-out split prints counts only")
     p.add_argument("--role", default="dev", help="the split (val only where held-out data lives; never test or reserve)")
     p.add_argument("--venues", nargs="*", help="only these venues (visit ids)")
+    p.add_argument("--protocol", default="drawn", choices=("drawn", "walk"),
+                   help="whose given frames: the drawn keyframes' (pose_audit.json) or the walk's (pose_audit_walk.json)")
     p.set_defaults(run=_run_pose_audit)
     p = sub.add_parser("arkitscenes-import", help="a run per input shot of a split's fetched ARKitScenes videos, upright, under a condition")
     p.add_argument("--role", default="dev")
     p.add_argument("--condition", default="photo")
     p.add_argument("--venues", nargs="*", help="only these venues (visit ids)")
     p.set_defaults(run=_run_arkitscenes_roles_or_import)
+    p = sub.add_parser("oracle", help="copy built per-venue runs with one stage's files replaced by the truth (references/oracles.py: box, meaning, instances, large-instances (true instances for objects of 1 m or more, the run's own for the rest), masks, shell, all, or before-box: all but the boxes; rebox: nothing replaced, the boxes removed; before-instances: nothing replaced, the instances removed, our scans' runs too; before-shell: nothing replaced, the shell removed, our scans' runs too) and what follows removed, for venue-twin to rebuild; prints each copy; train and dev only")
+    p.add_argument("rung", help="which stage is given its truth: box, meaning, instances, large-instances (the large objects only), masks, shell, all, before-box (all but the boxes, the box fit bench), rebox (the run's own instances, its boxes removed), before-instances (the run's own cells, shell and masks, its instances removed), or before-shell (the run's own cells and masks, its shell removed)")
+    p.add_argument("runs", type=Path, nargs="*", help="built per-venue run folders to copy")
+    p.add_argument("--runs-from", type=Path, action="append", default=[],
+                   help="a file naming run folders, one a line, as a round's import log does (repeatable)")
+    p.add_argument("--skip-without-truth", action="store_true", help="pass over a run whose venue has no usable CA-1M boxes instead of failing")
+    p.add_argument("--absorb-held", action="store_true", help="large-instances only: a run's instance mostly inside large objects keeps nothing, not its leftovers")
+    p.set_defaults(run=_run_oracle)
+    p = sub.add_parser("oracle-meaning", help="write the meaning rung's rule (room where most of an instance lies on the structure and in no object's box, else a thing) in place on oracle copies whose instances were built after copying, so a bench asks no VLM; --none: no meanings, every instance a thing")
+    p.add_argument("runs", type=Path, nargs="+", help="oracle copies with their instances built")
+    p.add_argument("--none", action="store_true", help="no meanings: every instance a thing, boxed by the twin (needs no CA-1M boxes)")
+    p.add_argument("--none-without-truth", action="store_true",
+                   help="a run whose venue has no usable CA-1M boxes gets no meanings (as --none) instead of failing")
+    p.set_defaults(run=_run_oracle_meaning)
 
 
 def _run_import_capture(args: argparse.Namespace) -> None:
@@ -122,6 +159,24 @@ def _run_scan_check(args: argparse.Namespace) -> None:
             whole = Scan(scan)
         print(f"  {len(board_keyframes(whole))} of {len(whole.keyframes)} keyframes show the board: never given to a run")
         print("\n".join(describe(check_scan(whole))))
+
+
+def _run_stream_unpack(args: argparse.Namespace) -> None:
+    """`aomma stream-unpack`."""
+    from aomma.data.stream import folder_of, unpack
+
+    for scan in args.scans:
+        if not (scan / "stream" / "stream.json").exists():
+            print(f"{scan.name}: no stream (contract 0.12 and later): nothing to unpack")
+            continue
+        made = unpack(scan)
+        colour = made.colour
+        against = (f"{colour.mean_abs:.2f} levels from the {colour.pairs} keyframes of the same ARKit frame (worst "
+                   f"{colour.worst_abs:.2f}; mid-tones {colour.midtone_bias:+.2f})" if colour.pairs else
+                   "no keyframe shares an ARKit frame with it, so no colour check")
+        print(f"{scan.name}: {made.frames} frames in {folder_of(scan.name)}; matrix {made.matrix}, range "
+              f"{made.color_range}, transfer {made.transfer} turned to sRGB; times within {made.worst_time_gap_s:.4f} s; "
+              f"colour {against}")
 
 
 def _run_ref_items(args: argparse.Namespace) -> None:
@@ -283,6 +338,10 @@ def _run_keyframes_draw(args: argparse.Namespace) -> None:
     """`aomma keyframes-draw`."""
     from aomma.data import arkitscenes, keyframes
 
+    what = "association frames" if args.association else "keyframes"
+    if args.scan:
+        _draw_scan(args.scan, args.association, what)
+        return
     # As for roles: held-out videos are drawn only where held-out data lives, and their output names no venue.
     if not arkitscenes.may_fetch(args.role):
         raise SystemExit(f"{args.role} is held out: not drawn on this machine")
@@ -293,12 +352,153 @@ def _run_keyframes_draw(args: argparse.Namespace) -> None:
                if (f / "fetched.json").exists()]
     given = 0
     for folder in folders:
-        entry = keyframes.assign(arkitscenes.open_recording(folder))
+        recording = arkitscenes.open_recording(folder)
+        entry = keyframes.assign_association(recording) if args.association else keyframes.assign(recording)
         given += len(entry["given"])
         if not held:
-            print(f"{folder.name}: {len(entry['given'])} given of {entry['eligible']} eligible "
+            print(f"{folder.name}: {len(entry['given'])} {what} given of {entry['eligible']} eligible "
                   f"({entry['candidates']} keyframes with depth)", flush=True)
-    print(f"{args.role}: keyframes drawn for {len(folders)} videos, {given} given in all")
+    print(f"{args.role}: {what} drawn for {len(folders)} videos, {given} given in all")
+
+
+def _scan_walked(scan: Path):
+    """One of our scans opened under its walk, drawn first if it is not yet; a held-out scan is refused, as for its
+    keyframes (`_draw_scan`)."""
+    from aomma.data import walk
+    from aomma.data.capture import open_capture
+    from aomma.ops.rounds import held_out_scans
+
+    if scan.resolve().name in held_out_scans():
+        raise SystemExit(f"{scan.name} is held out: not drawn here")
+    entry = walk.assign_scan(open_capture(scan))
+    return open_capture(scan, protocol="walk"), entry
+
+
+def _run_walk_draw(args: argparse.Namespace) -> None:
+    """`aomma walk-draw`."""
+    from aomma.data import arkitscenes, walk
+
+    if args.scan:
+        capture, entry = _scan_walked(args.scan)
+        pool = "stream frames and shots" if capture.stream else "keyframes and shots"
+        print(f"{capture.name}: {len(entry['inputs'])} inputs and {len(entry['given'])} frames given of "
+              f"{entry['frames']} {pool}, {len(entry['references'])} references "
+              f"({', '.join(entry['references'])}); {entry['cells_given']} of {entry['cells_all']} cells measured "
+              f"({entry['cells_given'] / max(entry['cells_all'], 1):.0%}), {entry['weighed']} weighed; "
+              f"kept in {walk.path_for(capture)}")
+        return
+
+    # As for roles and keyframes: held-out videos are drawn only where held-out data lives, and their output names
+    # no venue.
+    if not arkitscenes.may_fetch(args.role):
+        raise SystemExit(f"{args.role} is held out: not drawn on this machine")
+    held = args.role in arkitscenes.HELD_OUT
+    splits = arkitscenes.load()
+    venues = [v for v in splits.roles[args.role] if not args.venues or v in args.venues]
+    folders = [f for f in (arkitscenes.video_folder(splits.venues[v], splits.venues[v].videos[0]) for v in venues)
+               if (f / "fetched.json").exists()]
+    given = 0
+    for folder in folders:
+        entry = walk.assign(arkitscenes.open_recording(folder))
+        given += len(entry["inputs"]) + len(entry["given"])
+        if not held:
+            print(f"{folder.name}: {len(entry['inputs'])} inputs and {len(entry['given'])} keyframes given of "
+                  f"{entry['frames']} frames, {len(entry['references'])} references; "
+                  f"{entry['cells_given']} of {entry['cells_all']} cells measured", flush=True)
+    print(f"{args.role}: walks drawn for {len(folders)} videos, {given} frames given in all")
+
+
+def _to_read(name: str, views: list, log) -> list:
+    """Of the frames a run will be given, those whose masks the instance stage reads (`stages.instances.frames_to_read`):
+    the only ones SAM is asked of."""
+    from aomma.stages import instances as I
+
+    read = set(I.frames_to_read(views))
+    log(f"{name}: {len(read)} of {len(views)} frames' masks read (1 in {I.MASK_FRAMES_EVERY}, "
+        f"{'by pose' if I.MASK_FRAMES_BY_POSE else 'by time'})", flush=True)
+    return [v for v in views if v.name in read]
+
+
+def _run_sam_cache(args: argparse.Namespace) -> None:
+    """`aomma sam-cache`."""
+    from aomma.backends import lightservers
+    from aomma.config import load_config
+    from aomma.data import arkitscenes, walk
+    from aomma.services import comfy_client, light_clients
+    from aomma.stages import instances as I
+    from aomma.stages import masks as MK
+    from aomma.stages import samcache
+
+    if args.scan:
+        from aomma.data.capture import REFS, venue_views
+        from aomma.data.scancheck import load_check
+
+        capture, _ = _scan_walked(args.scan)
+        check = load_check(capture.name, REFS)
+        if check is None:
+            raise SystemExit(f"{capture.name}: not checked yet (`aomma scan-check`): the frames its run is given are "
+                             "not known")
+        given, left = venue_views(capture, check, REFS, "walk")
+        views = _to_read(capture.name, given, print)
+        if left.views:
+            print(f"{capture.name}: {len(left.views)} frames left out as the import leaves them out: "
+                  + ", ".join(f"{v.name} ({v.why})" for v in left.views))
+        config = load_config()
+        kept = samcache.folder_for(capture)
+        kept.mkdir(parents=True, exist_ok=True)
+        if MK.ALL_LIGHT_SERVERS and len(config.comfy.light) > 1:
+            clients = lightservers.proved_equal(light_clients(config, kept), say=print)
+        else:
+            clients = [comfy_client(config.comfy.light[0], kept)]
+        print(f"{capture.name}: {samcache.fill(capture, views, clients, I.SEGMENT_LONG_PX)}, kept in {kept}")
+        return
+    if not arkitscenes.may_fetch(args.role):
+        raise SystemExit(f"{args.role} is held out: its masks are not made on this machine")
+    held = args.role in arkitscenes.HELD_OUT
+    splits = arkitscenes.load()
+    venues = [v for v in splits.roles[args.role] if not args.venues or v in args.venues]
+    folders = [f for f in (arkitscenes.video_folder(splits.venues[v], splits.venues[v].videos[0]) for v in venues)
+               if (f / "fetched.json").exists()]
+    aside = walk.set_aside()
+    if any(f.name in aside for f in folders):
+        print(f"{args.role}: {sum(f.name in aside for f in folders)} set aside ({walk.SET_ASIDE}), no masks asked")
+    folders = [f for f in folders if f.name not in aside]
+    config = load_config()
+    totals: dict = {}
+    for n, folder in enumerate(folders, 1):
+        recording = arkitscenes.open_recording(folder, protocol="walk")
+        views = _to_read(folder.name, [s for s in recording.shots if s.role == "input"] + walk.given(recording),
+                         (lambda *a, **k: None) if held else print)
+        kept = samcache.folder_for(recording)
+        kept.mkdir(parents=True, exist_ok=True)
+        # Spread over every light server proved to give the main one's masks, as the stage's own masks are.
+        if MK.ALL_LIGHT_SERVERS and len(config.comfy.light) > 1:
+            clients = lightservers.proved_equal(light_clients(config, kept), say=print)
+        else:
+            clients = [comfy_client(config.comfy.light[0], kept)]
+        found = samcache.fill(recording, views, clients, I.SEGMENT_LONG_PX,
+                              log=(lambda *a, **k: None) if held else print)
+        servers = found.pop("servers")
+        totals = {k: totals.get(k, 0) + v for k, v in found.items()} | {
+            "servers": {u: totals.get("servers", {}).get(u, 0) + c for u, c in servers.items()}}
+        print(f"{args.role} {n}/{len(folders)}" + ("" if held else f" {folder.name}: {found}"), flush=True)
+    print(f"{args.role}: masks for {len(folders)} videos: {totals}")
+
+
+def _draw_scan(scan: Path, association: bool, what: str) -> None:
+    """One of our scans' draw, by the same rule as ARKitScenes' (`data.keyframes`). A held-out scan is refused: its
+    draw would be made by hand, outside a round that says how it uses the scan."""
+    from aomma.data import keyframes
+    from aomma.data.capture import open_capture
+    from aomma.ops.rounds import held_out_scans
+
+    if scan.resolve().name in held_out_scans():
+        raise SystemExit(f"{scan.name} is held out: not drawn here")
+    capture = open_capture(scan)
+    entry = keyframes.assign_association(capture) if association else keyframes.assign(capture)
+    kept = keyframes.path_for(capture, file=keyframes.ASSOCIATION_FILE if association else keyframes.FILE)
+    print(f"{capture.name}: {len(entry['given'])} {what} given of {entry['eligible']} eligible "
+          f"({entry['candidates']} keyframes with depth), kept in {kept}")
 
 
 def _run_pose_audit(args: argparse.Namespace) -> None:
@@ -313,10 +513,15 @@ def _run_pose_audit(args: argparse.Namespace) -> None:
     folders = [f for f in (arkitscenes.video_folder(splits.venues[v], splits.venues[v].videos[0]) for v in venues)
                if (f / "fetched.json").exists()]
     passed = 0
+    audit = None
+    if args.protocol == "walk":
+        from aomma.data import walk
+
+        audit = walk.AUDIT
     for folder in folders:
-        recording = arkitscenes.open_recording(folder)
+        recording = arkitscenes.open_recording(folder, protocol=args.protocol)
         frames = [s for s in recording.shots if s.role == "input"] + keyframes.given(recording)
-        verdict = arkitscenes.write_audit(recording, frames)
+        verdict = arkitscenes.write_audit(recording, frames, audit)
         passed += verdict["passed"]
         if not held:
             print(f"{folder.name}: {'passed' if verdict['passed'] else 'FAILED'}, worst frame {verdict['worst_frame_cm']} "
@@ -351,19 +556,59 @@ def _run_arkitscenes_roles_or_import(args: argparse.Namespace) -> None:
         if held:
             print(f"{args.role}: roles for {len(folders)} videos")
     else:
-        from aomma.data.capture import PER_VENUE
+        from aomma.data.capture import PER_VENUE, protocol_of
 
         # A video fetched by older code lacks the assets added to the list since, and a run's checks read them
         # (jai's train videos, fetched from a checkout two days old, had no annotations, and the round's instance
         # check failed there). The fetch adds only what is missing, so a complete video costs nothing.
         folders = [arkitscenes.fetch_video(splits, v) for v in venues
                    if (arkitscenes.video_folder(splits.venues[v], splits.venues[v].videos[0]) / "fetched.json").exists()]
+        if protocol_of(args.condition) == "walk":
+            from aomma.data import walk
+
+            aside = walk.set_aside()
+            if any(f.name in aside for f in folders):
+                print(f"{args.role}: {sum(f.name in aside for f in folders)} set aside ({walk.SET_ASIDE}), not imported")
+            folders = [f for f in folders if f.name not in aside]
         made = 0
         for folder in folders:
-            recording = arkitscenes.open_recording(folder)
+            recording = arkitscenes.open_recording(folder, protocol=protocol_of(args.condition))
             runs = ([arkitscenes.import_venue(recording, condition=args.condition)] if args.condition in PER_VENUE
                     else arkitscenes.import_recording(recording, condition=args.condition))
             for run in runs:
                 print(run)  # a run's path: a name, which the rounds that build it need
                 made += 1
         print(f"{args.role}: {made} runs from {len(folders)} videos", flush=True)
+
+
+def _run_oracle_meaning(args: argparse.Namespace) -> None:
+    """`aomma oracle-meaning`."""
+    from aomma.references import oracles
+
+    for run in args.runs:
+        print(f"{run.name}: {oracles.write_meanings(run, none=args.none, none_without_truth=args.none_without_truth)}", flush=True)
+
+
+def _run_oracle(args: argparse.Namespace) -> None:
+    """`aomma oracle`: one copy per run, printed as the round's made runs."""
+    from aomma.references import oracles
+
+    if args.rung not in oracles.RUNGS:
+        raise SystemExit(f"{args.rung!r} is not a rung; one of {', '.join(oracles.RUNGS)}")
+    from aomma.commands import runs_listed
+
+    runs = [*args.runs, *runs_listed(args.runs_from)]
+    if not runs:
+        raise SystemExit("no runs given")
+    skipped = []
+    for run in runs:
+        if args.skip_without_truth and args.rung not in oracles.NO_TRUTH and oracles.truth_for(run) is None:
+            skipped.append(run.name)
+            continue
+        if args.absorb_held and args.rung != "large-instances":
+            raise SystemExit("--absorb-held is the large-instances rung's")
+        target, made = oracles.make(run, args.rung, absorb_held=args.absorb_held)
+        print(f"{run.name} -> {made}", flush=True)
+        print(target, flush=True)
+    if skipped:
+        print(f"{args.rung}: {len(skipped)} runs without usable CA-1M boxes passed over: {', '.join(skipped)}", flush=True)

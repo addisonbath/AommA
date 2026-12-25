@@ -27,8 +27,9 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw
 
-# The repeats come at least this long after the last first verdict, so the first answers are not simply recalled.
-REPEAT_GAP_DAYS = 1.0
+# The repeats come at least this long after the last first verdict, so the first answers are not simply recalled:
+# memory inflates self-agreement, and studies of raters' self-agreement wait about two weeks.
+REPEAT_GAP_DAYS = 14.0
 QUESTION = "Which twin holds this room's objects better as separate things?"
 MEANINGS = {"pass": "A holds the room's objects better as separate things",
             "fail": "B holds them better",

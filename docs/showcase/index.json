@@ -146,5 +146,49 @@
         ]
       }
     ]
+  },
+  {
+    "slug": "office-before",
+    "chapter": 2,
+    "title": "14 December",
+    "date": "2026-12-23",
+    "commit": "7058381-dirty",
+    "run": "20261214-091249-Scan-OfficeA-1797267683-dense",
+    "kind": "venue",
+    "built": "20261214",
+    "built_commit": "4f4e953",
+    "counts": {
+      "frames": 28,
+      "cells": 209658,
+      "instances": 43,
+      "boxed": 37,
+      "left_out": 6
+    },
+    "pictures": {
+      "instances": "instances.jpg",
+      "plan": "plan.png"
+    }
+  },
+  {
+    "slug": "office-after",
+    "chapter": 2,
+    "title": "21 December",
+    "date": "2026-12-23",
+    "commit": "7058381-dirty",
+    "run": "20261221-005515-Scan-OfficeA-1797267683-walk",
+    "kind": "venue",
+    "built": "20261221",
+    "built_commit": "9c77c32",
+    "counts": {
+      "frames": 80,
+      "cells": 346880,
+      "instances": 119,
+      "boxed": 103,
+      "left_out": 16
+    },
+    "pictures": {
+      "instances": "instances.jpg",
+      "plan": "plan.png"
+    }
   }
 ]

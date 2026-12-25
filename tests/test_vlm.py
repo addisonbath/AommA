@@ -1,3 +1,5 @@
+import json
+
 import httpx
 import pytest
 
@@ -98,3 +100,30 @@ def test_the_run_manifest_sets_a_noise_draw(tmp_path, monkeypatch):
     assert vlm_for(config, None, tmp_path).options == {"temperature": vlm.NOISE_TEMPERATURE, "seed": 5}
     (tmp_path / "run.json").write_text("{}")
     assert vlm_for(config, None, tmp_path).options == {"temperature": 0}
+
+
+def test_claude_code_reply_and_usage_from_the_result_line():
+    from aomma.backends.vlm import parse_claude_code
+
+    stdout = "\n".join(json.dumps(line) for line in [
+        {"type": "system", "subtype": "init"},
+        {"type": "assistant", "message": {"model": "claude-opus-5-5"}},
+        {"type": "result", "subtype": "success", "is_error": False, "structured_output": {"kind": "shelf"},
+         "modelUsage": {"claude-opus-5-5": {"inputTokens": 2, "outputTokens": 54, "cacheReadInputTokens": 10,
+                                            "cacheCreationInputTokens": 1993}}},
+    ])
+    text, usage = parse_claude_code(stdout, "", 2.71)
+    assert json.loads(text) == {"kind": "shelf"}
+    assert (usage.model, usage.input_tokens, usage.output_tokens, usage.seconds, usage.billed) == (
+        "claude-opus-5-5", 2005, 54, 2.7, False)
+
+
+def test_claude_code_failure_raises():
+    from aomma.backends.vlm import parse_claude_code
+
+    error = json.dumps({"type": "result", "subtype": "error_during_execution", "is_error": True,
+                        "result": "usage limit reached"})
+    with pytest.raises(RuntimeError, match="usage limit"):
+        parse_claude_code(error, "", 1.0)
+    with pytest.raises(RuntimeError, match="no result"):
+        parse_claude_code("", "not signed in", 1.0)

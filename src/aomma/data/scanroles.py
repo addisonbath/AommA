@@ -15,7 +15,8 @@ then shots around the room, and writes every role as "auto". Two things decide t
   an input anyway, and is held back for its scale first.
 
 Keyframes go the same way: one that shows the board is never given to a run (`keyframes_for_runs`), though it still
-serves the scale check and the references. That holds for every scan with a board, whatever its contract.
+serves the scale check and the references. That holds for every scan with a board, whatever its contract, and for
+the frames of its dense stream (`stream_for_runs`).
 
 The roles are written once to `refs/<scan>/shot_roles.json`, with the rule that made them and why each shot got its
 role (the board's corners found, or the draw), and never drawn again: every pairing of runs rests on them, so changing
@@ -36,6 +37,7 @@ AUTO = "auto"
 UNUSED = "unused"
 ROLES_FILE = "shot_roles.json"
 BOARD_KEYFRAMES_FILE = "board_keyframes.json"
+BOARD_STREAM_FILE = "board_stream.json"
 # The fewest of the board's markers found for a keyframe to count as showing it; as `ScanRoleRule.min_markers`.
 KEYFRAME_MIN_MARKERS = 1
 
@@ -158,29 +160,44 @@ def counts(record: dict) -> dict[str, int]:
     return found
 
 
-def board_keyframes(scan, refs: Path = REFS) -> dict[str, int]:
-    """The scan's keyframes that show the board, each with how many of its markers were found: read back if already
-    written to `refs/<scan>/board_keyframes.json`, else found and written once. A capture with no board (ARKitScenes,
+def _board_frames(scan, refs: Path, views: list[View], file: str, key: str) -> dict[str, int]:
+    """Of `views`, those that show the board, each with how many of its markers were found: read back if already
+    written to `refs/<scan>/<file>` (under `key`), else found and written once. A capture with no board (ARKitScenes,
     or a scan from before the board) has none."""
     from aomma.data.scancheck import board, markers_seen, measured_marker
 
     if getattr(scan, "source", None) != "aommacapture":
         return {}
-    path = refs / scan.name / BOARD_KEYFRAMES_FILE
+    path = refs / scan.name / file
     if path.exists():
         record = json.loads(path.read_text())
         if record["min_markers"] != KEYFRAME_MIN_MARKERS:
             raise SystemExit(f"{path} was found with min_markers {record['min_markers']}: never found again")
-        return record["keyframes"]
+        return record[key]
     marker = measured_marker(scan, refs)
     found = {}
     if marker is not None:
         charuco = board(marker)
-        found = {k.name: n for k in scan.keyframes if (n := markers_seen(k, charuco)) >= KEYFRAME_MIN_MARKERS}
+        found = {v.name: n for v in views if (n := markers_seen(v, charuco)) >= KEYFRAME_MIN_MARKERS}
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"scan": scan.name, "min_markers": KEYFRAME_MIN_MARKERS, "made": str(date.today()),
-                                "keyframes": found}, indent=1) + "\n")
+                                key: found}, indent=1) + "\n")
     return found
+
+
+def board_keyframes(scan, refs: Path = REFS) -> dict[str, int]:
+    """The scan's keyframes that show the board (`refs/<scan>/board_keyframes.json`), found once."""
+    return _board_frames(scan, refs, scan.keyframes if getattr(scan, "source", None) == "aommacapture" else [],
+                         BOARD_KEYFRAMES_FILE, "keyframes")
+
+
+def board_stream(scan, refs: Path = REFS) -> dict[str, int]:
+    """The scan's stream frames that show the board (`refs/<scan>/board_stream.json`), found once in the unpacked
+    frames: a stream frame is given to a run as a keyframe is, so one showing the board must be kept out the same way."""
+    views = scan.stream if getattr(scan, "source", None) == "aommacapture" else []
+    if views and not (refs / scan.name / BOARD_STREAM_FILE).exists() and not views[0].image.exists():
+        raise SystemExit(f"{scan.name}: its stream is not unpacked yet (`aomma stream-unpack {scan.folder}`)")
+    return _board_frames(scan, refs, views, BOARD_STREAM_FILE, "frames")
 
 
 def keyframes_for_runs(scan, refs: Path = REFS) -> list[View]:
@@ -189,3 +206,9 @@ def keyframes_for_runs(scan, refs: Path = REFS) -> list[View]:
     references; a run is then given only the drawn ones (`keyframes.given`)."""
     shown = board_keyframes(scan, refs)
     return [k for k in scan.keyframes if k.name not in shown]
+
+
+def stream_for_runs(scan, refs: Path = REFS) -> list[View]:
+    """The stream frames a run may be given: all but those showing the board (`board_stream`), as for keyframes."""
+    shown = board_stream(scan, refs)
+    return [v for v in scan.stream if v.name not in shown]

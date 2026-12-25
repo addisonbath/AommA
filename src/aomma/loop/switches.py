@@ -29,6 +29,12 @@ _BOXES = ("perceive", "shell", "large", "small", "relook", "staged", "run")
 _TWIN = ("venue-twin",)
 # Every per-venue command that may build the instances (each builds the steps before it that are missing).
 _INSTANCES = ("venue-instances", "venue-meaning", "venue-shape", "venue-twin")
+# Every per-venue command that may ask the instances' meanings.
+_MEANING = ("venue-meaning", "venue-twin")
+# Every per-venue command that may box the instances.
+_SHAPE = ("venue-shape", "venue-twin")
+# The per-venue shell's own step, and every step after it that builds the shell where it is missing.
+_VENUE_SHELL = ("venue-shell", *_INSTANCES)
 
 
 @dataclass(frozen=True)
@@ -76,8 +82,32 @@ SWITCHES = {s.name: s for s in [
     Switch("aomma.stages.inventory", "BOXES_CHECKED", _BOXES),
     Switch("aomma.backends.vlm", "FIRM_BOX_WORDING", _BOXES),
     Switch("aomma.stages.twin", "ROOM_ONLY_IF_FLAT", _TWIN),
+    Switch("aomma.stages.instances", "NO_MASKS", _INSTANCES),
     Switch("aomma.stages.instances", "SAM_MASKS", _INSTANCES),
     Switch("aomma.stages.instances", "GROW_GROUPS", _INSTANCES),
+    Switch("aomma.stages.instances", "FOLD_FRAME_DUPLICATES", _INSTANCES),
+    Switch("aomma.stages.instances", "MERGE_3D", _INSTANCES),
+    Switch("aomma.stages.instances", "CLUSTER_PATCHES", _INSTANCES),
+    Switch("aomma.stages.instances", "MASK_FRAMES_BY_POSE", _INSTANCES),
+    Switch("aomma.stages.masks", "PLACEBO_JPEG", _INSTANCES),
+    Switch("aomma.stages.masks", "PROMPT_INSIDE", _INSTANCES),
+    Switch("aomma.stages.masks", "WHOLE_CANDIDATES", _INSTANCES),
+    Switch("aomma.stages.masks", "NAMED_PROMPTS", _INSTANCES),
+    Switch("aomma.stages.masks", "ALL_LIGHT_SERVERS", _INSTANCES),
+    Switch("aomma.stages.shape", "SIMPLEST_BOX", _SHAPE),
+    Switch("aomma.stages.shape", "BOX_FACES", _SHAPE),
+    Switch("aomma.stages.shape", "BOX_CUT", _SHAPE),
+    Switch("aomma.stages.shape", "BOX_LESS_SCATTER", _SHAPE),
+    Switch("aomma.stages.shape", "BOX_BACK", _SHAPE),
+    Switch("aomma.stages.shape", "BOX_STAND", _SHAPE),
+    Switch("aomma.stages.fusedshell", "WALLS_FULL_HEIGHT", _VENUE_SHELL),
+    Switch("aomma.stages.fusedshell", "SIMPLEST_SHELL", _VENUE_SHELL),
+    Switch("aomma.stages.meaning", "OUTLINE_HELD", _MEANING),
+    Switch("aomma.stages.instances", "SIMPLEST_INSTANCES", _INSTANCES),
+    Switch("aomma.stages.instances", "SAM3D_MERGE", _INSTANCES),
+    Switch("aomma.stages.instances", "SIMPLEST_DROP", _INSTANCES),
+    Switch("aomma.stages.instances", "SIMPLEST_AGREE", _INSTANCES),
+    Switch("aomma.stages.instances", "SIMPLEST_GROW", _INSTANCES),
 ]}
 
 # The names a round's arm is given by (`lab/with.py <names> ...`, `aomma switches-check --expect <names>`).
@@ -103,7 +133,36 @@ CHANGES = {
     "sam_masks": {"stages.instances.SAM_MASKS": True},
     "grow_groups": {"stages.instances.GROW_GROUPS": True},
     "no_sam_masks": {"stages.instances.SAM_MASKS": False},
+    "no_masks": {"stages.instances.NO_MASKS": True},
     "no_grow_groups": {"stages.instances.GROW_GROUPS": False},
+    "fold_frame_duplicates": {"stages.instances.FOLD_FRAME_DUPLICATES": True},
+    "merge_3d": {"stages.instances.MERGE_3D": True},
+    "cluster_patches": {"stages.instances.CLUSTER_PATCHES": True},
+    "mask_frames_by_pose": {"stages.instances.MASK_FRAMES_BY_POSE": True},  # on by default since the fewer-frames round
+    "mask_frames_by_time": {"stages.instances.MASK_FRAMES_BY_POSE": False},
+    "placebo_jpeg": {"stages.masks.PLACEBO_JPEG": True},
+    "prompt_inside": {"stages.masks.PROMPT_INSIDE": True},
+    "whole_candidates": {"stages.masks.WHOLE_CANDIDATES": True},
+    "named_prompts": {"stages.masks.NAMED_PROMPTS": True},
+    "all_light_servers": {"stages.masks.ALL_LIGHT_SERVERS": True},
+    "simplest_box": {"stages.shape.SIMPLEST_BOX": True},
+    "todays_fit": {"stages.shape.SIMPLEST_BOX": False},
+    "box_faces": {"stages.shape.BOX_FACES": True},
+    "box_cut": {"stages.shape.BOX_CUT": True},  # on by default since the kept steps' round; kept so its plan runs
+    "no_box_cut": {"stages.shape.BOX_CUT": False},
+    "box_less_scatter": {"stages.shape.BOX_LESS_SCATTER": True},
+    "box_back": {"stages.shape.BOX_BACK": True},
+    "box_stand": {"stages.shape.BOX_STAND": True},
+    "walls_full_height": {"stages.fusedshell.WALLS_FULL_HEIGHT": True},  # on by default since the shell bench
+    "walls_in_band": {"stages.fusedshell.WALLS_FULL_HEIGHT": False},
+    "simplest_shell": {"stages.fusedshell.SIMPLEST_SHELL": True},
+    "outline_held": {"stages.meaning.OUTLINE_HELD": True},
+    "simplest_instances": {"stages.instances.SIMPLEST_INSTANCES": True},
+    "sam3d_merge": {"stages.instances.SAM3D_MERGE": True},
+    # Each of today's three instance steps added alone to the simplest (with simplest_instances).
+    "simplest_drop": {"stages.instances.SIMPLEST_DROP": True},
+    "simplest_agree": {"stages.instances.SIMPLEST_AGREE": True},
+    "simplest_grow": {"stages.instances.SIMPLEST_GROW": True},
     # lab/without.py's flags (its other names patch functions and are only recorded, in `applied`).
     "one_surface": {"stages.room.ONE_SURFACE_NOT_THROUGH": False},
     "whole_built_ins": {"stages.shell.WHOLE_BUILT_INS": False},
@@ -129,6 +188,25 @@ def turn(names: list[str], prefix: str = "with") -> None:
             s = SWITCHES[qualified]
             setattr(importlib.import_module(s.module), s.attr, value)
         APPLIED.append(f"{prefix}:{name}")
+
+
+def set_value(assignment: str, prefix: str = "with") -> None:
+    """Set one registered numeric constant in this process from `NAME=value` (lab/with.py), as `turn` sets a switch:
+    for an arm that changes a number rather than a switch, recorded beside the switches in each run's code.jsonl. Only a
+    tunable the registry's discovery finds as a numeric constant can be set, and only to a number."""
+    from aomma.loop import tunables
+
+    name, _, text = assignment.partition("=")
+    found = {t.name: t for t in tunables.discover() if t.kind == "constant"}
+    if name not in found or isinstance(found[name].value, (bool, list)):
+        raise SystemExit(f"{name!r} is not a numeric constant the tunables registry covers")
+    try:
+        value = int(text) if isinstance(found[name].value, int) else float(text)
+    except ValueError:
+        raise SystemExit(f"{assignment!r}: {name} takes a number like {found[name].value!r}") from None
+    module, _, attr = name.rpartition(".")
+    setattr(importlib.import_module(f"aomma.{module}"), attr, value)
+    APPLIED.append(f"{prefix}:{name}={value}")
 
 
 def expected(names: list[str]) -> dict[str, bool]:

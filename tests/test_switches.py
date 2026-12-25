@@ -117,3 +117,16 @@ def test_a_capture_run_without_its_full_photo_fails_loudly(tmp_path):
         full_photo(tmp_path, image)
     Image.new("RGB", (8, 6)).save(tmp_path / "photo.jpg")
     assert full_photo(tmp_path, image).size == (8, 6)
+
+
+def test_an_arm_may_set_a_registered_number_and_it_is_recorded(monkeypatch):
+    from aomma.stages import instances
+
+    monkeypatch.setattr(switches, "APPLIED", [])
+    monkeypatch.setattr(instances, "MASK_FRAMES_EVERY", 1)
+    switches.set_value("stages.instances.MASK_FRAMES_EVERY=4")
+    assert instances.MASK_FRAMES_EVERY == 4 and switches.APPLIED == ["with:stages.instances.MASK_FRAMES_EVERY=4"]
+    with pytest.raises(SystemExit, match="not a numeric constant"):
+        switches.set_value("stages.instances.NO_SUCH=2")
+    with pytest.raises(SystemExit, match="takes a number"):
+        switches.set_value("stages.instances.MASK_FRAMES_EVERY=many")

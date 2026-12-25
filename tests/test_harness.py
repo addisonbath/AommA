@@ -315,6 +315,41 @@ def test_an_attempt_needs_the_switch_defined_on_its_branch(project, monkeypatch)
         harness.attempt("pr1")
 
 
+@pytest.mark.parametrize("path, judges", [
+    ("src/aomma/scoring/form.py", True),  # the form check
+    ("src/aomma/scoring/endtoend.py", True),  # the score and the comparison
+    ("src/aomma/loop/acceptance.py", True),  # the rule
+    ("src/aomma/loop/switches.py", False),  # where a proposal adds its switch
+    ("src/aomma/ops/rounds.py", True),  # runs the attempt's steps
+    ("src/aomma/data/capture.py", True),  # what a run is given
+    ("datasets/arkitscenes/splits.json", True),
+    ("config/protocol.json", True),
+    ("loop/ledger.jsonl", True),
+    ("lab/with.py", True),
+    ("src/aomma/stages/twin.py", False),  # the pipeline: what a proposal changes
+    ("config/tunables.json", False),
+    ("tests/test_twin.py", False),
+])
+def test_what_a_proposal_may_not_change(path, judges):
+    assert harness.touches_judge(path) is judges
+
+
+def test_an_attempt_is_refused_when_its_branch_changes_its_judge(project, monkeypatch):
+    # pr1's branch defines its switch, as it must, but also edits the form check: refused before any round starts.
+    monkeypatch.setattr(harness, "_start", lambda *a: pytest.fail("no round should start"))
+    harness.propose(_registration(project, "pr1", switch="photo_gravity"))
+    _git(project, "checkout", "-q", "-b", "loop/pr1")
+    (project / "src" / "aomma" / "loop").mkdir(parents=True, exist_ok=True)
+    (project / "src" / "aomma" / "loop" / "switches.py").write_text('CHANGES = {"photo_gravity": {}}\n')
+    (project / "src" / "aomma" / "scoring").mkdir(parents=True, exist_ok=True)
+    (project / "src" / "aomma" / "scoring" / "form.py").write_text("def check_run(run):\n    return True\n")
+    _git(project, "add", "src")
+    _git(project, "commit", "-q", "-m", "the switch, and a lenient form check")
+    _git(project, "checkout", "-q", "dev")
+    with pytest.raises(SystemExit, match="changes what judges it.*src/aomma/scoring/form.py"):
+        harness.attempt("pr1")
+
+
 def test_no_drift_needs_every_interval_to_cover_0(project):
     # Depth -0.02 [-0.05, +0.01] covers 0; photo +0.19 [-0.03, +0.60] covers 0 -> no drift. A photo of
     # +0.40 [+0.10, +0.70] does not -> drift.

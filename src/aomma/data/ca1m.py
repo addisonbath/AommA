@@ -39,12 +39,17 @@ LIST_URL = "https://raw.githubusercontent.com/apple/ml-cubifyanything/main/data/
 LICENCE = "CC BY-NC-ND 4.0"
 LICENCE_URL = "https://creativecommons.org/licenses/by-nc-nd/4.0/"
 SPLITS = ("train", "val")
-# Boxes CA-1M labels as part of the room itself: kept in the file, left out of the objects.
-STRUCTURAL = frozenset({"wall", "floor", "ceiling", "door_frame"})
+# Boxes CA-1M labels as part of the room itself: kept in the file, left out of the objects. These are the four labels
+# its README names, compared with case, spaces and underscores removed (`is_structural`): its boxes spell one label
+# several ways ("door frame" 27, "door_frame" 25 and "doorframe" 5 boxes on our train and dev captures), and every
+# spelling is the room's.
+STRUCTURAL = frozenset({"wall", "floor", "ceiling", "doorframe"})
 WORLD_FILE = "world_instances.json"
 POSES_FILE = "poses.json"
 MANIFEST_FILE = "manifest.json"
 ALIGNMENT_FILE = "alignment.json"
+# The laser's floor for a capture (`laser_floor`), fitted once and kept beside its boxes.
+FLOOR_FILE = "laser_floor.json"
 # Archive members kept: `<video>/<timestamp ns>.gt/rt...` (a frame's pose) and `<video>/world.gt/instances...`.
 _MEMBER = re.compile(r"^(\d+)/(world|\d+)\.gt/(rt|instances)(\.\w+)?$", re.IGNORECASE)
 # A centre-fit residual this large means the two trajectories do not describe the same motion: ARKit drifts a few
@@ -208,13 +213,18 @@ def corners(box: dict) -> np.ndarray:
         + np.asarray(box["position"], float)
 
 
+def is_structural(category: str | None) -> bool:
+    """Whether a CA-1M category names part of the room (`STRUCTURAL`), however it is spelled."""
+    return _norm(category or "") in STRUCTURAL
+
+
 def boxes_in_run(world: list[dict], laser_to_run: np.ndarray, structural: bool = False) -> list[dict]:
     """CA-1M's boxes in the run's world, as `judges.instancecheck.boxes` gives ARKitScenes' (label, centre, axes as
     rows, half sizes); the structural ones only if asked."""
     rotation, shift = laser_to_run[:3, :3], laser_to_run[:3, 3]
     found = []
     for box in world:
-        if (box.get("category") in STRUCTURAL) != structural:
+        if is_structural(box.get("category")) != structural:
             continue
         axes = (rotation @ np.asarray(box["R"], float).reshape(3, 3)).T
         found.append({"label": box.get("category", ""), "centre": rotation @ np.asarray(box["position"], float) + shift,
@@ -232,10 +242,55 @@ def load(video: str, into: Path = DATA) -> tuple[list[dict], Alignment] | None:
     return boxes_in_run(world, np.array(alignment.laser_to_run)), alignment
 
 
-def structure(video: str, alignment: Alignment, into: Path = DATA) -> list[dict]:
-    """A fetched capture's structural boxes (wall, floor, ceiling, door_frame) in the run's world."""
+def structure(video: str, alignment: Alignment, capture=None, into: Path = DATA) -> list[dict]:
+    """A fetched capture's structural boxes (wall, floor, ceiling, door frame) in the run's world. Given the capture,
+    the laser's floor (`laser_floor`) is added beside them, so that what lies flat on the floor, or is measured only
+    there, is the room's wherever the laser saw floor: CA-1M boxes the floor in only some captures, and in some only
+    part of it (a runner past the end of its floor box)."""
     world = json.loads((into / video / WORLD_FILE).read_text())
-    return boxes_in_run(world, np.array(alignment.laser_to_run), structural=True)
+    found = boxes_in_run(world, np.array(alignment.laser_to_run), structural=True)
+    if capture is not None:
+        floor = laser_floor(capture, into)
+        if floor is not None:
+            found.append(floor_box(floor))
+    return found
+
+
+def _norm(category: str) -> str:
+    return category.lower().replace(" ", "").replace("_", "")
+
+
+def laser_floor(capture, into: Path = DATA) -> dict | None:
+    """The floor the shell method finds in Apple's laser depth (`judges.shellcheck.laser_truth`, the shell check's
+    truth, never a run's), as its level and the plan extent of its built cells in the run's world; None where it finds
+    no floor. Fitted once per capture and kept in `FLOOR_FILE` beside CA-1M's boxes: the laser, not the phone, so a
+    run's sensor errors and its shell cannot move what the measure counts as floor."""
+    path = into / capture.video_id / FLOOR_FILE
+    if path.is_file():
+        return json.loads(path.read_text())["floor"]
+    from aomma.judges.shellcheck import LASER_FRAMES, laser_truth
+    from aomma.stages.fusedshell import CELL_M
+
+    planes, info = laser_truth(capture)
+    plane = next((p for p in planes if p.kind == "floor"), None)
+    floor = None
+    if plane is not None and plane.mask.any():
+        rows, cols = np.nonzero(plane.mask)
+        cells = plane.origin + np.outer(rows + 0.5, plane.u * CELL_M) + np.outer(cols + 0.5, plane.v * CELL_M)
+        low, high = cells[:, :2].min(0) - CELL_M / 2, cells[:, :2].max(0) + CELL_M / 2
+        floor = {"level": float(info["floor"]["level"]), "min_xy": low.round(4).tolist(),
+                 "max_xy": high.round(4).tolist()}
+    path.write_text(json.dumps({"floor": floor, "source": "judges.shellcheck.laser_truth",
+                                "frames_at_most": LASER_FRAMES}, indent=1) + "\n")
+    return floor
+
+
+def floor_box(floor: dict) -> dict:
+    """`laser_floor`'s floor as a structural box (instancecheck form) with no thickness: its top face at the level,
+    over the plan extent of the floor the laser saw."""
+    low, high = np.array(floor["min_xy"], float), np.array(floor["max_xy"], float)
+    return {"label": "floor", "centre": np.array([*(low + high) / 2, floor["level"]]), "axes": np.eye(3),
+            "half": np.array([*(high - low) / 2, 0.0]), "id": "laser floor"}
 
 
 def list_files(into: Path = DATA) -> dict[str, Path]:

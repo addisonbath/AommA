@@ -149,16 +149,15 @@ def score_run(run_dir: Path) -> ObjectScore | None:
     return ObjectScore(run_dir.name, capture.video_id, len(seen), len(found), len(ours), rows)
 
 
-def compare_runs(before: dict[str, str], after: dict[str, str], seed: int, one_sided: bool = False,
-                 runs: Path = Path("runs")) -> dict:
-    """The object measure for two arms (venue -> run): `{"objects": {...}}`. The share of seen objects missed (100 less
+def compare_runs(before: dict[str, Path], after: dict[str, Path], seed: int, one_sided: bool = False) -> dict:
+    """The object measure for two arms (venue -> run folder): `{"objects": {...}}`. The share of seen objects missed (100 less
     recall) is compared per venue as a depth score is (after minus before, bootstrapped over venues; percentage
     points, negative is better); the counts behind recall and precision are summed. Aggregates only, so val's
     comparison names no venue."""
     from aomma.scoring.endtoend import compare
 
     venues = sorted(set(before) & set(after))
-    scores = [{v: score_run(runs / arm[v]) for v in venues} for arm in (before, after)]
+    scores = [{v: score_run(Path(arm[v])) for v in venues} for arm in (before, after)]
     both = [v for v in venues if all(s[v] is not None and s[v].seen for s in scores)]
     if not both:
         return {}

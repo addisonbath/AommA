@@ -176,3 +176,24 @@ def test_toy_replay_counts_and_resumes(tmp_path, ollama, monkeypatch):
     assert len(sent) == asked and again["replies_changed"] == 1
     assert len((tmp_path / "out" / "replies.jsonl").read_text().splitlines()) == 7  # 6 and the warm-up
     assert json.loads((tmp_path / "out" / "replay.json").read_text())["seed"] == 1
+
+
+def test_what_answered_a_run_leaves_out_replies_reused_from_a_baseline(tmp_path):
+    folder = tmp_path / asks.FOLDER
+    folder.mkdir()
+    common = dict(label="meaning of instance 0", kind="meaning", vlm="qwen4", backend="ollama", options={},
+                  prompt="p", schema={}, reply="{}", image="0000.jpg", seconds=1.0, at="2026-12-15 10:00:00")
+    records = [asks.RecordedAsk(index=0, model="qwen4", server_version="0.40.21", **common),
+               asks.RecordedAsk(index=1, model="qwen4", server_version="0.41.0", replayed_from="runs/base#1", **common),
+               asks.RecordedAsk(index=2, model="qwen4", server_version="0.40.21", **common)]
+    for r in records:
+        (folder / f"{r.index:04d}.json").write_text(r.to_json())
+    assert asks.answered_by(tmp_path) == [["qwen4", "0.40.21"]]
+    assert asks.answered_by(tmp_path / "no-asks") == []
+
+
+def test_arms_answered_by_two_servers_are_mixed_and_by_one_are_not():
+    one = [["qwen4", "0.40.21"]]
+    assert asks.mixed([one, one, []]) == []
+    assert asks.mixed([one, [["qwen4", "0.41.0"]]]) == [("qwen4", "0.40.21"), ("qwen4", "0.41.0")]
+    assert asks.mixed([one, [["gemma4:31b", "0.40.21"]]]) == [("gemma4:31b", "0.40.21"), ("qwen4", "0.40.21")]

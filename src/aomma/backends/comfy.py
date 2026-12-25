@@ -30,8 +30,12 @@ _RETRY_FOR_S = 900
 _RETRY_PAUSE_S = 5
 
 
-# How often a waiting job is polled, in seconds, and every how many polls it is asked whether it has started.
+# How often a waiting job is polled, in seconds, and every how many polls it is asked whether it has started. A light
+# job (a mask, a depth map) is polled often: SAM's jobs keep jai's server busy 0.93 s each, and polled once a second they
+# took a build 1.27 s, the server idle a quarter of the time; polled every 0.05 s, 1.07 s, 1.19x the jobs a second with
+# no mask changed (lab/20261218-sam-throughput). A 3D model runs for minutes, so once a second is ample.
 _POLL_S = 1.0
+_QUICK_POLL_S = 0.05
 _STARTED_CHECK_EVERY = 5
 
 
@@ -49,10 +53,18 @@ class ComfyClient:
         kind: str = "light",
         run: str = "",
         files_log: Path | None = None,
+        gpu: str = "",
+        retry_for_s: float | None = None,
     ):
         # The harness's one job queue, in which every job on this server waits its
         # turn as a `kind` of job ("light" or "3d") for run `run`. None: no waiting.
         self.queue, self.kind, self.run_name = queue, kind, run
+        # The machine whose GPU runs this server's jobs, as the queue tells lanes apart (`services.gpu_lane`): "" for
+        # the main model machine, whose VLM shares the lane.
+        self.gpu = gpu
+        # How long a server that cannot be reached is retried (default `_RETRY_FOR_S`): an extra server whose work
+        # another can take over is given up on sooner.
+        self.retry_for_s = retry_for_s
         # The longest a job may run once started; time spent queued does not count.
         self.timeout_s = timeout_s
         # Where submitted jobs are recorded with their labels, for the monitor.
@@ -76,7 +88,7 @@ class ComfyClient:
         dropped connection is retried for `_RETRY_FOR_S`. A request that is not
         `safe_to_repeat` is retried only if it never reached the server.
         """
-        deadline = time.monotonic() + _RETRY_FOR_S
+        deadline = time.monotonic() + (_RETRY_FOR_S if self.retry_for_s is None else self.retry_for_s)
         announced = False
         while True:
             try:
@@ -127,6 +139,11 @@ class ComfyClient:
         self._made = []
         return removed
 
+    def versions(self) -> dict:
+        """The server's ComfyUI and torch versions: two servers meant to give the same masks must match on both."""
+        system = self._request("GET", "/system_stats").json()["system"]
+        return {"comfyui": system.get("comfyui_version"), "torch": system.get("pytorch_version")}
+
     def free_memory_gb(self) -> float:
         """Free memory on the server's machine (on a Mac, also what the GPU can use)."""
         return self._request("GET", "/system_stats").json()["system"]["ram_free"] / 1e9
@@ -149,7 +166,7 @@ class ComfyClient:
         """
         if self.queue is None:
             return self._run(workflow, label)
-        with self.queue.turn(self.kind, label, self.run_name, ticket) as notes:
+        with self.queue.turn(self.kind, label, self.run_name, ticket, gpu=self.gpu) as notes:
             self.last_seconds = None
             outputs = self._run(workflow, label)
             if self.last_seconds is not None:
@@ -203,7 +220,7 @@ class ComfyClient:
             if started is None and checks % _STARTED_CHECK_EVERY == 0 and self._is_running(prompt_id):
                 started = time.monotonic()
             checks += 1
-            time.sleep(_POLL_S)
+            time.sleep(_QUICK_POLL_S if self.kind == "light" else _POLL_S)
         # A job that runs this long has hung. Stop it, so it does not hold up everything queued behind it.
         self.cancel(prompt_id)
         raise ComfyError(f"workflow {prompt_id} ran for more than {self.timeout_s:.0f}s and was stopped")

@@ -264,53 +264,81 @@
   </ul>
 
   <h2 id="where-it-stands">Where it stands</h2>
-  <p class="meta">Updated 14 December 2026. This table is chapter 2's plan; it changes with each publish. Numbers here
+  <p class="meta">Updated 22 December 2026. This table is chapter 2's plan; it changes with each publish. Numbers here
   come from ARKitScenes' train and dev rooms, the ones development may look at.</p>
+  <p>On 18 December I stopped fixing the pipeline's faults one at a time. The boxes weren't getting better by eye:
+  about one box in four was right before SAM's masks and still was after them, though the object measure had nearly
+  doubled on the train rooms (79 to 142 matched objects). So the pipeline is being rebuilt from its inputs up. Each
+  stage gets three numbers: its accuracy against its own truth, what it adds over its simplest version, and what it
+  costs. The pipeline as it stood is frozen as the control that every rebuilt stage is compared with. The loop waits
+  until the rebuild is done.</p>
   <div class="table-wrap"><table>
-    <tr><th>Built (10–14 December)</th><th>Next</th></tr>
-    <tr><td>The pipeline, end to end, from the whole walk: one run per room, given its 3 inputs and 20 photo frames.
-    The frames' depth is fused; the shell (floor, ceiling, walls) is built from that geometry alone; the things inside
-    it are found once, in 3D; the vision model names each once, on views the geometry chose; each gets an upright box
-    fitted to its measured points; the twin is the shell plus one box per thing. On the 10 train rooms the twin beats
-    the shell alone by 2.45 cm of depth error against the laser</td>
-    <td>The faults the boxes still have, fixed by hand before the loop runs again: duplicate boxes on one object (the
-    fault I name most often), merged objects, and parts of the room (doors, baseboards, cabinet doors) boxed as
-    objects</td></tr>
-    <tr><td>Block 2, the first block on that pipeline. Two changes passed on depth, gaining 3–8 cm, by turning objects
-    into skins of loose cells; my audit reopened both and I closed the block. Depth rewards whatever surface stands
-    where the depth is, so the twin's form is now a rule: shell planes and one box per thing, nothing else. The form
-    check refuses all three of block 2's changes, on every dev room (<a href="depth-not-enough.html">when depth wasn't enough</a>)</td>
-    <td>A record of empty space: where the depth rays passed and where the camera walked, so every place is seen
-    solid, seen empty or never seen. A box may grow past its points only to a measured limit, and a wall is never
-    built where the camera walked</td></tr>
-    <tr><td>An object measure: of the objects the inputs saw, how many the twin boxes as one thing each, matched by
-    place against Apple's exhaustive CA-1M boxes. Dev at first: 15.8% (109 of 688), precision 33%. Reported, not yet
-    trusted: it must first agree with my eye on blind pairs</td>
-    <td>That test: the measure against my verdicts on fresh blind pairs, within 10 points of my own agreement with
-    myself on repeats</td></tr>
-    <tr><td>Things found by SAM 3.1's masks, linked across views, instead of a labelled segmenter. A prompting bug was
-    found by tracing the merges (43–60% of the frames' object pixels were never asked about) and fixed. Then a rule giving
-    pieces no mask covered to the group they touch. On 8 train rooms, recall 14.4% → 19.7% → 22.1%, at the cost of
-    duplicate boxes (precision 33.6% → 25.9%). My eye, blind: SAM 5, the old segmenter 3, the same 2; the grow rule
-    5, without it 1, the same 4. Both are on</td>
-    <td>Every baseline rebuilt with both on, then the loop's next block, once the measure agrees with my eye and no
-    large known defect is left</td></tr>
-    <tr><td>The structure tax: what the box form itself costs. With the right boxes (CA-1M's) in place of ours, dev's
-    seen depth error is 12.2 cm worse than the fused cells it came from, so a depth loss of that size is the form's
-    price, not a fault. Objects now lead what a change is accepted on; depth guards, within a tolerance set from this
-    measurement</td>
-    <td>5–8 test rooms scanned on my phone, in homes never scanned before</td></tr>
-    <tr><td>A literature review, every citation checked against the papers: how twins are measured, lifting masks to
-    3D, fitting boxes, walls and openings, naming with a vision model, poses and depth. Its decisions are taken one by
-    one: the empty-space record, objects first, doors and windows as parts of their wall, naming changes</td>
-    <td>Openings: doors, windows and passages, found by geometry, named once by the vision model</td></tr>
-    <tr><td>A room of my own through the whole pipeline, scanned with my capture app, as a dev room</td>
-    <td>Builds in parallel, to shorten a dev attempt</td></tr>
+    <tr><th>Built (15–22 December)</th><th>Next</th></tr>
+    <tr><td>The measure made exact. Two builds of the same code now come out identical to the byte, so a change's
+    effect on the train rooms is read directly, and comparisons use an exact paired test over rooms. The noise left is
+    what a change knocks on, so it is measured by a placebo that changes nothing that matters: each frame sent to SAM at
+    JPEG quality 94 instead of 95. It moved 7 to 10 matched objects with no real gain, and a fix must move more
+    (<a href="measure-first.html">the measure comes first</a>)</td>
+    <td>About 40 more train rooms with CA-1M's boxes. On 8 rooms, a fix whose gains sit in fewer than 6 of them can
+    never pass the test</td></tr>
+    <tr><td>New inputs: the whole walk. A run's 3 inputs and 20 keyframes covered a median 33% of the walk's mesh; every
+    photo frame would cover 63%. A run is now given every frame but 6 references, held back where the rest of the walk
+    also sees what they see. Rebuilt on that, the control boxes 30.1% of the objects its inputs saw (318 of 1,056 on
+    the 21 train and dev rooms CA-1M annotates), with a mean seen depth error of 17.9 cm against the laser. That is the
+    baseline every rebuilt stage is measured against</td>
+    <td>The rebuild's stages in pipeline order: the instances next, then the names. Then the rebuilt pipeline against
+    the control, end to end, with my blind pairs, and val once</td></tr>
+    <tr><td>The error budget, from an oracle ladder: truth put in place of one stage at a time. True boxes gave +10.8
+    matched objects a room; true instances +10.0, and all of the depth gain (4.1 cm); true masks +5.5 and far fewer
+    duplicate boxes; true names +0.5; the laser's own shell nothing. All together, the object measure goes from 30%
+    to 81%, which is every object with enough measured cells to be built
+    (<a href="rebuild.html">rebuilt from the inputs up</a>)</td>
+    <td>The instance stage, where most of the rest lies: on dev, true instances match 126 more objects than SAM's
+    masks through today's instance stage, and hold all of the depth still to win</td></tr>
+    <tr><td>Box fit rebuilt. On true instances, the old four-step fit matched no more objects than the simplest box,
+    the smallest one on the room's grid. Tried one at a time, only one step earned its place: cutting the cells'
+    extent at their 2nd and 98th percentiles. On the control's own instances, which carry stray cells, it gained 23
+    matched objects on dev over the simplest box and 6.3 cm of seen depth, level with true boxes on depth. Against
+    the old fit it matches at least as many, with one step in place of four. It is now the whole of box fit
+    (<a href="rebuild.html">rebuilt from the inputs up</a>)</td>
+    <td>What box fit still misses: sides no frame saw. Growing them out to measured empty space failed on the train
+    rooms in every form tried</td></tr>
+    <tr><td>Fuse measured and kept as it is: the fused cells sit a median 1.26 cm from the laser, and no rule tried
+    removes the 2.3% stray cells without taking more good ones. Apple's depth-only frames (LiDAR with no photo) fail
+    against the laser on 21 of 28 rooms. They stay out, because they are an artefact of how Apple filtered its photos,
+    and my scans have none. OfficeD's whole stream, fused, holds its poses: its floor band and wall layer are within
+    0.5 cm of its keyframes' (0.46 and 0.19 cm wider)</td>
+    <td>OfficeD's walk, drawn from that stream, built end to end</td></tr>
+    <tr><td>Masks kept, on a quarter of the frames. From geometry alone, with no masks, touching things merge and the
+    twin holds 34 of the 1,056 objects; with SAM's masks it holds 333, and seen depth on dev is 5.6 cm better, though
+    that interval crosses zero. SAM's
+    fault is pieces: of its masks prompted on an object, 60% cover only part of it. Read from 1 frame in 4, picked to
+    spread the cameras' poses, the masks hold as many objects (378) for a quarter of SAM's time: about 8 hours to cache
+    the 25 rooms where it took 31.5 (<a href="rebuild.html">rebuilt from the inputs up</a>)</td>
+    <td>SAM's pieces, put back together by the instance stage before any other masks are tried: true masks through
+    today's instance stage are worth 81 more objects on dev, but no depth</td></tr>
+    <tr><td>The shell's walls built to their full height. Today's shell built each wall only from 15 cm above the floor
+    to 15 cm below the ceiling, and the strips it left were boxed as things. Built to their full measured height,
+    against the simplest shell (every wall line kept), dev's seen depth is 3.7 cm better, 24 more objects match and 36
+    fewer boxes sit on the room's structure. That is with every instance boxed; in a full build the names drop part of
+    those strips, so the gain is likely smaller (<a href="rebuild.html">rebuilt from the inputs up</a>)</td>
+    <td>Today's four wall refusals, each tested alone under full height: together they earn 26 objects on dev, but no
+    depth</td></tr>
+    <tr><td>The namer against two others: gemma4 and Claude Opus 5.5 named no more objects right than Qwen 4 (Opus 117
+    of 151 against 115), and gave the same wrong kind on half or more of its errors. The pictures and the instances are
+    the limit, not the model</td>
+    <td>A judge for names that sees more: views of the whole object, unmerged instances</td></tr>
+    <tr><td>My capture app records a 10 Hz stream of colour, depth and confidence, with no frame dropped on its first
+    room. The instance stage is 12 times faster with its output byte for byte the same, and every stage's time is
+    recorded in the run</td>
+    <td>5–8 test rooms scanned on my phone, in homes never scanned before; then openings (doors, windows, passages)</td></tr>
   </table></div>
-  <p>Built before (4–9 December): the frozen splits, the score twice, the loop as commands over an append-only ledger,
-  and its dry run; the <a href="https://github.com/addisonbath/AommA/blob/main/CHANGELOG.md">changelog</a> lists each
-  publish. Everything in the left column is in the <a href="https://github.com/addisonbath/AommA">repository</a> with
-  its tests: the loop's rules are <code>specs/loop-protocol.md</code>, the score's <code>specs/score.md</code>, the
+  <p>Built before (4–14 December): the frozen splits, the score twice, the loop as commands over an append-only ledger
+  and its dry run, the pipeline end to end from the walk, block 2 and the form check it led to
+  (<a href="depth-not-enough.html">when depth wasn't enough</a>), the object measure against CA-1M's boxes, and things
+  found by SAM 3.1's masks. The <a href="https://github.com/addisonbath/AommA/blob/main/CHANGELOG.md">changelog</a>
+  lists each publish. Everything in the left column is in the <a href="https://github.com/addisonbath/AommA">repository</a>
+  with its tests: the loop's rules are <code>specs/loop-protocol.md</code>, the score's <code>specs/score.md</code>, the
   numbers and the reason for each <code>config/protocol.json</code>, and the code <code>src/aomma/</code>.</p>
 
   <div class="note"><strong>No held-out or test scores on this page, by rule.</strong> The numbers above come from
@@ -347,6 +375,11 @@
     twin's form; the form is now checked before any score is read.</li>
     <li><strong>Trace a disappointing result before judging the idea.</strong> SAM's first try lost to the old
     segmenter; tracing its merges found a bug that had left most object pixels unasked, and once fixed it won.</li>
+    <li><strong>Put truth in place of each stage before fixing any.</strong> It says how much each stage could
+    still give, so the work goes where the error is.</li>
+    <li><strong>Start from the simplest version.</strong> Box fit's four steps earned nothing over the smallest box;
+    tried alone, one of them earned its place: a small depth gain on perfect instances, and more objects too on
+    real ones.</li>
   </ul>
 </main>
 </body>

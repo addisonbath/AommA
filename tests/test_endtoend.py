@@ -129,6 +129,10 @@ def test_two_ladder_columns_pair_across_conditions_by_input_and_view():
              (_row("A", "v1", 6, seen_cm=4), _row("A", "v2", 20), _row("A", "v1", 40, inp="2.0"))]
     with pytest.raises(ValueError, match="differ"):  # e2e-compare's pairing keeps the condition
         e.compare_rows(photo, depth, seed=0)
+    # Asked for, the comparison pairs them by input and view alone and says which conditions it crossed.
+    crossed = e.compare_rows(photo, depth, seed=0, resamples=200, conditions_differ=True)
+    assert crossed["rows"] == 3 and crossed["conditions"] == {"before": ["photo"], "after": ["depth"]}
+    assert crossed["arkitscenes/lidar.capped_cm"]["mean_difference_cm"] == pytest.approx((6 + 20 + 40) / 3 - (10 + 30 + 50) / 3)
     first, second = e.pair_rows(photo, depth)
     assert (first.input, first.rows, first.a_cm, first.b_cm) == ("1.0", 2, 20, 13)
     assert (first.seen_rows, first.a_seen_cm, first.b_seen_cm) == (1, 8, 4)
@@ -210,3 +214,48 @@ def test_fixture_10_built_at_the_cap():
     seen[:15] = True  # 600 pixels: the 120 at the cap among them
     s = e.score_view(rendered, reference, np.ones(SHAPE, bool), seen)
     assert s.built_at_cap_seen == pytest.approx(0.2) and s.built_at_cap_unseen == pytest.approx(0)
+
+
+def _dense_folder(tmp_path, name, run_dir=None, condition="dense"):
+    """A score folder of one per-venue (dense) run named as the baseline's, scored from `run_dir` (None: an old
+    folder whose rows do not name it)."""
+    import json
+    row = {**_row("A", "v1", 10), "input": None, "condition": condition, "run": "20261214-venue-A-dense"}
+    if run_dir is not None:
+        row["run_dir"] = str(run_dir)
+    (tmp_path / name).mkdir()
+    (tmp_path / name / "views.jsonl").write_text(json.dumps(row) + "\n")
+    return tmp_path / name
+
+
+def test_twin_form_and_objects_read_each_arms_runs_where_they_were_scored(tmp_path, monkeypatch):
+    from aomma.scoring import form, objects
+
+    # Both arms are copies outside runs/ that keep the baseline's run name; the baseline is in runs/ too.
+    control, assoc = (tmp_path / "arms" / arm / "20261214-venue-A-dense" for arm in ("control", "assoc"))
+    for run in (control, assoc, tmp_path / "runs" / "20261214-venue-A-dense"):
+        run.mkdir(parents=True)
+    read: dict[str, list] = {"form": [], "objects": []}
+    monkeypatch.setattr(form, "check_run", lambda run: read["form"].append(run) or form.Form(True))
+    monkeypatch.setattr(objects, "score_run", lambda run: read["objects"].append(run) or None)
+    monkeypatch.chdir(tmp_path)
+    before = _dense_folder(tmp_path, "a", control.relative_to(tmp_path))
+    after = _dense_folder(tmp_path, "b", assoc.relative_to(tmp_path), condition="dense+assoc")
+    result = e.compare_scores(before, after, seed=0, conditions_differ=True)
+    assert [p.parent.name for p in read["form"]] == ["control", "assoc"]
+    assert [p.parent.name for p in read["objects"]] == ["control", "assoc"]
+    assert "runs_unread" not in result and result["form"]["after"]["checked"] == 1
+    assert "conditions: dense -> dense+assoc" in e.describe_comparison(result)
+
+
+def test_runs_that_cannot_be_found_as_scored_are_not_guessed_from_runs(tmp_path, monkeypatch):
+    from aomma.scoring import form
+
+    monkeypatch.setattr(form, "check_run", lambda run: pytest.fail(f"read {run}"))
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "runs" / "20261214-venue-A-dense").mkdir(parents=True)
+    old = e.compare_scores(_dense_folder(tmp_path, "a"), _dense_folder(tmp_path, "b"), seed=0)
+    assert "form" not in old and "score it again" in old["runs_unread"]
+    assert "twin form and objects not compared" in e.describe_comparison(old)
+    gone = e.compare_scores(_dense_folder(tmp_path, "c", "lab/elsewhere/run"), _dense_folder(tmp_path, "d", "x"), seed=0)
+    assert "not on this machine" in gone["runs_unread"]

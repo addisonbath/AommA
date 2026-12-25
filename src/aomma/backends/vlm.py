@@ -1,6 +1,9 @@
 """Vision-language model backends: one image and one prompt in, JSON text out."""
 
 import base64
+import json
+import subprocess
+import tempfile
 import time
 from dataclasses import asdict, dataclass
 from typing import Protocol
@@ -209,6 +212,67 @@ class AnthropicVLM:
         return text, usage
 
 
+# The Claude Code CLI asks with no system prompt of its own when given one; this one says only what the API backend's
+# bare request implies, so the two paths differ as little as the CLI allows.
+CLAUDE_CODE_SYSTEM = "Answer the question about the image."
+# A CLI ask took 2.7 s on a meaning ask; five minutes covers thinking and a slow start.
+CLAUDE_CODE_TIMEOUT_S = 300
+
+
+class ClaudeCodeVLM:
+    """A Claude model asked through the Claude Code CLI (`claude -p`), signed in with the user's subscription, so no API
+    key is needed. One process per ask: the image as sent, in the message itself; the reply schema enforced by the CLI
+    (`--json-schema`); no tools, no settings, MCP servers or session files, so nothing but the ask reaches the model."""
+
+    def __init__(self, model: str, effort: str):
+        self.model = model
+        self.effort = effort
+
+    def command(self, schema: dict) -> list[str]:
+        return ["claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+                "--json-schema", json.dumps(schema), "--model", self.model, "--effort", self.effort,
+                "--system-prompt", CLAUDE_CODE_SYSTEM, "--tools", "", "--setting-sources", "",
+                "--strict-mcp-config", "--no-session-persistence"]
+
+    def ask(
+        self, image_jpeg: bytes, prompt: str, schema: dict, label: str = "", ticket: int | None = None
+    ) -> tuple[str, Usage]:
+        # A cloud model does not use the shared machine, so it does not queue.
+        prompt, schema = box_wording(prompt, schema)
+        message = {"type": "user", "message": {"role": "user", "content": [
+            {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
+                                         "data": base64.standard_b64encode(image_jpeg).decode()}},
+            {"type": "text", "text": prompt}]}}
+        start = time.monotonic()
+        # Run outside the repo, so no project instructions are picked up.
+        done = subprocess.run(self.command(schema), input=json.dumps(message) + "\n", capture_output=True, text=True,
+                              timeout=CLAUDE_CODE_TIMEOUT_S, cwd=tempfile.gettempdir())
+        return parse_claude_code(done.stdout, done.stderr, time.monotonic() - start)
+
+
+def parse_claude_code(stdout: str, stderr: str, seconds: float) -> tuple[str, Usage]:
+    """The reply and usage from `claude -p`'s stream-json output: its last `result` line. The model named is every
+    model that answered, joined, so an answer from any model but the one asked for shows in the ask's record."""
+    results = [line for line in (json.loads(s) for s in stdout.splitlines() if s.strip()) if line.get("type") == "result"]
+    if not results:
+        raise RuntimeError(f"claude -p gave no result: {stderr.strip()[:500]}")
+    result = results[-1]
+    if result.get("is_error") or result.get("structured_output") is None:
+        raise RuntimeError(f"claude -p failed ({result.get('subtype')}): {str(result.get('result'))[:500]}")
+    models = result.get("modelUsage") or {}
+    usage = Usage(
+        model="+".join(sorted(models)),
+        input_tokens=sum(m.get("inputTokens", 0) + m.get("cacheReadInputTokens", 0)
+                         + m.get("cacheCreationInputTokens", 0) for m in models.values()),
+        output_tokens=sum(m.get("outputTokens", 0) for m in models.values()),
+        seconds=round(seconds, 1),
+        # Not paid per token: the subscription's own usage limit stops the CLI, so the run's billed-token cap (sized
+        # for the API; a dense venue's 35-70 asks at about 2.5k tokens each pass it) does not apply.
+        billed=False,
+    )
+    return json.dumps(result["structured_output"]), usage
+
+
 def make_vlm(config: VLMConfig, queue: JobQueue | None = None, run: str = "", sampling: dict | None = None) -> VLM:
     """Build the configured backend. `queue` and `run` put a local model's questions in the harness's job queue;
     `sampling` is a noise draw's temperature and seed (local models only)."""
@@ -218,6 +282,8 @@ def make_vlm(config: VLMConfig, queue: JobQueue | None = None, run: str = "", sa
         return OllamaVLM(config.url, config.model, queue, run, sampling)
     if sampling:
         raise SystemExit(f"{config.model}: a noise draw's seeded sampling needs a local model")
+    if config.backend == "claude-code":
+        return ClaudeCodeVLM(config.model, config.effort)
     return AnthropicVLM(config.model, config.effort)
 
 

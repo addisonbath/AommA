@@ -42,7 +42,7 @@ def local_config_path() -> Path | None:
 
 
 class VLMConfig(BaseModel):
-    backend: Literal["ollama", "anthropic"]
+    backend: Literal["ollama", "anthropic", "claude-code"]
     model: str
     url: str | None = None
     effort: str = "low"

@@ -52,6 +52,42 @@ def test_nothing_is_built_where_nothing_was_measured():
     assert np.isinf(S.render([floor], outside, k, (20, 20), (20, 20))).all()
 
 
+def _wall_heights(planes):
+    """Each wall's built cells' lowest and highest edge, in metres up."""
+    out = []
+    for w in (p for p in planes if p.kind == "wall"):
+        rows = np.nonzero(w.mask.any(0))[0]
+        out.append((w.origin[2] + rows.min() * S.CELL_M, w.origin[2] + (rows.max() + 1) * S.CELL_M))
+    return out
+
+
+def test_walls_are_built_in_their_band_unless_full_height_is_on(monkeypatch):
+    # Off: built only from the band's points, 15 cm clear of the floor (0) and ceiling (2.5).
+    monkeypatch.setattr(S, "WALLS_FULL_HEIGHT", False)
+    for low, high in _wall_heights(S.build(_room())[0]):
+        assert low >= 0.10 and high <= 2.40
+    # On: fitted the same, built from the floor to the ceiling where the points lie.
+    monkeypatch.setattr(S, "WALLS_FULL_HEIGHT", True)
+    planes, found = S.build(_room())
+    assert found["walls"]["kept"] == 4
+    for low, high in _wall_heights(planes):
+        assert low <= 0.05 and high >= 2.45
+
+
+def test_a_full_height_wall_takes_no_points_past_its_length(monkeypatch):
+    monkeypatch.setattr(S, "WALLS_FULL_HEIGHT", True)
+    room = _room()
+    # A strip on the x = 0 wall's line, 1 m past its end (the room is 3 m deep) and under the band's bottom edge, so
+    # the fit never sees it: it is not the wall's.
+    past, past_n = _surface([0, 4.0, 0], [0, 0.5, 0], [0, 0, 0.12], [1, 0, 0])
+    planes, _ = S.build(F.fuse([(room.points, room.normals), (past, past_n)]))
+    [wall] = [p for p in planes if p.kind == "wall" and np.allclose(p.normal, [1, 0, 0]) and abs(p.origin[0]) < 0.05]
+    built = np.argwhere(wall.mask)
+    centres = wall.origin + np.outer(built[:, 0] + 0.5, wall.u * S.CELL_M) + np.outer(built[:, 1] + 0.5, wall.v * S.CELL_M)
+    assert centres[:, 2].min() < 0.05
+    assert centres[:, 1].max() < 3.05 and centres[:, 1].min() > -0.05
+
+
 def test_a_floor_with_much_measured_below_it_is_refused():
     room = _room()
     total = room.counts.sum()
@@ -64,6 +100,45 @@ def test_a_floor_with_much_measured_below_it_is_refused():
     assert floor is None and info["refused"] and info["level"] == pytest.approx(0, abs=0.011)
     floor, info = S.level_plane("floor", below(int(0.005 * total)))
     assert floor is not None and 0 < info["beyond_share"] < S.BELOW_SHARE
+
+
+def test_the_simplest_shell_gives_a_box_room_the_same_walls(monkeypatch):
+    monkeypatch.setattr(S, "SIMPLEST_SHELL", True)
+    planes, found = S.build(_room())
+    walls = [p for p in planes if p.kind == "wall"]
+    assert len(walls) == 4 and found["walls"]["kept"] == 4
+    faces = sorted((tuple(np.round(w.normal, 3)), round(float(w.origin @ w.normal), 2)) for w in walls)
+    assert faces == [((-1.0, 0.0, 0.0), -4.0), ((0.0, -1.0, 0.0), -3.0), ((0.0, 1.0, 0.0), 0.0), ((1.0, 0.0, 0.0), 0.0)]
+
+
+def _room_with_cabinet():
+    """The box room with a cabinet's front 60 cm out from the wall at y = 0: 2 m wide, from 0.2 to 0.9 m up, facing
+    into the room, the wall measured behind it."""
+    room = _room()
+    front = _surface([1, 0.6, 0.2], [2, 0, 0], [0, 0, 0.7], [0, 1, 0])
+    return F.fuse([(room.points, room.normals), front])
+
+
+def test_a_cabinet_front_is_no_wall_today_but_a_wall_in_the_simplest_shell(monkeypatch):
+    today, found = S.build(_room_with_cabinet())
+    assert sum(p.kind == "wall" for p in today) == 4
+    assert found["walls"]["refused"]["seen through"] + found["walls"]["found"] - found["walls"]["kept"] >= 1
+    monkeypatch.setattr(S, "SIMPLEST_SHELL", True)
+    simplest, found = S.build(_room_with_cabinet())
+    walls = [p for p in simplest if p.kind == "wall"]
+    assert len(walls) == 5 and sum(found["walls"]["refused"].values()) == 0
+    [front] = [w for w in walls if abs(float(w.origin @ w.normal) - 0.6) < 0.03]
+    assert tuple(np.round(front.normal, 3)) == (0.0, 1.0, 0.0)
+
+
+def test_the_simplest_shell_keeps_a_floor_with_much_measured_below_it(monkeypatch):
+    room = _room()
+    count = int(0.02 * room.counts.sum())
+    points = np.c_[np.linspace(0.5, 3.5, count), np.full(count, 1.5), np.full(count, -0.5)]
+    fused = F.fuse([(room.points, room.normals), (points, np.tile([1.0, 0, 0], (count, 1)))])
+    monkeypatch.setattr(S, "SIMPLEST_SHELL", True)
+    floor, info = S.level_plane("floor", fused)
+    assert floor is not None and info["beyond_share"] > S.BELOW_SHARE and not info.get("refused")
 
 
 def test_the_shell_file_reads_back_the_same_planes(tmp_path):

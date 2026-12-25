@@ -71,6 +71,29 @@ BEHIND_MAX_M = 1.5
 OVERLAP = 0.5
 # The wall search is seeded; the seed is written with the shell.
 SEED = 0
+# Off: a wall is built only where its fitting band's points lie (floor +15 cm to ceiling -15 cm), as fitted. On: it
+# is still fitted in that band, then built from every sideways point within `INLIER_M` of its line and along its
+# length, from the floor to the ceiling, which is still only what was measured. Off, 42-49% of the true walls' cells
+# within 15 cm of the floor or ceiling are left to the instance stage, against 12-19% at mid-height
+# (lab/20261215-pipeline-review, the shell agent), and the strips they form are boxed as objects or called part of the
+# room. Counted offline on the dense+assoc train rooms, the full-height walls take 3% of the off-shell cells and most
+# of 49 instances, 23 of them boxed; taking only those boxes out moves boxes on structure 39 to 35 and no matched
+# object (lab/20261218-wall-height). On by default: on the shell bench, with every instance boxed and against walls
+# in their band, it took boxes on structure 340 to 268 over the 21 keyed venues (-44 on the 14 dev ones, p 0.002),
+# matched no fewer objects (-2 on dev, p 0.383 for a fall) and gave 4.10 cm better seen depth on dev [-6.59, -1.96],
+# better on all 16 dev venues; against the simplest shell -3.72 cm [-6.61, -1.23] and +24 matched. False shell rose
+# 0.024 to 0.025 on dev against the band (lab/20261221-shell-bench).
+WALLS_FULL_HEIGHT = True
+# On: the stage's simplest version, the floor and ceiling from the height histogram and walls by plain line fits, for
+# today's four rules to be judged against. No floor (ceiling) is refused for what lies beyond it (`BELOW_SHARE`); every
+# line the search finds with `MIN_CELLS` cells is a wall, built where its points in the band lie along the whole line,
+# with no run, length, fill or height judged (`MIN_LENGTH_M`, `MIN_FILLED`, `MIN_HEIGHT_M`), no frames' look past it
+# (`SEEN_PAST_M`) and no parallel wall behind it (`PARALLEL_DEG`). The search's caps (`MAX_WALLS`, `MAX_TRIES`) stay:
+# they bound its cost, not what it judges a wall. On the 9 train shells the four rules refused 75 lines and dropped 3
+# walls (lab/20261221-shell-diagnosis). Together, on 16 dev venues, they cost 2 of the laser's 129 walls, halved false
+# shell (0.045 to 0.024) and matched 26 more objects (p 0.004), at no change in seen depth or boxes on structure: the
+# simplest version's extra walls are mostly not walls and take things' cells (lab/20261221-shell-bench).
+SIMPLEST_SHELL = False
 
 SHELL_FILE = "shell.json"
 SHELL_USD = "shell.usda"
@@ -152,7 +175,7 @@ def level_plane(kind: str, fused: Fused) -> tuple[Plane | None, dict]:
     w = fused.counts.astype(float)
     beyond = float((w * (z < level - BELOW_M)).sum() / w.sum() if floor else (w * (z > level + BELOW_M)).sum() / w.sum())
     info |= {"level": level, "beyond_share": beyond}
-    if beyond > BELOW_SHARE:
+    if beyond > BELOW_SHARE and not SIMPLEST_SHELL:
         info["refused"] = True
         return None, info
     on = facing & (np.abs(z - level) <= ON_LEVEL_M)
@@ -201,6 +224,18 @@ def walls(fused: Fused, floor_z: float | None, ceiling_z: float | None, seed: in
         ahead = (plan - centre) @ normal
         span = (plan - centre) @ along
         on = np.abs(ahead) < INLIER_M
+        if SIMPLEST_SHELL:
+            # The whole line is the wall: no run, no verdict.
+            if on.sum() < 3:
+                plan, pts, nrm = plan[~best], pts[~best], nrm[~best]
+                continue
+            lo, hi = float(span[on].min()), float(span[on].max())
+            face = float(np.median(ahead[on]))
+            found.append((centre + normal * face, along, normal, pts[on], _full_height(
+                fused, centre, along, normal, lo, hi, floor_z, ceiling_z, level) if WALLS_FULL_HEIGHT else pts[on]))
+            clear = (np.abs(ahead) < LAYER_M) & (span >= lo - CLEAR_PAST_M) & (span <= hi + CLEAR_PAST_M)
+            plan, pts, nrm = plan[~clear], pts[~clear], nrm[~clear]
+            continue
         stretches = np.floor(span[on] / BIN_M).astype(int)
         bins = np.unique(stretches)
         runs = np.split(bins, np.flatnonzero(np.diff(bins) > GAP_M / BIN_M) + 1)
@@ -223,17 +258,21 @@ def walls(fused: Fused, floor_z: float | None, ceiling_z: float | None, seed: in
             if past.sum() > SEEN_PAST_RATIO * on.sum():
                 verdict = "seen through"
             else:
-                found.append((centre + normal * face, along, normal, pts[on]))
+                found.append((centre + normal * face, along, normal, pts[on], _full_height(
+                    fused, centre, along, normal, lo, hi, floor_z, ceiling_z, level) if WALLS_FULL_HEIGHT else pts[on]))
         if verdict:
             refused[verdict] += 1
         clear = (np.abs(ahead) < LAYER_M) & (span >= lo - CLEAR_PAST_M) & (span <= hi + CLEAR_PAST_M)
         clear |= best & ~within if verdict else np.zeros_like(clear)
         plan, pts, nrm = plan[~clear], pts[~clear], nrm[~clear]
     keep = []
-    for i, (c, a, n, p) in enumerate(found):
+    for i, (c, a, n, p, built) in enumerate(found):
         span_i = (p[:, :2] - c) @ a
         thing = False
-        for j, (c2, a2, _, p2) in enumerate(found):
+        if SIMPLEST_SHELL:
+            keep.append((c, a, n, p, built))
+            continue
+        for j, (c2, a2, _, p2, _) in enumerate(found):
             if i == j or abs(a @ a2) < np.cos(np.radians(PARALLEL_DEG)):
                 continue
             behind = (c2 - c) @ n
@@ -245,18 +284,34 @@ def walls(fused: Fused, floor_z: float | None, ceiling_z: float | None, seed: in
                 thing = True
                 break
         if not thing:
-            keep.append((c, a, n, p))
+            keep.append((c, a, n, p, built))
     planes = []
-    for c, a, n, p in keep:
+    for c, a, n, _, built in keep:
         u = np.array([a[0], a[1], 0.0])
         v = np.array([0, 0, 1.0])
         base = np.array([c[0], c[1], 0.0])
-        lo, mask = _mask_from(np.c_[(p - base) @ u, p[:, 2]])
+        lo, mask = _mask_from(np.c_[(built - base) @ u, built[:, 2]])
         planes.append(Plane("wall", base + lo[0] * CELL_M * u + lo[1] * CELL_M * v, u, v, np.array([n[0], n[1], 0.0]),
                             mask))
-    spread = [float(np.median(np.abs((p[:, :2] - c) @ n))) for c, _, n, p in keep]
+    spread = [float(np.median(np.abs((p[:, :2] - c) @ n))) for c, _, n, p, _ in keep]
     return planes, {"found": len(found), "kept": len(keep), "refused": refused,
                     "spread_m": float(np.median(spread)) if spread else None}
+
+
+def _full_height(fused: Fused, centre: np.ndarray, along: np.ndarray, normal: np.ndarray, lo: float, hi: float,
+                 floor_z: float | None, ceiling_z: float | None, level: float) -> np.ndarray:
+    """The points a wall fitted in its band is built from when `WALLS_FULL_HEIGHT` is on: every sideways point on its
+    line (within `INLIER_M`, as its band's points were taken) and along its found length, between the floor and the
+    ceiling where they were found; past an unfound one, as far as points were measured."""
+    z = fused.points[:, 2]
+    plan = fused.points[:, :2] - centre
+    span = plan @ along
+    keep = (np.abs(fused.normals[:, 2]) < level) & (np.abs(plan @ normal) < INLIER_M) & (span >= lo) & (span <= hi)
+    if floor_z is not None:
+        keep &= z >= floor_z
+    if ceiling_z is not None:
+        keep &= z <= ceiling_z
+    return fused.points[keep]
 
 
 def build(fused: Fused, seed: int = SEED) -> tuple[list[Plane], dict]:

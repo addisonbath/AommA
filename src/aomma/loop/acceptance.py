@@ -139,6 +139,9 @@ def _form(comparison: dict) -> list[Check]:
     refused, on dev and val alike, whatever its scores. A baseline already out of form is reported, not judged: the
     change did not make it so. No check where the comparison has no twins (one-photo runs)."""
     form = comparison.get("form")
+    if not form and comparison.get("runs_unread"):
+        # The twins exist but their runs could not be read as scored: undecided, never passed unchecked.
+        return [Check("twin form kept", None, f"not checked: {comparison['runs_unread']}")]
     if not form:
         return []
     after, before = form["after"], form["before"]

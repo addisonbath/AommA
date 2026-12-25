@@ -75,6 +75,11 @@ def add_parsers(sub: argparse._SubParsersAction) -> None:
                    help="also check the run folders listed in this file, one a line (an earlier round's import log)")
     p.add_argument("--expect", default="", help="comma-separated changes the arm has on, as lab/with.py names them (none: today's defaults)")
     p.set_defaults(run=_run_switches_check)
+    p = sub.add_parser("vlm-check", help="whether one model under one Ollama version answered every given run's asks (those reused from a baseline aside), as two arms must have been to be compared: a rebuild repeats exactly only then; exits 1 otherwise")
+    p.add_argument("runs", type=Path, nargs="*")
+    p.add_argument("--runs-from", type=Path, action="append", default=[],
+                   help="also the run folders listed in this file, one a line (a round's copy or import log)")
+    p.set_defaults(run=_run_vlm_check)
     p = sub.add_parser("tunables", help="what the agent loop may change: every pipeline constant, setting and switch, against config/tunables.json; exits 1 on drift")
     p.add_argument("--write", action="store_true", help="write the registry again from the code (puts any change in the diff)")
     p.add_argument("--list", action="store_true", help="print every tunable with its value and reason")
@@ -192,6 +197,27 @@ def _run_switches_check(args: argparse.Namespace) -> None:
           f"{len(args.runs)} runs built with {', '.join(names) or 'today' + chr(39) + 's defaults'}, as expected")
     if problems:
         raise SystemExit(f"{len(problems)} switch differences in {len({p.split(':')[0] for p in problems})} runs")
+
+
+def _run_vlm_check(args: argparse.Namespace) -> None:
+    """`aomma vlm-check`."""
+    from collections import Counter
+
+    from aomma.vlm import asks
+
+    runs = [*args.runs, *runs_listed(args.runs_from)]
+    if not runs:
+        raise SystemExit("no runs to check")
+    answered = [asks.answered_by(run) for run in runs]
+    counts = Counter(tuple(pair) for pairs in answered for pair in pairs)
+    for (model, version), n in sorted(counts.items()):
+        print(f"{model} under Ollama {version or '(none recorded)'}: answered asks in {n} runs")
+    if silent := sum(1 for pairs in answered if not pairs):
+        print(f"{silent} runs with no ask the model answered (all reused from a baseline, or none recorded)")
+    if asks.mixed(answered):
+        raise SystemExit(f"{len(counts)} models or Ollama versions answered these {len(runs)} runs: compare only arms "
+                         f"one answered, or build the baseline again")
+    print(f"{len(runs)} runs: one model under one Ollama version answered every ask the model was asked")
 
 
 def _run_tunables(args: argparse.Namespace) -> None:

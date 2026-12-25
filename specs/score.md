@@ -149,8 +149,10 @@ input selection; anything else is an error, not a smaller comparison.
   or pixels: views of one room share walls, dropout and tracking error.
 - Reported with the number of venues, and each reference (lidar, laser) and each variant (whole, seen) apart.
 - **MDE** (minimum detectable effect) = 2.80 x the standard deviation of the resampled means: the true difference
-  this many venues would put outside a two-sided 95% interval 80% of the time. Meaningful on a noise pair (the same
-  code built twice), where it sets what dev's size can detect.
+  this many venues would put outside a two-sided 95% interval 80% of the time, for a change as varied from venue to
+  venue as the one compared. On two builds of the same code it is 0, since a build asked in the same order with one
+  asker repeats exactly (`lab/20261214-baseline-sam-b`); it says what dev's size can detect only where the arms
+  differ: a change, or a placebo that should change nothing.
 
 ## Fixtures (both implementations must give these exactly, to 1e-6)
 

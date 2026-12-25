@@ -68,10 +68,59 @@ function photoView() {
   resize();
 }
 
+// A twin has no textures, and the even white light that suits a photo's textures leaves it all white: its parts are
+// coloured by kind instead (named on their nodes: floor_1, wall_2, ceiling_1, box_7) and lit from one side so faces
+// read apart. Boxes take the plan picture's colours by instance (dashboard/venue.py, PALETTE), so the two agree.
+const PALETTE = [0xe6194b, 0x3cb44b, 0x0082c8, 0xf58230, 0x911eb4, 0x46c8c8, 0xf032e6, 0xa0a014, 0x008080, 0xaa6e28,
+                 0x800000, 0x000080];
+const SHELL = {floor: 0xc9b48f, wall: 0x9fb3c8, ceiling: 0xddd8cc};
+const ceilings = [];
+// Only a page that says so (twin=1) gets the twin's colours: chapter 1's scenes name their walls the same way.
+const twin = new URLSearchParams(location.search).get("twin") === "1";
+
+function colourTwin(root) {
+  let found = false;
+  root.traverse((node) => {
+    if (!node.isMesh) return;
+    let part = node;
+    while (part && !/^(floor|ceiling|wall|box)_\d+$/.test(part.name)) part = part.parent;
+    if (!part) return;
+    found = true;
+    const [, kind, id] = part.name.match(/^(floor|ceiling|wall|box)_(\d+)$/);
+    const geometry = node.geometry;
+    const triangles = (geometry.index ? geometry.index.count : geometry.attributes.position.count) / 3;
+    // A box is 12 triangles; a thing drawn as its measured cells is many small squares.
+    const surface = kind === "box" && triangles > 12;
+    const colour = new THREE.Color(kind === "box" ? PALETTE[Number(id) % PALETTE.length] : SHELL[kind]);
+    if (surface) colour.lerp(new THREE.Color(0xffffff), 0.4);
+    node.material = new THREE.MeshLambertMaterial({color: colour, side: surface ? THREE.DoubleSide : THREE.FrontSide});
+    if (kind === "box" && !surface) {
+      node.add(new THREE.LineSegments(new THREE.EdgesGeometry(geometry, 30), new THREE.LineBasicMaterial({color: 0x1c1c1a})));
+    }
+    if (kind === "ceiling") ceilings.push(node);
+  });
+  return found;
+}
+
 const loader = new GLTFLoader();
 loader.setDRACOLoader(new DRACOLoader().setDecoderPath("https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/libs/draco/"));
 loader.load(source, (gltf) => {
   scene.add(gltf.scene);
+  if (twin && colourTwin(gltf.scene)) {
+    scene.environment = null;
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8a80, 1.4));
+    const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+    sun.position.set(0.6, 1.0, 0.4);  // from above and to one side, so walls facing different ways shade differently
+    scene.add(sun);
+    // The light that follows the camera keeps whatever faces the eye readable from any side.
+    const head = new THREE.DirectionalLight(0xffffff, 0.5);
+    head.target.position.set(0, 0, -1);
+    camera.add(head, head.target);
+    scene.add(camera);
+    // The ceiling is hidden, so the room is seen from above.
+    for (const node of ceilings) node.visible = false;
+    document.getElementById("photo-view").textContent = "Reset view";
+  }
   scene.updateMatrixWorld(true);
 
   const bounds = new THREE.Box3();

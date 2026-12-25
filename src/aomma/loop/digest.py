@@ -132,8 +132,11 @@ def digest(entries: list[Entry], end: datetime) -> str:
         decided = len(blocks.decided_in(entries, block.block))
         lines.append(f"Block {block.block} under way: {decided} of {block.size} proposals decided, confirmed on "
                      f"{block.condition}, val {block.val_venues} venues.")
-    lines.append(f"Since the loop began: {s.outcomes['accepted']} accepted, {s.outcomes['rejected']} rejected, "
-                 f"{s.outcomes['abandoned']} abandoned; {len(s.open_proposals)} open.")
+    reopened = sum(1 for t in audit.tallies(entries) if t.finding == "reopen")
+    lines.append(f"Since the loop began: {s.outcomes['accepted']} accepted"
+                 + (f" ({reopened} of them reopened by the audit)" if reopened else "")
+                 + f", {s.outcomes['rejected']} rejected, {s.outcomes['abandoned']} abandoned; "
+                 f"{len(s.open_proposals)} open.")
 
     lines += ["", "## For the user", ""]
     asks = []

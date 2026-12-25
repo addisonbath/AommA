@@ -375,13 +375,27 @@ class Recording(Capture):
         return Mesh(vertices @ _z_up_to_y_up()[:3, :3].T, faces)
 
 
-def open_recording(folder: Path, roles_file: Path | None = None, audit_file: Path | None = None) -> Recording:
-    """A recording with its frozen shot roles and its audit verdict, where these exist yet."""
-    roles_file, audit_file = roles_file or SHOT_ROLES, audit_file or POSE_AUDIT
+def open_recording(folder: Path, roles_file: Path | None = None, audit_file: Path | None = None,
+                   protocol: str = "drawn") -> Recording:
+    """A recording with its frozen shot roles and its audit verdict, where these exist yet, under `protocol`
+    (`capture.PROTOCOLS`): "drawn" reads the shot roles and the 23-frame audit, "walk" the walk's draw and its own
+    audit (`data.walk`)."""
     video = Path(folder).name
-    roles = json.loads(roles_file.read_text())["videos"].get(video, {}) if roles_file.exists() else {}
+    if protocol == "walk":
+        from aomma.data import walk
+
+        roles = walk.roles_of(video, roles_file)
+        audit_file = audit_file or walk.AUDIT
+    elif protocol == "drawn":
+        roles_file = roles_file or SHOT_ROLES
+        roles = json.loads(roles_file.read_text())["videos"].get(video, {}) if roles_file.exists() else {}
+        audit_file = audit_file or POSE_AUDIT
+    else:
+        raise ValueError(f"unknown protocol {protocol!r}")
     audit = json.loads(audit_file.read_text()).get(video, {}) if audit_file.exists() else {}
-    return Recording(folder, roles=roles, audited=bool(audit.get("passed")), sky=sky_of(video))
+    recording = Recording(folder, roles=roles, audited=bool(audit.get("passed")), sky=sky_of(video))
+    recording.protocol = protocol
+    return recording
 
 
 def sky_of(video: str, metadata: Path | None = None) -> str:
@@ -547,6 +561,24 @@ def _path_positions(views: list[View]) -> np.ndarray:
     return np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(centres, axis=0), axis=1))]
 
 
+def spread_from(view: View, taken: list[View], apart_m: float, apart_deg: float) -> float:
+    """How far `view` is from its nearest taken view, position and heading each in units of their "apart" limit:
+    turning on the spot gives new views as surely as walking."""
+    return min(max(metres / apart_m, degrees / apart_deg) for metres, degrees in (view.distance_to(t) for t in taken))
+
+
+def farthest_first(candidates: list[View], count: int, taken: list[View], apart_m: float, apart_deg: float
+                   ) -> list[View]:
+    """Up to `count` of `candidates`, each the one farthest (`spread_from`) from the views taken so far."""
+    chosen: list[View] = []
+    candidates = list(candidates)
+    while candidates and len(chosen) < count:
+        best = max(candidates, key=lambda v: spread_from(v, taken + chosen, apart_m, apart_deg))
+        chosen.append(best)
+        candidates.remove(best)
+    return chosen
+
+
 def choose_roles(recording: Recording, rule: RoleRule) -> dict[str, str]:
     """Which of a recording's frames are inputs and which references, by `rule`; frames with no depth are never shots.
 
@@ -575,22 +607,9 @@ def choose_roles(recording: Recording, rule: RoleRule) -> dict[str, str]:
                    for metres, degrees in (v.distance_to(i) for i in inputs))
 
     candidates = [v for v in views if v not in inputs and apart(v)]
-    def spread(v: View, taken: list[View]) -> float:
-        """How far `v` is from its nearest taken view, position and heading each in units of their "apart" limit:
-        turning on the spot gives new views as surely as walking."""
-        return min(max(metres / rule.apart_m, degrees / rule.apart_deg) for metres, degrees in (v.distance_to(t) for t in taken))
-
-    def farthest_first(candidates: list[View], count: int, taken: list[View]) -> list[View]:
-        chosen: list[View] = []
-        candidates = list(candidates)
-        while candidates and len(chosen) < count:
-            best = max(candidates, key=lambda v: spread(v, taken + chosen))
-            chosen.append(best)
-            candidates.remove(best)
-        return chosen
-
-    references = farthest_first(candidates, rule.references, inputs)
-    filtered = farthest_first([v for v in recording.filtered_views if apart(v)], rule.filtered, inputs + references)
+    references = farthest_first(candidates, rule.references, inputs, rule.apart_m, rule.apart_deg)
+    filtered = farthest_first([v for v in recording.filtered_views if apart(v)], rule.filtered, inputs + references,
+                              rule.apart_m, rule.apart_deg)
     return ({v.name: "input" for v in inputs} | {v.name: "reference" for v in references}
             | {v.name: "filtered" for v in filtered})
 
@@ -934,12 +953,14 @@ def import_venue(recording: Recording, runs: Path = Path("runs"), condition: str
     recording and the condition, no shot and no photo; the run gets its frames only through `capture.inputs`.
     Refused until the recording's keyframes are drawn and its poses pass the audit, which `inputs` would refuse
     later anyway."""
-    from aomma.data.capture import PER_VENUE, start_venue_run
-    from aomma.data.keyframes import given
+    from aomma.data.capture import CONDITIONS, PER_VENUE, start_venue_run
+    from aomma.data.keyframes import association, given
 
     if condition not in PER_VENUE:
         raise SystemExit(f"{condition!r} is a run per input shot: import_recording")
     given(recording)
+    if "association" in CONDITIONS[condition]:
+        association(recording)
     return start_venue_run(recording, runs, condition, f"arkitscenes-{recording.video_id}", "arkitscenes")
 
 

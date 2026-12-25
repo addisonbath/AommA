@@ -7,9 +7,16 @@ into skins gained 3-8 cm seen depth on dev and val and still made the twin worse
 the same prim names a box uses (`/box_<instance>`), so the check reads the geometry, not the names:
 
 - a shell plane (`/<kind>_<n>/Geom`, kind floor, ceiling or wall) is a mesh of quads whose points all lie on one plane;
-- a box (`/box_<n>/Geom`) is a closed mesh of six flat rectangles on eight corners: a cuboid, any size or turn;
+- a box (`/box_<n>/Geom`) is a closed mesh of six flat rectangles on eight corners: a cuboid, standing upright (one
+  edge within `UPRIGHT_DEG` of +z, as boxes are fitted in the gravity frame), turned any way about the vertical;
 - `/Camera` is the camera the depth renderer needs;
 - anything else is outside the form.
+
+Boxes reaching more than `MEASURED_MARGIN_M` past everything the run measured (the bounds of its fused cells) are
+counted and reported, not refused: today's box fitting grows some faces past the room's measured edge (5 of 18 dev
+baselines and 3 of 10 train twins, by 5-20 cm, on 14 December), so a rule would refuse every change on those rooms for
+a fault the change did not make. The empty-space record bounds box faces by measured limits; once it is built and the
+baselines pass, the count becomes part of the form.
 
 Each box names an instance of the run once, and every instance of the run is boxed or left out with a reason in
 `twin.json`. Whether a left-out instance should have been boxed is not the form's question: that is the object
@@ -30,6 +37,14 @@ TOLERANCE_M = 0.001
 # How far from square a corner may be (the cosine of its angle). Box corners are written exactly square, to float
 # precision (about 1e-6 on a 1 m edge); a skin's squares turn by tens of degrees.
 SQUARE_COS = 1e-3
+# How far a box's upright edge may lean from +z (degrees). Boxes are fitted upright in the gravity frame, so their
+# vertical edges are exact to float precision; the research on box fitting refuses a tilt over about 1 degree, past
+# which an upright thing's box leans visibly (1.7 cm over a 1 m height).
+UPRIGHT_DEG = 1.0
+# How far past everything the run measured (the bounds of its fused cells, metres) a box corner may reach. A box may
+# grow into space no sensor saw only up to a measured limit, so none reaches past the room's measured extent; 5 cm is
+# the score's own seen limit, the distance at which a cell counts as the shell's.
+MEASURED_MARGIN_M = 0.05
 # Reasons kept per venue: one is enough to refuse; a few say what kind of break it is.
 REASONS_KEPT = 5
 
@@ -46,6 +61,7 @@ class Form:
     planes: int = 0
     boxes: int = 0
     left_out: dict[str, int] = field(default_factory=dict)
+    past_measured: int = 0  # boxes reaching past everything the run measured: reported, not yet refused
 
 
 def flat(points: np.ndarray) -> float:
@@ -82,13 +98,34 @@ def cuboid(points: np.ndarray, counts: list[int], indices: list[int]) -> str | N
     return None
 
 
-def check_stage(path: Path, instances: set[int] | None = None, accounted: dict[int, str] | None = None) -> Form:
+def leans(points: np.ndarray, indices: list[int]) -> float:
+    """How far a cuboid's most nearly vertical edge leans from +z (degrees); its corners and faces (four indices each)
+    as `cuboid` accepted them. Only the three edges at the first corner are read, from the faces: a face or space
+    diagonal can stand nearer vertical than any edge (on a 5 x 50 x 100 cm box tilted by atan(5/100), 2.86 degrees,
+    one is exactly vertical), and read with them a leaning box passed as upright."""
+    ends = set()
+    for i in range(0, len(indices), 4):
+        face = indices[i:i + 4]
+        for k, corner in enumerate(face):
+            if corner == 0:
+                ends |= {face[k - 1], face[(k + 1) % 4]}
+    edges = points[sorted(ends)] - points[0]
+    lengths = np.linalg.norm(edges, axis=1)
+    keep = lengths > TOLERANCE_M
+    up = np.abs(edges[keep, 2]) / lengths[keep]
+    return float(np.degrees(np.arccos(min(1.0, up.max()))))
+
+
+def check_stage(path: Path, instances: set[int] | None = None, accounted: dict[int, str] | None = None,
+                measured: tuple[np.ndarray, np.ndarray] | None = None) -> Form:
     """The form of the twin at `path`. With `instances` (the run's instance ids), each box must name one of them; with
-    `accounted` too (instance -> "boxed" or a left-out reason, from `twin.json`), every instance must be in it."""
+    `accounted` too (instance -> "boxed" or a left-out reason, from `twin.json`), every instance must be in it. With
+    `measured` (the lowest and highest corner of the run's fused cells), boxes reaching far past it are counted."""
     from pxr import Usd, UsdGeom
 
     stage = Usd.Stage.Open(str(path))
     broken: list[str] = []
+    past_measured = 0
     planes = 0
     boxed: set[int] = set()
     for prim in stage.Traverse():
@@ -116,6 +153,13 @@ def check_stage(path: Path, instances: set[int] | None = None, accounted: dict[i
         boxed.add(instance)
         if why := cuboid(points, counts, indices):
             broken.append(f"{parent}: {why}")
+        else:
+            if (tilt := leans(points, indices)) > UPRIGHT_DEG:
+                broken.append(f"{parent}: leans {tilt:.1f} deg from upright")
+            if measured is not None:
+                past = max(float((measured[0] - points).max()), float((points - measured[1]).max()))
+                if past > MEASURED_MARGIN_M:
+                    past_measured += 1
         if instances is not None and instance not in instances:
             broken.append(f"{parent}: no instance {instance} in the run")
     left: dict[str, int] = {}
@@ -130,7 +174,7 @@ def check_stage(path: Path, instances: set[int] | None = None, accounted: dict[i
                 left[why] = left.get(why, 0) + 1
                 if instance in boxed:
                     broken.append(f"instance {instance}: left out ({why}), but the scene boxes it")
-    return Form(not broken, broken, planes, len(boxed), left)
+    return Form(not broken, broken, planes, len(boxed), left, past_measured)
 
 
 def check_run(run_dir: Path) -> Form:
@@ -151,16 +195,22 @@ def check_run(run_dir: Path) -> Form:
         accounted = {i: "boxed" for i in record.get("boxed", [])}
         for why, left in record.get("left_out", {}).items():
             accounted.update({i: why for i in left})
-    return check_stage(usd, ids, accounted)
+    measured = None
+    from aomma.stages import fuse as F
+
+    if (run_dir / F.POINTS_FILE).is_file():
+        cells = np.load(run_dir / F.POINTS_FILE)
+        measured = (cells.min(0).astype(float), cells.max(0).astype(float))
+    return check_stage(usd, ids, accounted, measured)
 
 
-def compare_runs(before: dict[str, str], after: dict[str, str], named: bool = True, runs: Path = Path("runs")) -> dict:
-    """The form of both arms' twins (venue -> run), for a comparison: `{"form": {...}}`. A venue is broken when its
+def compare_runs(before: dict[str, Path], after: dict[str, Path], named: bool = True) -> dict:
+    """The form of both arms' twins (venue -> run folder), for a comparison: `{"form": {...}}`. A venue is broken when its
     twin is out of form; any broken venue in the after arm refuses the change (`loop.acceptance`). With `named` False
     (val, whose venues are held out) only the count of broken venues is kept, never which or why."""
     result = {}
     for arm, by_venue in (("before", before), ("after", after)):
-        forms = {venue: check_run(runs / run) for venue, run in sorted(by_venue.items())}
+        forms = {venue: check_run(Path(run)) for venue, run in sorted(by_venue.items())}
         broken = {v: f.broken[:REASONS_KEPT] for v, f in forms.items() if not f.kept}
         result[arm] = {"checked": len(forms), "broken_count": len(broken), **({"broken": broken} if named else {})}
     return {"form": result}

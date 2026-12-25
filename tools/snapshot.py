@@ -8,6 +8,11 @@ through the pipeline as the dashboard's run page does. Each entry records the
 commit that made it, so a picture on the site can always be traced back to its
 code. Snapshotting the same slug again replaces it.
 
+A per-venue run (chapter 2's pipeline, built from a whole walk) has no photo to follow, so it is kept as two
+pictures of what it built, the fused cells in their instances' colours seen from one side and the plan from above
+(both drawn by the dashboard's venue page code), its twin as a GLB, and its counts. Chapter 2's part of the Results
+page places such runs by slug.
+
 Usage: uv run python tools/snapshot.py runs/<run> --chapter 1 --title "Kitchen" [--slug kitchen]
 """
 
@@ -20,6 +25,7 @@ from pathlib import Path
 
 from PIL import Image
 
+from aomma.dashboard import venue
 from aomma.dashboard.dashboard import _STAGE_IMAGES, scene_glb
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -61,6 +67,19 @@ def stages(run: Path, out: Path) -> list[dict]:
     return shown
 
 
+def venue_entry(run: Path, out: Path) -> dict:
+    """A per-venue run's pictures, twin and counts, written into `out`; the entry's fields beyond the common ones."""
+    venue.draw_oblique(run).save(out / "instances.jpg", quality=85)
+    venue.draw_plan(run).save(out / "plan.png")
+    shutil.copyfile(scene_glb(run, "twin"), out / "scene.glb")
+    detail = venue.venue_detail(run)
+    return {"kind": "venue", "built": run.name[:8], "built_commit": detail["commit"],
+            "counts": {"frames": len(detail["frames"]), "cells": detail["fused"]["cells"],
+                       "instances": detail["instances"]["count"], "boxed": detail["twin"]["boxed"],
+                       "left_out": sum(detail["twin"]["left_out"].values())},
+            "pictures": {"instances": "instances.jpg", "plan": "plan.png"}}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("run", type=Path)
@@ -71,28 +90,34 @@ def main() -> None:
     args = parser.parse_args()
 
     run = args.run.resolve()
-    for path in (run / "input.jpg", run / "scene.usda", run / "debug" / "compare.jpg"):
+    is_venue = venue.is_venue_run(run)
+    needed = (run / "twin.json", run / "twin.usda") if is_venue else (
+        run / "input.jpg", run / "scene.usda", run / "debug" / "compare.jpg")
+    for path in needed:
         if not path.exists():
             raise SystemExit(f"{path} is missing: snapshot a finished run")
-    # The dashboard's export, so the site shows exactly what its 3D view does.
-    glb = scene_glb(run)
 
     slug = args.slug or run.name.split("-", 2)[-1].lower()
     out = SHOWCASE / slug
     # Replaced whole, so no picture from an earlier snapshot of this room is left behind.
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)
-    shown = stages(run, out)
-    save_jpeg(run / "debug" / "compare.jpg", out / "result.jpg")
-    shutil.copyfile(glb, out / "scene.glb")
+    entry = {"slug": slug, "chapter": args.chapter, "title": args.title, "date": date.today().isoformat(),
+             "commit": commit(), "run": run.name}
+    if is_venue:
+        entry |= venue_entry(run, out)
+    else:
+        # The dashboard's export, so the site shows exactly what its 3D view does.
+        glb = scene_glb(run)
+        entry["stages"] = stages(run, out)
+        save_jpeg(run / "debug" / "compare.jpg", out / "result.jpg")
+        shutil.copyfile(glb, out / "scene.glb")
 
     index_path = SHOWCASE / "index.json"
     entries = json.loads(index_path.read_text()) if index_path.exists() else []
-    entry = {"slug": slug, "chapter": args.chapter, "title": args.title, "date": date.today().isoformat(),
-             "commit": commit(), "run": run.name, "stages": shown}
     entries = [e for e in entries if e["slug"] != slug] + [entry]
     index_path.write_text(json.dumps(entries, indent=2) + "\n")
-    print(f"Wrote {out.relative_to(ROOT)} ({entry['commit']}, {len(shown)} stages)")
+    print(f"Wrote {out.relative_to(ROOT)} ({entry['commit']}, {'a venue' if is_venue else len(entry['stages'])})")
 
 
 if __name__ == "__main__":

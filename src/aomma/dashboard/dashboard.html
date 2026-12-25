@@ -4,11 +4,6 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AommA</title>
-<!-- three.js for the Scene tab, fetched from a CDN only when that tab opens (as viewer.html). -->
-<script type="importmap">
-{"imports": {"three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
-             "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
-</script>
 <style>
   :root {
     --bg: #f6f6f4; --card: #ffffff; --text: #1c1c1a; --muted: #6b6b66; --line: #e3e3de;
@@ -102,34 +97,41 @@
   .obj { font-weight: 600; }
   .desc { color: var(--muted); font-size: 12px; }
   [hidden] { display: none !important; }
-  /* The Labels tab: a photo's label map, drawn on a canvas so the label under the pointer can be named. */
-  .modes { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 10px; }
-  .modes button { font: inherit; font-size: 13px; padding: 5px 12px; border-radius: 7px; border: 1px solid var(--line);
-                  background: var(--card); color: var(--muted); cursor: pointer; }
-  .modes button.on { color: var(--text); border-color: var(--accent); }
-  .gallery { display: grid; gap: 16px; }
-  .gallery-row { display: grid; grid-template-columns: 1fr 2fr 1fr 1fr 1fr; gap: 10px; margin-top: 10px; align-items: start; }
-  @media (max-width: 760px) { .gallery-row { grid-template-columns: 1fr; } }
-  .gallery-pic { margin: 0; }
-  .gallery-pic figcaption { margin-top: 4px; }
-  canvas.labels { width: 100%; height: auto; display: block; border-radius: 6px; background: var(--track); cursor: crosshair; touch-action: manipulation; }
-  .under { min-height: 1.45em; margin-top: 8px; font-size: 13px; }
-  .swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -1px; margin-right: 6px; }
-  tr.pick { cursor: pointer; }
-  tr.pick:hover td { background: var(--track); }
-  tr.chosen td { background: var(--track); font-weight: 600; }
+  /* A round's report (report.md) and charts (charts.json) in the Rounds tab. Series colours are the dataviz skill's
+     validated categorical palette, stepped for each theme; marks beside them carry printed labels or shapes. */
+  :root { --s0: #257de0; --s1: #f47230; --s2: #00b894; --s3: #f2a600; --s4: #ee7fac; --s5: #008a17; --s6: #6a4ce2; --s7: #ec4647; }
+  @media (prefers-color-scheme: dark) {
+    :root { --s0: #338ced; --s1: #e76624; --s2: #00a888; --s3: #d28e05; --s4: #e24d8b; --s5: #0aac23; --s6: #9887ef; --s7: #eb6263; }
+  }
+  .report { max-width: 860px; margin-top: 10px; }
+  .report h3 { font-size: 17px; margin: 22px 0 6px; }
+  .report h4 { font-size: 15px; margin: 18px 0 6px; }
+  .report p, .report li { margin: 6px 0; line-height: 1.5; }
+  .report ul, .report ol { padding-left: 22px; margin: 6px 0; }
+  .report table { font-size: 13px; margin: 8px 0; }
+  .report td, .report th { border-top: 1px solid var(--line); padding: 5px 8px; vertical-align: top; }
+  .report th { border-top: 0; }
+  .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 480px), 1fr)); gap: 14px; margin-top: 12px; }
+  .chart { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px; position: relative; min-width: 0; }
+  .chart.wide { grid-column: 1 / -1; }
+  .chart .ctitle { font-weight: 600; font-size: 15px; }
+  .chart svg { display: block; width: 100%; margin-top: 8px; overflow: visible; }
+  .chart svg text { font-size: 12px; fill: var(--muted); font-variant-numeric: tabular-nums; }
+  .chart svg text.lab { fill: var(--text); }
+  .chart svg .grid line { stroke: var(--line); }
+  .chart .legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12px; color: var(--muted); margin-top: 8px; }
+  .chart .legend svg { display: inline; width: 12px; height: 12px; margin: 0 5px -1px 0; }
+  .chart .ctip { position: absolute; pointer-events: none; background: var(--card); border: 1px solid var(--line); border-radius: 8px;
+                 padding: 6px 10px; font-size: 12px; line-height: 1.5; box-shadow: 0 4px 14px rgba(0, 0, 0, .18); white-space: nowrap; z-index: 3; }
+  .chart .ctip b { display: block; }
+  .chart .ctip span { color: var(--muted); }
   tr.out td { opacity: .55; }
   .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); margin-top: 8px; }
   /* Text written by the worker model: kept as written, never read as HTML. */
   .prose { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; margin: 0; }
   /* A cell that may hold one long unbroken string (a file path in an error), which must not widen its table. */
   td.wrap { overflow-wrap: anywhere; min-width: 160px; }
-  /* The Scene tab: a scan's scene in 3D, points coloured by the shot that saw them. */
-  .scene3d { position: relative; width: 100%; height: min(65vh, 600px); border-radius: 6px; overflow: hidden; background: var(--track); margin-top: 12px; touch-action: none; }
-  .scene3d canvas { display: block; width: 100%; height: 100%; }
-  .scene3d .hint { position: absolute; left: 10px; bottom: 8px; font-size: 12px; color: var(--muted); pointer-events: none; }
-  .chip { display: inline-block; padding: 0 6px; border-radius: 5px; font-size: 12px; font-weight: 600; color: #fff; margin-right: 3px; }
-  .reports { margin: 6px 0 0; padding-left: 18px; font-size: 13px; }
+
   .prose + .prose { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 10px; }
   /* A round's table keeps its column widths while it refreshes: the live command's last line changes length every
      poll, and with widths taken from the content every column moved with it. That line is cut to one line instead. */
@@ -169,7 +171,7 @@
 <main>
   <header>
     <h1>AommA</h1>
-    <nav><a href="#review" id="tab-review">Review<span id="review-count"></span></a><a href="#jobs" id="tab-jobs">Jobs</a><a href="#runs" id="tab-runs">Runs</a><a href="#rounds" id="tab-rounds">Rounds</a><a href="#agents" id="tab-agents">Agents</a><a href="#models" id="tab-models">Models</a><a href="#experiments" id="tab-experiments">Experiments</a><a href="#labels" id="tab-labels">Labels</a><a href="#scene" id="tab-scene">Scene</a></nav>
+    <nav><a href="#review" id="tab-review">Review<span id="review-count"></span></a><a href="#jobs" id="tab-jobs">Jobs</a><a href="#runs" id="tab-runs">Runs</a><a href="#rounds" id="tab-rounds">Rounds</a><a href="#agents" id="tab-agents">Agents</a></nav>
     <span class="status"><span class="dot" id="dot"></span><span id="conn">connecting…</span></span>
   </header>
 
@@ -199,24 +201,6 @@
   <div id="view-rounds" hidden></div>
 
   <div id="view-agents" hidden></div>
-
-  <div id="view-models" hidden></div>
-
-  <div id="view-labels" hidden>
-    <select id="labels-picker" aria-label="Round"></select>
-    <div id="labels-table"></div>
-    <div id="labels-run"></div>
-  </div>
-
-  <div id="view-scene" hidden>
-    <select id="scene-picker" aria-label="Scene"></select>
-    <div id="scene"></div>
-  </div>
-
-  <div id="view-experiments" hidden>
-    <select id="experiment-picker" aria-label="Experiment"></select>
-    <div id="experiment"></div>
-  </div>
 </main>
 
 <script>
@@ -249,8 +233,18 @@ function stackable(table) {
 
 function duration(seconds) {
   seconds = Math.max(0, Math.round(seconds));
-  const m = Math.floor(seconds / 60), s = seconds % 60;
-  return m ? `${m}m ${String(s).padStart(2, "0")}s` : `${s}s`;
+  const h = Math.floor(seconds / 3600), m = Math.floor(seconds % 3600 / 60), s = seconds % 60;
+  return h ? `${h}h ${String(m).padStart(2, "0")}m` : m ? `${m}m ${String(s).padStart(2, "0")}s` : `${s}s`;
+}
+
+// How long an ended round took, from its first step's start to its end. A round queued after another (`after`)
+// or waiting for its turn is started when launched, so its wait is said apart rather than counted in the time.
+function roundTook(round, items) {
+  if (!round.finished) return "";
+  const first = Math.min(...items.map((item) => item.started).filter(Boolean));
+  if (!isFinite(first)) return round.started ? `, took ${duration(round.finished - round.started)}` : "";
+  const waited = round.started ? first - round.started : 0;
+  return `, took ${duration(round.finished - first)}` + (waited >= 60 ? ` after waiting ${duration(waited)}` : "");
 }
 
 const label = (job) => job.label || "(unlabelled)";
@@ -342,13 +336,11 @@ function serverSection(now, server) {
 
 // The harness's own queue: objects in a running batch that ComfyUI has not been given yet.
 // The one queue every job waits in: what is running, then what is waiting in the order it will run.
-// What a queue ticket's work is for, as a link to its run or experiment on this page.
+// What a queue ticket's work is for, as a link to its run on this page.
 function ownerLink(job) {
   const owner = job.owner;
   if (!owner) return document.createTextNode(job.run || "");
-  const text = owner.kind === "experiment"
-    ? `experiment ${owner.name}${owner.trial ? ` · trial ${owner.trial}` : ""}` : owner.name;
-  return el("a", {href: `#${owner.kind}=${encodeURIComponent(owner.name)}`}, text);
+  return el("a", {href: `#run=${encodeURIComponent(owner.name)}`}, owner.name);
 }
 
 // The VLM's turns wait in the harness's queue like any job; there is no server of its own to watch.
@@ -458,7 +450,7 @@ function roundsSection(now, rounds) {
     const state = round.running && round.paused ? `paused for ${round.paused.for.join(", ")} (${duration(now - round.paused.since)}), carries on once it ends`
       : round.running && round.phase_there && !round.started ? round.phase_there
       : round.running ? `running for ${duration(now - round.started)}` + (round.phase_there ? `, ${round.phase_there}` : "")
-      : round.outcome ? `${round.outcome}, ${new Date(round.finished * 1000).toLocaleString()}` : "not started";
+      : round.outcome ? `${round.outcome}${roundTook(round, items)}` + (round.finished ? `, ${new Date(round.finished * 1000).toLocaleString()}` : "") : "not started";
     const table = el("table", {class: "rounds"}, el("tr", {class: "head"}, el("th", {}, "Step"), el("th", {}, "Run"), el("th", {}, "State"), el("th", {class: "num"}, "Took")));
     for (const step of round.steps) {
       // A step not reached yet that runs on each of an earlier step's runs has none to show.
@@ -469,6 +461,8 @@ function roundsSection(now, rounds) {
           el("td", {class: "name"}, index === 0 ? step.title : ""),
           el("td", {class: "desc"}, item.id ? short(item.id) : step.each && !step.items.length ? "each run, once known" : ""),
           el("td", {class: style[item.phase] || ""}, mark[item.phase] + what,
+            item.phase === "live" && item.quiet_since ? el("div", {class: "meta bad"},
+              `maybe stuck: no CPU used or output since ${new Date(item.quiet_since * 1000).toLocaleTimeString()}`) : "",
             item.last_line ? el("div", {class: "meta lastline", title: item.last_line}, item.last_line) : ""),
           el("td", {class: "num"}, took(item))));
       });
@@ -516,10 +510,18 @@ const openRounds = new Set(), roundDetails = new Map();
 // The sections inside a round's results (its plan, each step's log) that are open, by round and section, so the
 // refresh every few seconds rebuilds them open.
 const openRoundParts = new Set();
+// Sections open until the user closes one (a round's report), and closed until opened (the rest).
+const closedRoundParts = new Set();
 function keptOpen(key, ...children) {
-  const box = el("details", {style: "margin-top:6px", ontoggle: () => { if (box.open) openRoundParts.add(key); else openRoundParts.delete(key); }}, ...children);
+  const box = el("details", {style: "margin-top:6px", ontoggle: () => {
+    if (box.open) { openRoundParts.add(key); closedRoundParts.delete(key); } else { openRoundParts.delete(key); closedRoundParts.add(key); }
+  }}, ...children);
   if (openRoundParts.has(key)) box.open = true;
   return box;
+}
+function openUntilClosed(key, ...children) {
+  if (!closedRoundParts.has(key)) openRoundParts.add(key);
+  return keptOpen(key, ...children);
 }
 
 function roundResults(name) {
@@ -541,15 +543,220 @@ function roundResults(name) {
   return box;
 }
 
+// A round's report.md as a page: headings, paragraphs, lists, tables, **bold** and `code`. Built from text nodes, so
+// nothing in a report runs as markup.
+function inlineMd(text) {
+  const nodes = [];
+  for (const part of text.split(/(\*\*[^*]+\*\*|`[^`]+`)/)) {
+    if (!part) continue;
+    if (part.startsWith("**") && part.endsWith("**")) nodes.push(el("b", {}, ...inlineMd(part.slice(2, -2))));
+    else if (part.startsWith("`") && part.endsWith("`")) nodes.push(el("code", {}, part.slice(1, -1)));
+    else nodes.push(document.createTextNode(part));
+  }
+  return nodes;
+}
+
+function renderReport(markdown) {
+  const box = el("div", {class: "report"});
+  const lines = markdown.split("\n");
+  let i = 0;
+  const cells = (line) => line.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+  while (i < lines.length) {
+    const line = lines[i];
+    if (!line.trim()) { i++; continue; }
+    const heading = line.match(/^(#{1,4}) (.*)/);
+    if (heading) { box.append(el(heading[1].length <= 2 ? "h3" : "h4", {}, ...inlineMd(heading[2]))); i++; continue; }
+    if (line.trim().startsWith("|")) {
+      const rows = [];
+      while (i < lines.length && lines[i].trim().startsWith("|")) rows.push(lines[i++]);
+      const body = rows.filter((r, k) => k !== 1 || !/^\s*\|[\s:|-]+\|\s*$/.test(r));
+      const [head, ...rest] = body.map(cells);
+      box.append(el("div", {class: "scroll"}, el("table", {},
+        el("tr", {}, ...head.map((c) => el("th", {}, ...inlineMd(c)))),
+        ...rest.map((r) => el("tr", {}, ...r.map((c) => el("td", {}, ...inlineMd(c))))))));
+      continue;
+    }
+    const item = line.match(/^(\s*)([-*]|\d+\.) (.*)/);
+    if (item) {
+      // A list, its items' indented lines joined to them; a deeper item is kept as its own line within the item.
+      const ordered = /\d/.test(item[2]);
+      const list = el(ordered ? "ol" : "ul", {});
+      const base = item[1].length;
+      let current = null;
+      while (i < lines.length && lines[i].trim()) {
+        const m = lines[i].match(/^(\s*)([-*]|\d+\.) (.*)/);
+        if (m && m[1].length === base) { current = el("li", {}, ...inlineMd(m[3])); list.append(current); }
+        else if (m) { current.append(el("div", {}, "· ", ...inlineMd(m[3]))); }
+        else if (lines[i].startsWith(" ") && current) { current.append(" ", ...inlineMd(lines[i].trim())); }
+        else break;
+        i++;
+      }
+      box.append(list);
+      continue;
+    }
+    const para = [];
+    while (i < lines.length && lines[i].trim() && !/^(#{1,4} |\s*\||\s*([-*]|\d+\.) )/.test(lines[i])) para.push(lines[i++].trim());
+    box.append(el("p", {}, ...inlineMd(para.join(" "))));
+  }
+  return box;
+}
+
+// A round's charts (charts.json, `aomma.dashboard.charts`). A series takes the same colour in every chart of the
+// round, by the order series first appear; dots also take a shape of their own, so a series never rests on colour.
+const SVG_NS = "http://www.w3.org/2000/svg";
+function sv(tag, attrs = {}, ...children) {
+  const node = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) if (v !== null && v !== undefined) node.setAttribute(k, v);
+  for (const c of children) node.append(c);
+  return node;
+}
+const SHAPES = ["circle", "square", "diamond", "triangle"];
+function marker(shape, x, y, r, fill) {
+  const common = {fill, stroke: "var(--card)", "stroke-width": 1.5};
+  if (shape === "square") return sv("rect", {...common, x: x - r, y: y - r, width: 2 * r, height: 2 * r, rx: 1});
+  if (shape === "diamond") return sv("path", {...common, d: `M${x},${y - r * 1.25}L${x + r * 1.25},${y}L${x},${y + r * 1.25}L${x - r * 1.25},${y}Z`});
+  if (shape === "triangle") return sv("path", {...common, d: `M${x},${y - r * 1.2}L${x + r * 1.2},${y + r}L${x - r * 1.2},${y + r}Z`});
+  return sv("circle", {...common, cx: x, cy: y, r});
+}
+function niceTicks(lo, hi, count) {
+  const step0 = (hi - lo) / Math.max(1, count), mag = 10 ** Math.floor(Math.log10(step0 || 1));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= step0) || mag * 10;
+  const ticks = [];
+  for (let t = Math.ceil(lo / step) * step; t <= hi + step * 1e-9; t += step) ticks.push(+t.toFixed(10));
+  return {ticks, lo: Math.floor(lo / step) * step, hi: Math.ceil(hi / step) * step};
+}
+function textWidth(svg, texts) {
+  let w = 0;
+  for (const t of texts) { const n = sv("text", {class: "lab"}, t); svg.append(n); w = Math.max(w, n.getComputedTextLength()); n.remove(); }
+  return Math.ceil(w);
+}
+const fmtNum = (v) => (v === null || v === undefined) ? "" : (Math.abs(v) >= 1000 ? Math.round(v).toLocaleString() : String(+(+v).toFixed(2)));
+
+function drawChart(chart, colorOf, box) {
+  const W = Math.max(280, box.clientWidth - 28);
+  const svg = sv("svg", {role: "img", "aria-label": chart.title});
+  box.querySelector("svg.plot")?.remove();
+  svg.classList.add("plot");
+  box.insertBefore(svg, box.querySelector(".legend, .cnote"));
+  const tip = box.querySelector(".ctip");
+  const hover = (row, g) => {
+    g.addEventListener("pointermove", (ev) => {
+      const r = box.getBoundingClientRect();
+      tip.replaceChildren(el("b", {}, row.label), ...Object.entries(row.detail || {}).map(([k, v]) => el("div", {}, el("span", {}, k + " "), v)));
+      tip.hidden = false;
+      tip.style.left = Math.min(r.width - tip.offsetWidth - 4, ev.clientX - r.left + 12) + "px";
+      tip.style.top = (ev.clientY - r.top + 14) + "px";
+    });
+    g.addEventListener("pointerleave", () => { tip.hidden = true; });
+  };
+  const rows = chart.rows;
+  const left = textWidth(svg, rows.map((r) => r.label)) + 14;
+  const shapeOf = (s) => SHAPES[chart.series.indexOf(s) % SHAPES.length];
+  if (chart.kind === "bars" || chart.kind === "stacked") {
+    const bar = 22, gap = 9, H = rows.length * (bar + gap);
+    const right = chart.kind === "bars" ? textWidth(svg, rows.map((r) => r.text)) + 10 : 4;
+    const total = (r) => chart.kind === "bars" ? r.value : chart.series.reduce((a, s) => a + (r.values[s] || 0), 0);
+    const max = Math.max(...rows.map(total), ...chart.marks.map((m) => m.at)) || 1;
+    const x = (v) => left + (W - left - right) * v / max;
+    svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.setAttribute("height", H);
+    rows.forEach((r, i) => {
+      const y = i * (bar + gap);
+      const g = sv("g", {});
+      g.append(sv("text", {class: "lab", x: 0, y: y + bar / 2, dy: "0.35em", "font-weight": r.strong ? 600 : null}, r.label));
+      if (chart.kind === "bars") {
+        g.append(sv("rect", {x: left, y, height: bar, rx: 4, width: Math.max(2, x(r.value) - left), fill: colorOf(r.series || chart.series[0])}));
+        g.append(sv("text", {x: x(r.value) + 6, y: y + bar / 2, dy: "0.35em"}, r.text));
+      } else {
+        let at = 0;
+        for (const s of chart.series) {
+          const v = r.values[s] || 0; if (!v) continue;
+          const x0 = x(at), w = x(at + v) - x0; at += v;
+          g.append(sv("rect", {x: x0 + 1, y, width: Math.max(1, w - 2), height: bar, rx: 3, fill: colorOf(s)}));
+          if (w > 24) g.append(sv("text", {x: x0 + w / 2, y: y + bar / 2, dy: "0.35em", "text-anchor": "middle", style: "fill:#fff"}, fmtNum(v)));
+        }
+      }
+      g.append(sv("rect", {x: 0, y: y - gap / 2, width: W, height: bar + gap, fill: "transparent"}));
+      hover(r, g); svg.append(g);
+    });
+    return;
+  }
+  // dots and intervals: a value axis along the top, a line a row.
+  const row = chart.kind === "intervals" ? 40 : 22, top = 22, H = top + rows.length * row + 6;
+  const vals = rows.flatMap((r) => chart.kind === "dots" ? [...Object.values(r.values), r.extent ?? 0, 0] : [r.low, r.high, r.value])
+    .concat(chart.marks.map((m) => m.at)).filter((v) => v !== null && v !== undefined);
+  const scale = niceTicks(Math.min(...vals), Math.max(...vals), Math.max(2, Math.floor((W - left) / 70)));
+  const x = (v) => left + (W - left - 8) * (v - scale.lo) / ((scale.hi - scale.lo) || 1);
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.setAttribute("height", H);
+  const grid = sv("g", {class: "grid"});
+  for (const t of scale.ticks) {
+    grid.append(sv("line", {x1: x(t), x2: x(t), y1: top - 4, y2: H}));
+    grid.append(sv("text", {x: x(t), y: top - 10, "text-anchor": "middle"}, (chart.kind === "intervals" && t > 0 ? "+" : "") + fmtNum(t)));
+  }
+  svg.append(grid);
+  for (const m of chart.marks) {
+    svg.append(sv("line", {x1: x(m.at), x2: x(m.at), y1: top - 4, y2: H, stroke: "var(--muted)", "stroke-width": 1.5, "stroke-dasharray": m.at === 0 ? null : "4 3"}));
+    if (m.label) svg.append(sv("text", {x: x(m.at) + 4, y: H - 2}, m.label));
+  }
+  rows.forEach((r, i) => {
+    const y = top + i * row + row / 2;
+    const g = sv("g", {});
+    if (chart.kind === "dots") {
+      g.append(sv("text", {class: "lab", x: 0, y, dy: "0.35em"}, r.label));
+      if (r.extent !== null && r.extent !== undefined)
+        g.append(sv("rect", {x: x(0), y: y - 7, width: Math.max(0, x(r.extent) - x(0)), height: 14, rx: 3, fill: "var(--track)"}));
+      for (const s of chart.series) if (r.values[s] !== undefined) g.append(marker(shapeOf(s), x(r.values[s]), y, 5, colorOf(s)));
+    } else {
+      g.append(sv("text", {class: "lab", x: 0, y: y - 7, dy: "0.35em", "font-weight": r.strong ? 600 : null}, r.label));
+      g.append(sv("text", {x: 0, y: y + 9, dy: "0.35em"}, r.text));
+      const c = colorOf(r.series);
+      g.append(sv("line", {x1: x(r.low), x2: x(r.high), y1: y, y2: y, stroke: c, "stroke-width": 2.5, "stroke-linecap": "round"}));
+      g.append(marker("circle", x(r.value), y, 5.5, c));
+    }
+    g.append(sv("rect", {x: 0, y: y - row / 2, width: W, height: row, fill: "transparent"}));
+    hover(r, g); svg.append(g);
+  });
+}
+
+function renderCharts(charts) {
+  const order = [];
+  for (const c of charts.charts) for (const s of [...c.series, ...c.rows.map((r) => r.series)]) if (s && !order.includes(s)) order.push(s);
+  const colorOf = (s) => `var(--s${Math.max(0, order.indexOf(s)) % 8})`;
+  const grid = el("div", {class: "charts"});
+  const boxes = [];
+  for (const chart of charts.charts) {
+    const box = el("div", {class: "chart" + (chart.kind === "dots" || chart.kind === "intervals" ? " wide" : "")},
+      el("div", {class: "ctitle"}, chart.title));
+    const named = chart.kind === "stacked" || chart.kind === "dots" ? chart.series : [];
+    if (named.length) box.append(el("div", {class: "legend"}, ...named.map((s) => {
+      const key = sv("svg", {viewBox: "0 0 12 12"}, chart.kind === "dots" ? marker(SHAPES[chart.series.indexOf(s) % SHAPES.length], 6, 6, 4.5, colorOf(s))
+                                                                      : sv("rect", {x: 1, y: 1, width: 10, height: 10, rx: 2, fill: colorOf(s)}));
+      return el("span", {}, key, s);
+    })));
+    if (chart.note || chart.sources.length) box.append(el("div", {class: "meta cnote"}, chart.note, chart.sources.length ? el("div", {}, "From " + chart.sources.join(", ")) : ""));
+    const tip = el("div", {class: "ctip"}); tip.hidden = true; box.append(tip);
+    grid.append(box);
+    boxes.push([chart, box]);
+  }
+  // Drawn once the grid is in the page, so each chart takes its box's width and its labels can be measured.
+  requestAnimationFrame(() => { for (const [chart, box] of boxes) drawChart(chart, colorOf, box); });
+  const ro = new ResizeObserver(() => { for (const [chart, box] of boxes) if (box.isConnected) drawChart(chart, colorOf, box); });
+  ro.observe(grid);
+  return grid;
+}
+
 function renderRoundDetail(detail, name) {
   const parts = [];
+  if (detail.charts && detail.charts.charts.length) parts.push(renderCharts(detail.charts));
+  if (detail.report) {
+    parts.push(openUntilClosed(`${name}\u0000report`, el("summary", {}, "The report (report.md)"), renderReport(detail.report)));
+  }
   if (detail.write_ups.length) {
     for (const section of detail.write_ups) {
       parts.push(el("div", {class: "step", style: "margin-top:12px"}, section.heading),
         el("pre", {class: "prose", style: "margin-top:6px"}, section.text));
     }
-  } else {
-    parts.push(el("div", {class: "empty", style: "margin-top:10px"}, "Not written up in the experiment notes."));
+  } else if (!detail.report) {
+    parts.push(el("div", {class: "empty", style: "margin-top:10px"}, "No report.md in the round's folder, and not written up in the experiment notes."));
   }
   if (detail.pictures.length) {
     parts.push(el("div", {class: "grid", style: "margin-top:12px"}, ...detail.pictures.map((picture) =>
@@ -875,190 +1082,8 @@ function renderVenue(run) {
     viewer ? el("div", {class: "meta", style: "margin-top:6px"}, el("a", {href: viewer, target: "_blank"}, "Open full screen")) : ""));
 }
 
-/* ---------- Models ---------- */
-
-function gigabytes(bytes) {
-  if (bytes === null || bytes === undefined) return "";
-  return bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`;
-}
-
-function renderModels(data) {
-  const box = $("view-models");
-  box.replaceChildren();
-  const sized = data.stages.filter((stage) => stage.total !== null);
-  box.append(el("div", {class: "card", style: "margin-top:12px"},
-    el("div", {class: "title"}, "Models in the pipeline"),
-    el("div", {class: "meta"}, "What each stage runs now, how big it is on disk, and what could take its place. "
-      + "Stages are swapped in the config file; nothing here changes by itself."),
-    el("div", {class: "facts"},
-      fact("stages", String(data.stages.length)),
-      fact("model files in use", String(data.stages.reduce((sum, stage) => sum + stage.models.length, 0))),
-      fact("in use, on disk", gigabytes(sized.reduce((sum, stage) => sum + stage.total, 0))))));
-  for (const problem of data.problems) {
-    box.append(el("div", {class: "card bad", style: "margin-top:12px"}, `Could not ask ${problem}. Sizes from it are missing.`));
-  }
-
-  let number = 0;
-  for (const stage of data.stages) {
-    const using = el("table", {}, el("tr", {},
-      el("th", {}, "In use"), el("th", {}, "Part"), el("th", {}, "Where"), el("th", {class: "num"}, "Size")));
-    for (const model of stage.models) {
-      using.append(el("tr", {}, el("td", {class: "name"}, el("code", {}, model.name)), el("td", {}, model.role),
-        el("td", {}, model.where), el("td", {class: "num"}, gigabytes(model.size))));
-    }
-    if (stage.models.length > 1 && stage.total !== null) {
-      using.append(el("tr", {}, el("th", {}, "Total"), el("th", {}, ""), el("th", {}, ""), el("th", {class: "num"}, gigabytes(stage.total))));
-    }
-    const options = el("table", {style: "margin-top:14px"}, el("tr", {},
-      el("th", {}, "Other options"), el("th", {}, "Notes"), el("th", {}, "Where"), el("th", {class: "num"}, "Size")));
-    for (const option of stage.options) {
-      options.append(el("tr", {}, el("td", {class: "name"}, option.where === "not installed" ? option.name : el("code", {}, option.name)),
-        el("td", {class: "desc"}, option.note), el("td", {class: option.where === "not installed" ? "empty" : ""}, option.where),
-        el("td", {class: "num"}, gigabytes(option.size))));
-    }
-    box.append(el("div", {class: "card", style: "margin-top:16px"},
-      el("div", {class: "step"}, el("span", {class: "n"}, String(++number)), stage.title),
-      el("div", {class: "meta", style: "margin-bottom:10px"}, stage.does + (stage.workflow ? ` Workflow: ${stage.workflow}.` : "")),
-      el("div", {class: "scroll"}, using, stage.options.length ? options : "")));
-  }
-}
-
-let shownModels = "";
-
-async function refreshModels() {
-  if (view !== "models") return;
-  if (!shownModels) $("view-models").replaceChildren(el("div", {class: "card empty", style: "margin-top:12px"}, "Asking the servers what they hold…"));
-  let text;
-  try { text = await (await fetch("/models.json")).text(); } catch (error) { return; }
-  if (text !== shownModels) { shownModels = text; renderModels(JSON.parse(text)); }
-}
-
-/* ---------- Experiments ---------- */
+// A round's picture in the lab folder; the modification time lets the page refetch it only when it changes.
 const labFileUrl = (picture) => `/labfiles/${picture.path}?v=${picture.version}`;
-const STATES = {running: "livetext", finished: "ok", stopped: "warn"};
-
-function renderExperiment(experiment) {
-  const box = $("experiment");
-  box.replaceChildren();
-  const used = (kind) => experiment.trials.filter((trial) => trial.kind === kind).length;
-  const facts = el("div", {class: "facts"}, fact("state", experiment.state));
-  facts.firstChild.firstChild.className = STATES[experiment.state] || "";
-  for (const [kind, name] of [["generate", "models generated"], ["pose", "pose trials"]]) {
-    if (experiment.budget[kind] !== undefined || used(kind)) {
-      facts.append(fact(name, experiment.budget[kind] !== undefined ? `${used(kind)} of ${experiment.budget[kind]}` : String(used(kind))));
-    }
-  }
-  box.append(el("div", {class: "card", style: "margin-top:12px"},
-    el("div", {class: "title"}, experiment.name),
-    el("div", {class: "meta"}, experiment.run ? `on run ${experiment.run}` : `on a run of the ${experiment.photo} photo`),
-    facts,
-    experiment.question ? el("p", {class: "prose", style: "margin-top:12px"}, experiment.question) : ""));
-
-  // Whether someone has checked it yet, and what came of that.
-  if (experiment.state !== "running") {
-    const review = experiment.review;
-    box.append(el("div", {class: "card", style: "margin-top:16px"},
-      el("div", {class: "step"}, "Review"),
-      review ? el("div", {},
-        el("div", {class: "meta", style: "margin-bottom:10px"}, `Reviewed ${review.date}, in the experiment notes: ${review.section}`),
-        el("div", {class: "meta"}, "Did the findings hold?"), el("p", {class: "prose", style: "margin-top:4px"}, review.verdict),
-        el("div", {class: "meta", style: "margin-top:12px"}, review.open ? "Action decided, still to do" : "Action"),
-        el("p", {class: "prose", style: "margin-top:4px"}, review.action),
-        ...review.acted.map((entry) => el("p", {class: "prose", style: "margin-top:4px"}, `Done ${entry.date}: ${entry.action}`)),
-        review.open ? el("div", {class: "warn", style: "margin-top:8px"}, "Not acted on yet. Record what is done with `aomma experiment-acted`.") : "")
-        : el("div", {class: "warn"}, "Not reviewed yet. Check the findings against the trials, then run `aomma experiment-reviewed`.")));
-  }
-
-  // While it runs, what the worker has been saying lately.
-  if (experiment.state === "running" && experiment.messages.length) {
-    box.append(el("div", {class: "card", style: "margin-top:16px"},
-      el("div", {class: "step"}, "Latest from the worker"),
-      ...experiment.messages.map((message) => el("p", {class: "prose", style: "margin-top:8px"}, message))));
-  }
-
-  const number = (value, digits = 2) => value === null || value === undefined ? "" : value.toFixed(digits);
-  const table = el("table", {}, el("tr", {},
-    el("th", {}, "Trial"), el("th", {}, "Kind"), el("th", {}, "Generator"), el("th", {}, "Settings"),
-    el("th", {class: "num"}, "Seconds"), el("th", {class: "num"}, "Outline fit"), el("th", {class: "num"}, "Colour error"),
-    el("th", {class: "num"}, "Hidden by wall"), el("th", {class: "num"}, "Off floor"), el("th", {class: "num"}, "Longest side"),
-    el("th", {class: "num"}, "Distance vs photo"), el("th", {class: "num"}, "Size vs estimate"), el("th", {class: "num"}, "Inside another"),
-    el("th", {}, "Error")));
-  for (const trial of experiment.trials) {
-    const settings = Object.entries(trial.settings).map(([name, value]) => `${name} = ${value}`).join(", ") || "none";
-    table.append(el("tr", {},
-      el("td", {class: "name", style: "min-width:160px"},
-        el("div", {class: "obj"}, `${trial.trial}. ${trial.object_id}`),
-        trial.reason ? el("div", {class: "desc"}, trial.reason) : ""),
-      el("td", {}, trial.kind),
-      el("td", {}, (trial.generator || "").replace(/_image_to_glb$/, "")),
-      el("td", {class: "desc"}, settings),
-      el("td", {class: "num"}, trial.generation_seconds === null || trial.generation_seconds === undefined ? "" : `${trial.generation_seconds} s`),
-      scoreCell(trial.outline_fit),
-      el("td", {class: "num"}, number(trial.colour_error)),
-      el("td", {class: "num" + (trial.hidden_by_wall > 0.02 ? " bad" : "")}, number(trial.hidden_by_wall)),
-      el("td", {class: "num"}, trial.off_floor_m === null || trial.off_floor_m === undefined ? "" : `${number(trial.off_floor_m)} m`),
-      el("td", {class: "num"}, trial.longest_side_m === null || trial.longest_side_m === undefined ? "" : `${number(trial.longest_side_m)} m`),
-      // Far enough off to matter: more than a fifth too near or too far, or more than half again or below 0.7 of the estimate.
-      el("td", {class: "num" + (Math.abs(Math.log(trial.distance_vs_photo || 1)) > 0.2 ? " bad" : "")}, number(trial.distance_vs_photo)),
-      el("td", {class: "num" + (Math.abs(Math.log(trial.size_vs_estimate || 1)) > 0.4 ? " bad" : "")}, number(trial.size_vs_estimate)),
-      el("td", {class: "num" + (trial.inside_other >= 0.05 ? " bad" : "")}, trial.inside_which ? `${number(trial.inside_other)} ${trial.inside_which}` : number(trial.inside_other)),
-      el("td", {class: "bad desc wrap"}, trial.error || ""),
-    ));
-  }
-  box.append(el("div", {class: "card", style: "margin-top:16px"},
-    el("div", {class: "step"}, "Trials"),
-    el("div", {class: "meta", style: "margin-bottom:10px"},
-      "As the harness measured them. Outline fit: overlap of the placed model's outline with the object's mask, 0 to 1, higher is better. "
-      + "Hidden by wall: share of the model a wall stands in front of. Off floor: height of its lowest surface. "
-      + "Distance vs photo: the model's distance over the depth map's (1 is right). Size vs estimate: its size over the size estimated from the photo."),
-    experiment.trials.length ? el("div", {class: "scroll"}, stackable(table)) : el("div", {class: "empty"}, "No trials yet.")));
-
-  // Each trial's close-ups (photo, the run's model, the trial's model), then any other pictures kept with the experiment.
-  const pictures = [
-    ...experiment.trials.filter((trial) => trial.picture).map((trial) => [trial.picture, `Trial ${trial.trial} · ${trial.object_id}`]),
-    ...experiment.extras.map((picture) => [picture, picture.path.split("/").pop()]),
-  ];
-  if (pictures.length) {
-    const grid = el("div", {class: "grid", style: "margin-top:16px"});
-    for (const [picture, caption] of pictures) {
-      grid.append(el("div", {class: "card"}, el("div", {class: "meta", style: "margin:0 0 8px"}, caption),
-        el("a", {href: labFileUrl(picture), target: "_blank"}, el("img", {class: "shot", src: labFileUrl(picture), alt: caption, loading: "lazy"}))));
-    }
-    box.append(grid);
-  }
-
-  box.append(el("div", {class: "card", style: "margin-top:16px"},
-    el("div", {class: "step"}, "The worker's findings"),
-    el("div", {class: "meta", style: "margin-bottom:10px"}, "What the worker model concluded, as it wrote it. Check it against the trials above."),
-    experiment.findings ? el("div", {class: "prose"}, experiment.findings)
-      : el("div", {class: "empty"}, experiment.state === "running" ? "Not finished yet." : "It stopped without reporting.")));
-}
-
-let wantedExperiment = null, shownExperiment = "";
-
-async function refreshExperiments() {
-  if (view !== "experiments") return;
-  let experiments;
-  try { experiments = await (await fetch("/experiments.json")).json(); } catch (error) { return; }
-  const picker = $("experiment-picker");
-  const names = experiments.map((experiment) => experiment.name);
-  const labels = experiments.map((experiment) => `${experiment.name} · ${experiment.state} · ${experiment.trials} trials`
-    + (experiment.state === "running" ? "" : experiment.review ? " · reviewed" : " · not reviewed"));
-  if (picker.dataset.labels !== labels.join("|")) {
-    picker.dataset.labels = labels.join("|");
-    picker.replaceChildren(...experiments.map((experiment, i) => el("option", {value: experiment.name}, labels[i])));
-  }
-  if (!experiments.length) {
-    $("experiment").replaceChildren(el("div", {class: "card empty", style: "margin-top:12px"}, "No experiments yet. Run `aomma experiment <run> \"<question>\"` to start one."));
-    return;
-  }
-  const name = names.includes(wantedExperiment) ? wantedExperiment : names[0];
-  picker.value = name;
-  let text;
-  try { text = await (await fetch(`/experiment/${encodeURIComponent(name)}`)).text(); } catch (error) { return; }
-  // Rebuild only when something changed, so pictures do not flicker.
-  if (text !== shownExperiment) { shownExperiment = text; renderExperiment(JSON.parse(text)); }
-}
 
 // The Review tab: rounds, fixes, gate failures and reports waiting for the user's eye (eye.py). A verdict saved here
 // goes to eye/verdicts.jsonl, read by `aomma eye-verdicts` when the user asks.
@@ -1384,565 +1409,22 @@ async function refreshLog(name) {
   }
 }
 
-// The Labels tab: every labelled run of a round in a table, and one run's label
-// map on a canvas, so a mask can be judged by eye against the photo.
-const UNKNOWN_RGB = [255, 0, 255];
-// Gate 1's pictures (judgeshell.REFERENCE_CODES, AGAINST_CODES), drawn over the photo.
-const REFERENCE_KEY = {1: ["floor", [200, 150, 60]], 2: ["wall", [70, 160, 230]], 3: ["ceiling", [150, 150, 255]],
-  4: ["opening", [120, 230, 230]], 5: ["fixture", [60, 200, 90]], 6: ["appliance", [40, 170, 170]],
-  7: ["in front", [240, 120, 40]], 8: ["unsure", [255, 0, 255]]};
-const AGAINST_KEY = {1: ["agrees", [60, 200, 90]], 2: ["shell on things", [230, 40, 40]], 3: ["wrong surface", [255, 160, 0]],
-  4: ["shell left unknown", [255, 0, 255]], 5: ["item on the shell (flat things: not a fault)", [60, 120, 255]],
-  6: ["fixture not built-in", [255, 230, 0]]};
-const CLASS_ORDER = ["wall", "floor", "covering", "ceiling", "opening", "builtin", "large", "other", "small"];
-const pct = (share) => share === undefined || share === null ? "" : (100 * share).toFixed(1);
-let wantedLabels = null, wantedBatch = null, shownLabelled = "", labelsView = null;
-
-function shotName(row) {
-  if (!row.scan) return row.name;
-  const scan = row.scan.replace(/^Scan-/, "").replace(/-\d+$/, "");
-  return `${scan} ${row.shot}` + (row.seed_offset ? ` s${row.seed_offset}` : "") + (row.condition ? ` · ${row.condition}` : "");
-}
-
-function renderLabelled(all) {
-  const picker = $("labels-picker");
-  const batches = [...new Set(all.map((row) => row.batch))];
-  const labels = batches.map((batch) => `${batch} · ${all.filter((row) => row.batch === batch).length} runs`);
-  if (picker.dataset.labels !== labels.join("|")) {
-    picker.dataset.labels = labels.join("|");
-    picker.replaceChildren(...batches.map((batch, i) => el("option", {value: batch}, labels[i])));
-  }
-  if (!all.length) {
-    $("labels-table").replaceChildren(el("div", {class: "card empty", style: "margin-top:12px"}, "No label maps yet. Run `aomma labels <run>...` to make them."));
-    return;
-  }
-  const chosenRun = all.find((row) => row.name === wantedLabels);
-  const batch = batches.includes(wantedBatch) ? wantedBatch : chosenRun ? chosenRun.batch : batches[0];
-  picker.value = batch;
-  const rows = all.filter((row) => row.batch === batch).sort((a, b) => shotName(a).localeCompare(shotName(b)));
-  const within = rows.filter((row) => row.report.within_bar).length;
-  const bar = rows[0].report.unknown_bar;
-  const table = el("table", {}, el("tr", {},
-    el("th", {}, "Shot"), el("th", {}, "Gate 1"), el("th", {class: "num"}, "Unknown %"), el("th", {class: "num"}, "Overlap %"),
-    el("th", {class: "num"}, "By depth"), el("th", {class: "num"}, "By rank"),
-    ...CLASS_ORDER.map((kind) => el("th", {class: "num"}, kind)), el("th", {}, "In no list")));
-  for (const row of rows) {
-    const r = row.report;
-    table.append(el("tr", {class: "pick" + (row.name === wantedLabels ? " chosen" : "") + "", title: row.pose_off ? `Pose off (gate 0): ${row.pose_off}` : "", onclick: () => { location.hash = `#labels=${encodeURIComponent(row.name)}`; }},
-      el("td", {class: "name"}, shotName(row), row.pose_off ? el("div", {class: "desc"}, "pose off: gates not to be trusted") : ""),
-      el("td", {class: row.shell_ok === true ? "ok" : row.shell_ok === false ? "bad" : ""},
-        (row.pose_off && row.shell_ok != null ? "(pose off) " : "") + (row.shell_ok === true ? "passes" : row.shell_ok === false ? "fails" : "not judged")),
-      el("td", {class: "num " + (r.within_bar ? "ok" : "bad")}, pct(r.unknown)),
-      el("td", {class: "num"}, pct(r.overlap)), el("td", {class: "num"}, pct(r.overlap_by_depth)), el("td", {class: "num"}, pct(r.overlap_by_rank)),
-      ...CLASS_ORDER.map((kind) => el("td", {class: "num"}, pct(r.classes[kind]))),
-      el("td", {class: "name"}, (r.unnamed || []).join(", "))));
-  }
-  $("labels-table").replaceChildren(el("div", {class: "card", style: "margin-top:12px"},
-    el("div", {class: "meta"}, `${within} of ${rows.length} within the ${Math.round(100 * bar)}% unknown bar`
-      + ". Shares of the photo, in %. Pick a shot to see its map."),
-    el("div", {class: "scroll"}, stackable(table))),
-    labelsGallery(rows));
-}
-
-// Every shot of the round as pictures, so the masks can be checked by eye without opening each run: the photo, the
-// label map over it (left: tinted by class, unknown in magenta; right: overlaps in white), the shell's, the large items' and the small items' masks.
-function labelsGallery(rows) {
-  const picture = (shown, title) => shown
-    ? el("figure", {class: "gallery-pic"}, el("a", {href: fileUrl(shown), target: "_blank"},
-        el("img", {class: "shot", src: fileUrl(shown), alt: title, loading: "lazy"})), el("figcaption", {class: "desc"}, title))
-    : "";
-  const cards = rows.map((row) => {
-    const p = row.pictures || {};
-    return el("div", {class: "card"},
-      el("div", {class: "step", style: "justify-content:space-between"},
-        el("span", {}, shotName(row)),
-        el("span", {class: "desc " + (row.report.within_bar ? "ok" : "bad")}, `unknown ${pct(row.report.unknown)}%`),
-        el("a", {href: `#labels=${encodeURIComponent(row.name)}`, class: "desc"}, "inspect ›")),
-      el("div", {class: "gallery-row"},
-        picture(p.photo, "photo"), picture(p.labels, "labels · overlaps"), picture(p.shell, "shell"),
-        picture(p.large, "large items"), picture(p.small, "small items")));
-  });
-  return el("div", {class: "gallery", style: "margin-top:16px"}, ...cards);
-}
-
-function loadImage(src) {
-  return new Promise((resolve, reject) => { const image = new Image(); image.onload = () => resolve(image); image.onerror = reject; image.src = src; });
-}
-
-// An image's pixels at the given size (the label map's), so the photo lines up with it whatever its own size.
-function pixelsOf(image, width = image.naturalWidth, height = image.naturalHeight) {
-  const canvas = document.createElement("canvas");
-  canvas.width = width; canvas.height = height;
-  const context = canvas.getContext("2d", {willReadFrequently: true});
-  context.drawImage(image, 0, 0, width, height);
-  return context.getImageData(0, 0, canvas.width, canvas.height).data;
-}
-
-// Draws the run's map in the chosen mode. Values are read from the red channel of the 8-bit PNGs.
-function drawLabels() {
-  const v = labelsView;
-  if (!v) return;
-  const {width, height, photo, values, how, rgb, chosen, mode} = v;
-  const out = v.context.createImageData(width, height);
-  const o = out.data;
-  const small = mode === "reference" ? v.reference : mode === "against" ? v.against : null;
-  const key = mode === "reference" ? REFERENCE_KEY : AGAINST_KEY;
-  for (let i = 0, p = 0; i < width * height; i++, p += 4) {
-    const value = values[p], r = photo[p], g = photo[p + 1], b = photo[p + 2];
-    let colour = null, keep = 1, mix = 0;
-    if (small) {
-      const sx = Math.floor((i % width) * small.width / width), sy = Math.floor(Math.floor(i / width) * small.height / height);
-      const code = small.data[4 * (sy * small.width + sx)];
-      keep = 0.4;
-      if (key[code]) { colour = key[code][1]; mix = mode === "against" && code === 1 ? 0.25 : 0.6; keep = 1 - mix; }
-    }
-    if (mode === "labels") { colour = value ? rgb[value] : UNKNOWN_RGB; mix = value ? 0.45 : 0.7; keep = 1 - mix; }
-    else if (mode === "unknown") { if (value) keep = 0.35; else { colour = UNKNOWN_RGB; mix = 0.6; keep = 0.4; } }
-    else if (mode === "settled") {
-      const h = how ? how[p] : 0;
-      keep = 0.35;
-      if (h === v.settled.by_depth) { colour = [42, 157, 88]; mix = 0.65; }
-      else if (h === v.settled.by_rank) { colour = [235, 140, 30]; mix = 0.65; }
-      else if (h === v.settled.grown) { colour = [70, 120, 235]; mix = 0.65; }
-      else if (h === v.settled.layer) { colour = [190, 80, 220]; mix = 0.65; }
-    }
-    if (chosen !== null && value !== chosen) { keep *= 0.35; mix *= 0.35; }
-    if (chosen !== null && value === chosen && mode === "photo") { colour = rgb[value] || UNKNOWN_RGB; mix = 0.35; keep = 0.65; }
-    o[p] = r * keep + (colour ? colour[0] * mix : 0);
-    o[p + 1] = g * keep + (colour ? colour[1] * mix : 0);
-    o[p + 2] = b * keep + (colour ? colour[2] * mix : 0);
-    o[p + 3] = 255;
-  }
-  // Borders between labels, so neighbours of one class stay apart.
-  if (mode === "labels") {
-    for (let y = 1; y < height; y++) for (let x = 1; x < width; x++) {
-      const p = 4 * (y * width + x);
-      if (values[p] !== values[p - 4] || values[p] !== values[p - 4 * width]) { o[p] = o[p + 1] = o[p + 2] = 0; }
-    }
-  }
-  v.context.putImageData(out, 0, 0);
-  v.legend.replaceChildren(...legendFor(mode, v.colours));
-  for (const button of v.buttons) button.className = button.dataset.mode === mode ? "on" : "";
-  for (const row of v.rows) row.className = "pick" + (Number(row.dataset.value) === chosen ? " chosen" : "");
-}
-
-function legendFor(mode, colours) {
-  const swatch = (rgb, text) => el("span", {}, el("span", {class: "swatch", style: `background:rgb(${rgb})`}), text);
-  if (mode === "reference") return [...Object.values(REFERENCE_KEY).map(([text, rgb]) => swatch(rgb, text)),
-    el("span", {}, "untinted: no sure LiDAR, not scored")];
-  if (mode === "against") return [...Object.values(AGAINST_KEY).map(([text, rgb]) => swatch(rgb, text)),
-    el("span", {}, "untinted: not scored")];
-  if (mode === "settled") return [swatch([42, 157, 88], "overlap, settled by depth"), swatch([235, 140, 30], "overlap, settled by rank"), swatch([70, 120, 235], "unclaimed, grown into"), swatch([190, 80, 220], "a small item lying flat on it: kept by the surface, the item a layer")];
-  return [...CLASS_ORDER.filter((kind) => colours[kind]).map((kind) => swatch(colours[kind], kind)), swatch(UNKNOWN_RGB, "unknown")];
-}
-
-function smallMap(image) {
-  return image ? {width: image.naturalWidth, height: image.naturalHeight, data: pixelsOf(image)} : null;
-}
-
-function nameAt(event) {
-  const v = labelsView;
-  const box = v.canvas.getBoundingClientRect();
-  const x = Math.floor((event.clientX - box.left) * v.width / box.width), y = Math.floor((event.clientY - box.top) * v.height / box.height);
-  if (x < 0 || y < 0 || x >= v.width || y >= v.height) return null;
-  return v.values[4 * (y * v.width + x)];
-}
-
-function describeValue(value) {
-  const v = labelsView;
-  if (value === null) return "";
-  if (!value) return "unknown: no mask claims this pixel";
-  const item = v.byValue[value];
-  return `${item.id} · ${item.class} · ${pct(item.share)}% of the photo` + (item.lost ? ` · lost ${pct(item.lost)}% of its mask to others` : "");
-}
-
-async function renderLabelsRun(detail) {
-  const r = detail.report;
-  const maybe = (picture) => picture ? loadImage(fileUrl(picture)) : Promise.resolve(null);
-  const [photoImage, mapImage, howImage, referenceImage, againstImage] = await Promise.all([
-    loadImage(fileUrl(detail.photo)), loadImage(fileUrl(detail.map)), maybe(detail.how),
-    maybe(detail.shell_reference), maybe(detail.shell_against)]);
-  const width = mapImage.naturalWidth, height = mapImage.naturalHeight;
-  const canvas = el("canvas", {class: "labels", width, height});
-  const rgb = [UNKNOWN_RGB, ...detail.labels.map((item) => detail.colours[item.class])];
-  const byValue = Object.fromEntries(detail.labels.map((item) => [item.value, item]));
-  const under = el("div", {class: "under meta"}, "Point at the picture to name what is there; pick a row to pick out its mask.");
-  const modes = [["labels", "Labels"], ["unknown", "Unknown only"], ["settled", "Overlaps"],
-    ...(referenceImage ? [["reference", "Shell reference"], ["against", "Against the reference"]] : []), ["photo", "Photo"]];
-  const buttons = modes.map(([mode, title]) => el("button", {"data-mode": mode, onclick: () => { labelsView.mode = mode; drawLabels(); }}, title));
-  const items = [...detail.labels].sort((a, b) => b.share - a.share);
-  const table = el("table", {}, el("tr", {}, el("th", {}, "Label"), el("th", {}, "Class"), el("th", {class: "num"}, "Share %"),
-    el("th", {class: "num"}, "Lost %"), el("th", {class: "num"}, "Mask px")));
-  const choose = (value) => { labelsView.chosen = labelsView.chosen === value ? null : value; drawLabels(); };
-  const rows = [el("tr", {class: "pick", "data-value": "0", onclick: () => choose(0)},
-    el("td", {class: "name"}, el("span", {class: "swatch", style: `background:rgb(${UNKNOWN_RGB})`}), "unknown"), el("td", {}, ""),
-    el("td", {class: "num " + (r.within_bar ? "ok" : "bad")}, pct(r.unknown)), el("td", {class: "num"}, ""), el("td", {class: "num"}, ""))];
-  for (const item of items) {
-    rows.push(el("tr", {class: "pick", "data-value": String(item.value), onclick: () => choose(item.value)},
-      el("td", {class: "name"}, el("span", {class: "swatch", style: `background:rgb(${detail.colours[item.class]})`}), item.id),
-      el("td", {}, item.class), el("td", {class: "num"}, pct(item.share)),
-      el("td", {class: "num" + (item.lost > 0.2 ? " warn" : "")}, pct(item.lost)), el("td", {class: "num"}, String(item.mask_px))));
-  }
-  table.append(...rows);
-  const legend = el("div", {class: "legend"});
-  const gate = detail.shell && detail.shell.verdict;
-  const failed = gate ? Object.entries(gate.checks).filter(([, c]) => c.ok === false)
-    .map(([name, c]) => `${name.replaceAll("_", " ")} ${c.value.toFixed(3)} (bar ${c.bar})`) : [];
-  const gateLine = gate ? el("div", {class: gate.ok ? "ok" : "bad", style: "margin-top:6px; font-size:14px"},
-    gate.ok ? "Gate 1 (the shell): passes every bar it can judge" : `Gate 1 (the shell) fails: ${failed.join(", ")}`) : "";
-  const facts = el("div", {class: "facts"},
-    fact("unknown", `${pct(r.unknown)}%`), ...(r.grown != null ? [fact("grown into", `${pct(r.grown)}% (unknown before ${pct(r.unknown_before_growth)}%)`)] : []), fact("overlap", `${pct(r.overlap)}%`),
-    fact("settled by depth", `${pct(r.overlap_by_depth)}%`), fact("settled by rank", `${pct(r.overlap_by_rank)}%`), ...(r.layer != null ? [fact("layers", `${pct(r.layer)}%`)] : []),
-    fact("labels", String(detail.labels.length)));
-  if ((r.unnamed || []).length) facts.append(fact("in no list", r.unnamed.join(", ")));
-  $("labels-run").replaceChildren(el("div", {class: "card", style: "margin-top:16px"},
-    el("div", {class: "title"}, detail.name), el("div", {class: "meta"}, detail.run.source || ""),
-    detail.pose_off ? el("div", {class: "desc", style: "margin-top:6px; font-size:14px"}, `Pose off (gate 0): ${detail.pose_off}. The run is used like any other; its comparisons with the references, drawn by that pose, are not to be trusted.`) : "",
-    gateLine, facts,
-    el("div", {class: "modes"}, ...buttons), canvas, under, legend,
-    el("div", {class: "scroll", style: "margin-top:14px"}, stackable(table))));
-  labelsView = {canvas, context: canvas.getContext("2d"), width, height, rgb, byValue, buttons, rows, legend, colours: detail.colours,
-    reference: smallMap(referenceImage), against: smallMap(againstImage),
-    photo: pixelsOf(photoImage, width, height),
-    values: pixelsOf(mapImage), how: howImage ? pixelsOf(howImage) : null, settled: detail.settled,
-    mode: labelsView && labelsView.mode || "labels", chosen: null};
-  const show = (event) => { const value = nameAt(event); under.textContent = describeValue(value); };
-  canvas.addEventListener("mousemove", show);
-  canvas.addEventListener("click", (event) => { show(event); const value = nameAt(event); if (value !== null) choose(value); });
-  drawLabels();
-}
-
-async function refreshLabels() {
-  if (view !== "labels") return;
-  let text;
-  try { text = await (await fetch("/labelled.json")).text(); } catch (error) { return; }
-  if (text !== shownLabelled) { shownLabelled = text; renderLabelled(JSON.parse(text)); }
-  if (!wantedLabels) { $("labels-run").replaceChildren(); labelsView = null; return; }
-  if (labelsView && labelsView.name === wantedLabels) return;
-  let detail;
-  try { detail = await (await fetch(`/labels/${encodeURIComponent(wantedLabels)}`)).json(); } catch (error) { return; }
-  await renderLabelsRun(detail);
-  labelsView.name = wantedLabels;
-  $("labels-run").scrollIntoView({behavior: "smooth", block: "start"});
-}
-
-// The Scene tab: one scan's scene (`aomma scene`), every input shot's items joined in the scan's world. Points are
-// coloured by the shot that saw them, so what each view adds to a box can be checked by eye before any scoring.
-const SHOT_COLOURS = ["#2f6fde", "#e0533b", "#2a9d58", "#c48a1a", "#9b59b6", "#16a2b8"];
-let wantedScene = null, wantedItem = null, shownScenes = "", sceneView = null, three = null, sceneLoading = null;
-
-async function loadThree() {
-  if (!three) {
-    const [T, controls] = await Promise.all([import("three"), import("three/addons/controls/OrbitControls.js")]);
-    three = {T, OrbitControls: controls.OrbitControls};
-  }
-  return three;
-}
-
-function sceneName(row) {
-  const scan = row.scan.replace(/^Scan-/, "").replace(/-\d+$/, "");
-  return `${scan} · ${row.round ? `${row.round} · ${row.step}` : "lab/scene"} · ${row.items} items, ${row.many} from 2+ shots`;
-}
-
-function boxSize(box) { return box ? box.size.map((v) => v.toFixed(2)).join(" × ") : ""; }
-
-function reportText(report) {
-  const byShot = (map) => Object.entries(map).map(([shot, value]) => `${shot} ${value}`).join(" · ");
-  if (report.kind === "unlisted") return `${report.shot} doesn't list it: sees it as ${report.as} (${report.seen} points seen)`;
-  if (report.kind === "split") return `${report.shot} splits it: ${[report.into].flat().join(", ")} (${report.seen} points seen)`;
-  if (report.kind === "claimed_elsewhere") return `${report.shot}'s item there is joined to ${report.by} instead`;
-  if (report.kind === "names_differ") return `names differ: ${byShot(report.by_shot)}`;
-  if (report.kind === "classes_differ") return `classes differ: ${byShot(report.by_shot)}`;
-  if (report.kind === "supports_differ") return `supports differ: ${byShot(report.by_shot)}`;
-  return JSON.stringify(report);
-}
-
-function renderScenePicker(all) {
-  const picker = $("scene-picker");
-  const labels = all.map(sceneName);
-  if (picker.dataset.labels !== labels.join("|")) {
-    picker.dataset.labels = labels.join("|");
-    picker.replaceChildren(...all.map((row, i) => el("option", {value: row.path}, labels[i])));
-  }
-  if (!all.length) {
-    $("scene").replaceChildren(el("div", {class: "card empty", style: "margin-top:12px"},
-      "No scenes yet. Run `aomma scene --round <round> --step <step>` to build them."));
-    return null;
-  }
-  const chosen = all.some((row) => row.path === wantedScene) ? wantedScene : all[0].path;
-  picker.value = chosen;
-  return chosen;
-}
-
-async function refreshScene() {
-  if (view !== "scene") return;
-  let text;
-  try { text = await (await fetch("/scenes.json")).text(); } catch (error) { return; }
-  const all = JSON.parse(text);
-  shownScenes = text;
-  const chosen = renderScenePicker(all);
-  if (!chosen || (sceneView && sceneView.path === chosen) || sceneLoading === chosen) return;
-  sceneLoading = chosen;
-  try {
-    const detail = await (await fetch(`/scenedata/${chosen.split("/").map(encodeURIComponent).join("/")}`)).json();
-    await renderScene(chosen, detail);
-  } catch (error) {
-    $("scene").replaceChildren(el("div", {class: "card bad", style: "margin-top:12px"}, `Couldn't show this scene: ${error}`));
-  } finally {
-    sceneLoading = null;
-  }
-}
-
-function closeScene() {
-  if (!sceneView) return;
-  sceneView.resize.disconnect();
-  sceneView.controls.dispose();
-  sceneView.renderer.dispose();
-  sceneView = null;
-}
-
-async function renderScene(path, detail) {
-  closeScene();
-  const {T, OrbitControls} = await loadThree();
-  const shots = Object.keys(detail.shots);
-  const colourOf = Object.fromEntries(shots.map((shot, i) => [shot, SHOT_COLOURS[i % SHOT_COLOURS.length]]));
-  const chip = (shot) => el("span", {class: "chip", style: `background:${colourOf[shot]}`}, shot);
-  const items = detail.items;
-  const css = getComputedStyle(document.documentElement);
-  const colour = (name) => new T.Color(css.getPropertyValue(name).trim());
-
-  // The 3D view.
-  const holder = el("div", {class: "scene3d"}, el("div", {class: "hint"}, "drag to turn · scroll or pinch to zoom · right-drag to move"));
-  const renderer = new T.WebGLRenderer({antialias: true});
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-  holder.prepend(renderer.domElement);
-  const scene = new T.Scene();
-  scene.background = colour("--track");
-  const camera = new T.PerspectiveCamera(50, 1, 0.01, 100);
-  const controls = new OrbitControls(camera, renderer.domElement);
-  const draw = () => renderer.render(scene, camera);
-  controls.addEventListener("change", draw);
-
-  // Each sighting's points, one object each so an item can be picked out.
-  const clouds = {};
-  const all = new T.Box3();
-  for (const [key, flat] of Object.entries(detail.points_mm || {})) {
-    const shot = key.split("/")[0];
-    const positions = new Float32Array(flat.length);
-    for (let i = 0; i < flat.length; i++) positions[i] = flat[i] / 1000;
-    const geometry = new T.BufferGeometry();
-    geometry.setAttribute("position", new T.BufferAttribute(positions, 3));
-    geometry.computeBoundingBox();
-    all.union(geometry.boundingBox);
-    const material = new T.PointsMaterial({color: colourOf[shot] || "#888", size: 0.012, transparent: true, opacity: 0.9});
-    const cloud = new T.Points(geometry, material);
-    scene.add(cloud);
-    clouds[key] = cloud;
-  }
-
-  // A box (`refitems.box`'s form: centre, size along its heading, up and across, heading about +y from +x) as edges.
-  const boxLines = (box, lineColour, dashed) => {
-    const edges = new T.EdgesGeometry(new T.BoxGeometry(...box.size));
-    const material = dashed ? new T.LineDashedMaterial({color: lineColour, dashSize: 0.03, gapSize: 0.02})
-                            : new T.LineBasicMaterial({color: lineColour, transparent: true});
-    const lines = new T.LineSegments(edges, material);
-    if (dashed) lines.computeLineDistances();
-    lines.position.set(...box.centre);
-    lines.rotation.y = box.heading_deg * Math.PI / 180;
-    return lines;
-  };
-  const manyColour = colour("--text"), oneColour = colour("--muted"), chosenColour = colour("--accent");
-  const boxes = {};
-  for (const item of items) {
-    if (!item.box) continue;
-    boxes[item.id] = boxLines(item.box, item.one_view ? oneColour : manyColour, false);
-    scene.add(boxes[item.id]);
-  }
-  const floor = new T.GridHelper(20, 40, colour("--line"), colour("--line"));
-  if (!all.isEmpty()) floor.position.y = all.min.y;
-  scene.add(floor);
-
-  // Looking at the whole scene from above and in front of its middle.
-  const frame = (box) => {
-    const centre = box.getCenter(new T.Vector3()), size = box.getSize(new T.Vector3()).length() || 1;
-    controls.target.copy(centre);
-    camera.position.copy(centre).add(new T.Vector3(0.35, 0.55, 0.75).multiplyScalar(size * 0.6));
-    camera.near = size / 500; camera.far = size * 20; camera.updateProjectionMatrix();
-    controls.update();
-  };
-  frame(all.isEmpty() ? new T.Box3(new T.Vector3(-1, -1, -1), new T.Vector3(1, 1, 1)) : all);
-
-  const resize = new ResizeObserver(() => {
-    const {clientWidth: w, clientHeight: h} = holder;
-    if (!w || !h) return;
-    renderer.setSize(w, h, false);
-    camera.aspect = w / h; camera.updateProjectionMatrix();
-    draw();
-  });
-  resize.observe(holder);
-
-  // What is shown: every item or those seen by two or more shots, and the item picked out.
-  const state = {manyOnly: false, chosen: null, extra: []};
-  const keysOf = (item) => item.sightings.map((s) => `${s.shot}/${s.item}`);
-  const show = () => {
-    for (const box of state.extra) scene.remove(box);
-    state.extra = [];
-    const chosen = items.find((item) => item.id === state.chosen);
-    const chosenKeys = new Set(chosen ? keysOf(chosen) : []);
-    for (const item of items) {
-      const visible = !state.manyOnly || !item.one_view || item === chosen;
-      for (const key of keysOf(item)) {
-        const cloud = clouds[key];
-        if (!cloud) continue;
-        cloud.visible = visible;
-        cloud.material.opacity = !chosen || chosenKeys.has(key) ? 0.9 : 0.12;
-        cloud.material.size = chosenKeys.has(key) ? 0.018 : 0.012;
-      }
-      const box = boxes[item.id];
-      if (box) {
-        box.visible = visible;
-        box.material.color.copy(item === chosen ? chosenColour : item.one_view ? oneColour : manyColour);
-        box.material.opacity = !chosen || item === chosen ? 1 : 0.2;
-      }
-    }
-    // The picked item's gate 4 box from each shot, dashed in that shot's colour.
-    if (chosen) {
-      for (const s of chosen.sightings) {
-        if (!s.run_box) continue;
-        const lines = boxLines(s.run_box, colourOf[s.shot], true);
-        scene.add(lines);
-        state.extra.push(lines);
-      }
-    }
-    draw();
-  };
-
-  // The counts, the legend and the controls.
-  const kinds = {};
-  for (const item of items) for (const report of item.reports) kinds[report.kind] = (kinds[report.kind] || 0) + 1;
-  const many = items.filter((item) => !item.one_view);
-  const fact = (value, label) => el("div", {}, el("b", {}, String(value)), label);
-  const manyButton = el("button", {onclick: () => { state.manyOnly = !state.manyOnly; manyButton.className = state.manyOnly ? "on" : ""; show(); }}, "Seen by 2+ shots only");
-  const allButton = el("button", {onclick: () => { choose(null); frame(all); draw(); }}, "Whole scene");
-  const leftOut = Object.entries(detail.left_out || {});
-  const summary = el("div", {class: "card", style: "margin-top:12px"},
-    el("div", {class: "title"}, detail.scan),
-    el("div", {class: "meta"}, "Shots ", ...shots.map(chip),
-      leftOut.length ? ` · left out (gate 0): ${leftOut.map(([shot, why]) => `${shot} (${why})`).join(", ")}` : ""),
-    el("div", {class: "facts"},
-      fact(items.length, "scene items"), fact(many.length, "seen by 2+ shots"),
-      fact(items.filter((item) => !item.box).length, "no box (under 30 points)"),
-      ...Object.entries(kinds).map(([kind, n]) => fact(n, kind.replaceAll("_", " ")))),
-    holder,
-    el("div", {class: "legend"},
-      ...shots.map((shot) => el("span", {}, el("span", {class: "swatch", style: `background:${colourOf[shot]}`}), `points seen by ${shot}`)),
-      el("span", {}, "solid: the scene's box (pale: one shot)"), el("span", {}, "dashed: a shot's own gate 4 box (picked item)")),
-    el("div", {class: "modes"}, manyButton, allButton));
-
-  // Every item, the ones more than one shot sees first; pick one to see it alone.
-  const table = el("table", {}, el("tr", {},
-    el("th", {}, "Item"), el("th", {}, "Shots"), el("th", {class: "num"}, "Points"), el("th", {class: "num"}, "Box (m)"), el("th", {}, "Reports")));
-  const rows = {};
-  for (const item of items) {
-    rows[item.id] = el("tr", {class: "pick", onclick: () => choose(state.chosen === item.id ? null : item.id, true)},
-      el("td", {class: "name"}, item.id),
-      el("td", {}, ...item.sightings.map((s) => chip(s.shot))),
-      el("td", {class: "num"}, String(item.points)),
-      el("td", {class: "num"}, item.box ? boxSize(item.box) : "no box"),
-      el("td", {class: "name"}, [...new Set(item.reports.map((r) => r.kind.replaceAll("_", " ")))].join(", ")));
-    table.append(rows[item.id]);
-  }
-  const itemCard = el("div", {class: "card", style: "margin-top:12px", hidden: true});
-  const tableCard = el("div", {class: "card", style: "margin-top:12px"},
-    el("div", {class: "meta"}, "Pick an item to see its points and each shot's own box."),
-    el("div", {class: "scroll"}, stackable(table)));
-
-  function choose(id, look) {
-    state.chosen = id;
-    for (const [rowId, row] of Object.entries(rows)) row.classList.toggle("chosen", rowId === id);
-    const item = items.find((i) => i.id === id);
-    itemCard.hidden = !item;
-    if (item) {
-      const sightings = el("table", {}, el("tr", {},
-        el("th", {}, "Shot"), el("th", {}, "Its item"), el("th", {}, "Class"), el("th", {class: "num"}, "Points"), el("th", {}, "On"),
-        el("th", {class: "num"}, "From its points alone (m)"), el("th", {class: "num"}, "Its gate 4 box (m)")));
-      for (const s of item.sightings) {
-        sightings.append(el("tr", {},
-          el("td", {}, chip(s.shot)), el("td", {class: "name"}, s.item), el("td", {}, s.class), el("td", {class: "num"}, String(s.points)),
-          el("td", {class: "name"}, s.on || ""), el("td", {class: "num"}, s.alone ? boxSize(s.alone) : "too few"),
-          el("td", {class: "num"}, s.run_box ? boxSize(s.run_box) : "none")));
-      }
-      itemCard.replaceChildren(
-        el("div", {class: "title"}, item.id),
-        el("div", {class: "meta"}, `${item.shots} shot${item.shots > 1 ? "s" : ""} · ${item.points} points · the scene's box ${item.box ? boxSize(item.box) + " m" : ": none (under 30 points)"}`),
-        el("div", {class: "scroll", style: "margin-top:10px"}, stackable(sightings)),
-        item.reports.length ? el("ul", {class: "reports"}, ...item.reports.map((r) => el("li", {}, reportText(r)))) : el("div", {class: "desc", style: "margin-top:8px"}, "No reports."));
-      if (look) {
-        const around = new T.Box3();
-        for (const key of keysOf(item)) if (clouds[key]) around.union(clouds[key].geometry.boundingBox);
-        if (item.box) around.expandByPoint(new T.Vector3(...item.box.centre));
-        if (!around.isEmpty()) frame(around.expandByScalar(0.3));
-        holder.scrollIntoView({behavior: "smooth", block: "center"});
-      }
-    }
-    show();
-  }
-
-  $("scene").replaceChildren(summary, itemCard, tableCard);
-  sceneView = {path, renderer, controls, resize, choose};
-  if (items.some((item) => item.id === wantedItem)) choose(wantedItem, true); else show();
-}
-
 function route() {
   const hash = location.hash;
-  view = hash.startsWith("#review") ? "review" : hash.startsWith("#run") ? "runs" : hash.startsWith("#rounds") ? "rounds" : hash.startsWith("#agents") ? "agents" : hash.startsWith("#models") ? "models" : hash.startsWith("#experiment") ? "experiments" : hash.startsWith("#labels") ? "labels" : hash.startsWith("#scene") ? "scene" : "jobs";
-  if (hash.startsWith("#labels")) {
-    wantedLabels = hash.startsWith("#labels=") ? decodeURIComponent(hash.slice(8)) : null;
-    wantedBatch = hash.startsWith("#labels-round=") ? decodeURIComponent(hash.slice(14)) : null;
-    shownLabelled = "";
-  }
-  if (hash.startsWith("#scene=")) {
-    // #scene=<path>, or #scene=<path>&item=<id> to open on one item.
-    const [scenePath, item] = hash.slice(7).split("&item=");
-    wantedScene = decodeURIComponent(scenePath);
-    wantedItem = item ? decodeURIComponent(item) : null;
-    if (sceneView && sceneView.path === wantedScene) sceneView.choose(wantedItem, true);
-  }
+  view = hash.startsWith("#review") ? "review" : hash.startsWith("#run") ? "runs" : hash.startsWith("#rounds") ? "rounds" : hash.startsWith("#agents") ? "agents" : "jobs";
   wantedRun = hash.startsWith("#run=") ? decodeURIComponent(hash.slice(5)) : wantedRun;
-  wantedExperiment = hash.startsWith("#experiment=") ? decodeURIComponent(hash.slice(12)) : wantedExperiment;
-  $("view-review").hidden = view !== "review";
-  $("tab-review").className = view === "review" ? "on" : "";
-  $("view-jobs").hidden = view !== "jobs";
-  $("view-runs").hidden = view !== "runs";
-  $("view-rounds").hidden = view !== "rounds";
-  $("view-agents").hidden = view !== "agents";
-  $("view-models").hidden = view !== "models";
-  $("view-experiments").hidden = view !== "experiments";
-  $("view-labels").hidden = view !== "labels";
-  $("view-scene").hidden = view !== "scene";
-  $("tab-jobs").className = view === "jobs" ? "on" : "";
-  $("tab-runs").className = view === "runs" ? "on" : "";
-  $("tab-rounds").className = view === "rounds" ? "on" : "";
-  $("tab-agents").className = view === "agents" ? "on" : "";
-  $("tab-models").className = view === "models" ? "on" : "";
-  $("tab-experiments").className = view === "experiments" ? "on" : "";
-  $("tab-labels").className = view === "labels" ? "on" : "";
-  $("tab-scene").className = view === "scene" ? "on" : "";
+  for (const name of ["review", "jobs", "runs", "rounds", "agents"]) {
+    $(`view-${name}`).hidden = view !== name;
+    $(`tab-${name}`).className = view === name ? "on" : "";
+  }
   refreshReview();
   refreshJobs();
   refreshRuns();
   refreshRounds();
   refreshAgents();
-  refreshModels();
-  refreshExperiments();
-  refreshLabels();
-  refreshScene();
 }
 
 $("run-picker").addEventListener("change", (event) => { location.hash = `#run=${encodeURIComponent(event.target.value)}`; });
-$("labels-picker").addEventListener("change", (event) => { location.hash = `#labels-round=${encodeURIComponent(event.target.value)}`; });
-$("scene-picker").addEventListener("change", (event) => { location.hash = `#scene=${encodeURIComponent(event.target.value)}`; });
-$("experiment-picker").addEventListener("change", (event) => { location.hash = `#experiment=${encodeURIComponent(event.target.value)}`; });
 window.addEventListener("hashchange", route);
 route();
 setInterval(refreshJobs, 1000);
@@ -1950,9 +1432,6 @@ setInterval(refreshRuns, 4000);
 setInterval(refreshReview, 4000);
 setInterval(refreshRounds, 4000);
 setInterval(refreshAgents, 4000);
-setInterval(refreshExperiments, 4000);
-setInterval(refreshLabels, 4000);
-setInterval(refreshScene, 4000);
 </script>
 </body>
 </html>

@@ -227,7 +227,9 @@ def board_shots(*ratios):
 def test_a_scan_is_used_only_with_its_lidar_checked_against_the_board():
     rules = MARKER_SCALE
     assert not rules(None, {})["ok"]  # a scan from before the protocol
-    assert not rules(MARKER, board_shots(None))["ok"]  # the board in no reference shot
+    # The board in no view: the scale unchecked, warned of, not refused (the user's call).
+    unseen = rules(MARKER, board_shots(None))
+    assert unseen["ok"] and "unchecked" in unseen["warning"]
     assert rules(MARKER, board_shots(1.004, 0.998))["ok"]
     assert not rules(MARKER, board_shots(1.03, 1.02))["ok"]  # measured, and 2% off
     # Off, but the square typed is the designed one, which may never have been measured: noted, not refused...
@@ -252,6 +254,16 @@ def test_a_failed_scan_is_used_only_when_the_user_said_so_and_says_it_failed(tmp
     assert len(import_capture(folder, tmp_path / "runs", tmp_path / "refs")) == 1
     check = json.loads((tmp_path / "refs" / "Scan-Office-123" / "scan_check.json").read_text())
     assert not check["ok"] and check["used_anyway"]["why"] == "provisional"
+
+
+def test_a_scan_with_the_board_in_no_view_is_used_and_warned_of(tmp_path, monkeypatch):
+    folder = scan(tmp_path, ("input",))
+    monkeypatch.setattr(scancheck, "marker_scale", lambda marker, views, measured=None: MARKER_SCALE(MARKER, board_shots(None)))
+    assert len(import_capture(folder, tmp_path / "runs", tmp_path / "refs")) == 1
+    check = json.loads((tmp_path / "refs" / "Scan-Office-123" / "scan_check.json").read_text())
+    assert check["ok"] and not check["problems"] and check["warnings"] == [
+        "marker scale: the board is in no view, so the LiDAR's scale is unchecked"]
+    assert any(line.startswith("  WARNING marker scale") for line in scancheck.describe(check))
 
 
 def test_an_input_shot_showing_the_board_gets_no_run(tmp_path, monkeypatch):

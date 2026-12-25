@@ -1,8 +1,8 @@
-"""Local web page for watching the pipeline: live ComfyUI jobs, each run's results and each experiment's trials.
+"""Local web page for watching the pipeline: the job queue, each run's results, the rounds and the review queue.
 
 A background thread follows ComfyUI (websocket events plus the job list) and
-keeps a snapshot; the page polls that snapshot as JSON once a second. Run and
-experiment results are read straight from their folders on each request.
+keeps a snapshot; the page polls that snapshot as JSON once a second. Runs and
+rounds are read straight from their folders on each request.
 """
 
 import functools
@@ -18,6 +18,7 @@ import threading
 import time
 import urllib.parse
 import zipfile
+from dataclasses import asdict
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -31,17 +32,15 @@ from websockets.sync.client import connect
 from aomma.backends.comfy import CLIENT_ID
 from aomma.config import Config
 from aomma.dashboard import agents, eye, venue
+from aomma.dashboard.charts import Charts
 from aomma.ops import background, rounds
 from aomma.ops.batch import live_batches
 from aomma.ops.jobqueue import JobQueue
 from aomma.ops.monitor import shown_labels
 from aomma.render.blender import usd_to_glb
-from aomma.vlm.models import pipeline_models
 
 _PAGE = Path(__file__).with_name("dashboard.html")
 _VIEWER = Path(__file__).with_name("viewer.html")
-# How long the Models tab's answer is reused, in seconds.
-_MODELS_KEPT_S = 120
 # How many finished jobs keep their per-node timings.
 _KEEP_TIMELINES = 20
 
@@ -345,20 +344,10 @@ def _experiment_summary(folder: Path) -> dict:
     }
 
 
-def job_owner(name: str, runs_dir: Path, lab_dir: Path | None) -> dict | None:
-    """What a queue ticket's work is for, from the name it was taken under: a run, or an experiment and which trial.
-
-    A trial works in a folder of its own inside its experiment's, named after
-    the experiment with "-t<number>" added, and its jobs carry that name.
-    """
+def job_owner(name: str, runs_dir: Path) -> dict | None:
+    """The run a queue ticket's work is for, from the name it was taken under, or None for any other name."""
     if not name or name in (".", "..") or "/" in name:
-        return None  # not the name of a folder: never a run or an experiment
-    if lab_dir:
-        trial = re.fullmatch(r"(.+)-t(\d+)", name)
-        if trial and (lab_dir / trial[1]).is_dir():
-            return {"kind": "experiment", "name": trial[1], "trial": int(trial[2])}
-        if (lab_dir / name).is_dir():
-            return {"kind": "experiment", "name": name}
+        return None  # not the name of a folder: never a run
     if (runs_dir / name).is_dir():
         return {"kind": "run", "name": name}
     return None
@@ -497,8 +486,9 @@ def _write_ups(notes: Path, folder: Path) -> list[dict]:
 
 
 def round_detail(folder: Path) -> dict:
-    """A round's results for the Rounds tab: its write-up in the experiment notes, the plan's notes, the pictures in
-    its folder, and what each step printed (the logs kept in its folder; a per-run step's logs stay with the runs)."""
+    """A round's results for the Rounds tab: its report (`report.md`) and charts (`charts.json`) when it has them,
+    its write-up in chapter 1's experiment notes, the plan's notes, the pictures in its folder, and what each step
+    printed (the logs kept in its folder; a per-run step's logs stay with the runs)."""
     repo = folder.parent.parent
     state = _load(folder / rounds.STATE) or {}
     logs = []
@@ -511,7 +501,11 @@ def round_detail(folder: Path) -> dict:
                              "cut": len(text) > _ROUND_LOG_CHARS, "text": text[-_ROUND_LOG_CHARS:]})
     pictures = [{"path": f"{folder.name}/{p.name}", "version": int(p.stat().st_mtime)}
                 for p in sorted(folder.iterdir()) if p.suffix.lower() in _IMAGE_TYPES]
+    report = folder / "report.md"
+    charts = Charts.read(folder)
     return {"name": folder.name, "title": state.get("title"), "plan": state.get("plan_file"),
+            "report": report.read_text(errors="replace") if report.is_file() else "",
+            "charts": asdict(charts) if charts else None,
             "notes": _plan_notes(repo / state["plan_file"]) if state.get("plan_file") else "",
             "write_ups": _write_ups(repo / "archive" / "photo" / "EXPERIMENTS.md", folder), "pictures": pictures, "logs": logs}
 
@@ -809,116 +803,10 @@ def _picture(run_dir: Path, relative: str) -> dict | None:
     return {"path": f"{run_dir.name}/{relative}", "version": int(path.stat().st_mtime)} if path.exists() else None
 
 
-def list_labelled(runs_dir: Path) -> list[dict]:
-    """Every run with a label map (`aomma labels`), newest first, with its report and, if its shot's pose failed gate 0,
-    why it is left out: the Labels tab's table."""
-    from aomma.stages.labels import pose_off
-
-    found = []
-    for run_dir in sorted(runs_dir.glob("*/"), reverse=True):
-        saved = _load(run_dir / "labels.json")
-        if not saved:
-            continue
-        run = _load(run_dir / "run.json") or {}
-        found.append({
-            "name": run_dir.name,
-            # Runs made together share their folder's time stamp: one round, shown together.
-            "batch": run_dir.name[:15],
-            "scan": Path(run["scan"]).name if run.get("scan") else None,
-            "shot": run.get("shot"),
-            "condition": run.get("condition"),
-            "seed_offset": run.get("seed_offset", 0),
-            "report": saved["report"],
-            # Gate 0: the shot's pose is off, so its gates' comparisons with the references are not to be trusted. The run
-            # itself is used like any other (a photo run is given no pose).
-            "pose_off": pose_off(run_dir),
-            # Gate 1's verdict, once `aomma judge-shell` has run: True, False or None.
-            "shell_ok": ((_load(run_dir / "judge_shell.json") or {}).get("verdict") or {}).get("ok"),
-            # The gallery's pictures: the photo, its label map drawn over it, and the shell's, large items' and small items' masks.
-            "pictures": {
-                "photo": _picture(run_dir, "input.jpg"),
-                "labels": _picture(run_dir, "debug/labels.jpg"),
-                "shell": _picture(run_dir, "debug/masks.jpg"),
-                "large": _picture(run_dir, "debug/large_masks.jpg"),
-                "small": _picture(run_dir, "debug/small_masks.jpg"),
-            },
-        })
-    return found
-
-
-def labels_detail(run_dir: Path) -> dict:
-    """One run's label map for the Labels tab: what each value is, the report, the colours and the pictures."""
-    from aomma.stages.labels import COLOURS, SETTLED_BY_DEPTH, SETTLED_BY_RANK, SETTLED_GROWN, SETTLED_LAYER, pose_off
-
-    saved = _load(run_dir / "labels.json") or {"labels": [], "report": {}}
-    return {
-        "name": run_dir.name,
-        "run": _load(run_dir / "run.json") or {},
-        "labels": saved["labels"],
-        "report": saved["report"],
-        "pose_off": pose_off(run_dir),
-        "colours": COLOURS,
-        "settled": {"by_depth": SETTLED_BY_DEPTH, "by_rank": SETTLED_BY_RANK, "grown": SETTLED_GROWN, "layer": SETTLED_LAYER},
-        "photo": _picture(run_dir, "input.jpg"),
-        "map": _picture(run_dir, "labels.png"),
-        "how": _picture(run_dir, "debug/labels_settled.png"),
-        # Gate 1, once `aomma judge-shell` has run: the shell's reference and where the run disagrees with it.
-        "shell": _load(run_dir / "judge_shell.json"),
-        "shell_reference": _picture(run_dir, "debug/shell_reference.png"),
-        "shell_against": _picture(run_dir, "debug/shell_against.png"),
-    }
-
-
-# Points sent per sighting to the Scene tab: enough to see a surface, few enough for a phone.
-_SCENE_POINTS = 2000
-
-
-def list_scenes(lab_dir: Path) -> list[dict]:
-    """Every built scene (`aomma scene`: `<round>/scene-<step>/<scan>/scene.json`, or `lab/scene/<scan>`), newest
-    round first, with its counts: the Scene tab's picker."""
-    found = []
-    paths = [*lab_dir.glob("*/scene-*/*/scene.json"), *lab_dir.glob("scene/*/scene.json")]
-    for path in sorted(paths, key=lambda p: str(p.relative_to(lab_dir)), reverse=True):
-        saved = _load(path)
-        if not saved or "items" not in saved:
-            continue
-        items = saved["items"]
-        folder = path.parent
-        found.append({
-            "path": str(folder.relative_to(lab_dir)),
-            "round": folder.parent.parent.name if folder.parent.name.startswith("scene-") else None,
-            "step": folder.parent.name.removeprefix("scene-") if folder.parent.name.startswith("scene-") else None,
-            "scan": saved["scan"],
-            "shots": list(saved["shots"]),
-            "left_out": saved.get("left_out", {}),
-            "items": len(items),
-            "many": sum(not i["one_view"] for i in items),
-            "no_box": sum(not i["box"] for i in items),
-        })
-    return found
-
-
-def scene_detail(folder: Path) -> dict:
-    """One scene for the Scene tab: its items, boxes and reports, and each sighting's points (world, +y up; a spread
-    sample of at most `_SCENE_POINTS`, in mm)."""
-    import numpy as np
-
-    saved = json.loads((folder / "scene.json").read_text())
-    points = {}
-    if (folder / "points.npz").is_file():
-        with np.load(folder / "points.npz") as stored:
-            for key in stored.files:
-                found = stored[key]
-                if len(found) > _SCENE_POINTS:
-                    found = found[np.linspace(0, len(found) - 1, _SCENE_POINTS).astype(int)]
-                points[key] = np.round(found * 1000).astype(int).ravel().tolist()
-    return {**saved, "points_mm": points}
-
-
 def serve(config: Config, job_log: Path, runs_dir: Path, hosts: list[str], port: int, lab_dir: Path | None = None) -> None:
     """Serve the dashboard on each address in `hosts` until interrupted.
 
-    Runs are read from `runs_dir` and experiments, if given, from `lab_dir`.
+    Runs are read from `runs_dir` and rounds, if given, from `lab_dir`.
 
     The default is this machine only. Add another of its addresses (a VPN
     address, say) to reach the page from other devices on that network; it
@@ -926,8 +814,6 @@ def serve(config: Config, job_log: Path, runs_dir: Path, hosts: list[str], port:
     """
     servers = config.comfy
     trackers = []
-    # Asking the servers what they hold takes dozens of requests, so the answer is kept for a while.
-    models = {"at": 0.0, "body": b"", "lock": threading.Lock()}
     for url in servers.all:
         lanes = [lane for lane, urls in (("light", servers.light), ("heavy", servers.heavy)) if url in urls]
         trackers.append(JobTracker(url, " + ".join(lanes), job_log))
@@ -948,7 +834,7 @@ def serve(config: Config, job_log: Path, runs_dir: Path, hosts: list[str], port:
                     "page_version": _page_version(),
                     # The one queue all jobs wait in, and the stage each active run has reached.
                     "queue": [
-                        {**ticket, "owner": job_owner(ticket["run"], runs_root, lab_root)}
+                        {**ticket, "owner": job_owner(ticket["run"], runs_root)}
                         for ticket in JobQueue(runs_root / "queue.json").snapshot()
                     ],
                     # The VLM's turns wait in the same queue; it has no server of its own to ask.
@@ -961,24 +847,12 @@ def serve(config: Config, job_log: Path, runs_dir: Path, hosts: list[str], port:
                     "servers": [tracker.snapshot() for tracker in trackers],
                 }
                 body, content_type = json.dumps(state).encode(), "application/json"
-            elif path == "/models.json":
-                with models["lock"]:
-                    if time.time() - models["at"] > _MODELS_KEPT_S:
-                        models["body"], models["at"] = json.dumps(pipeline_models(config)).encode(), time.time()
-                    body, content_type = models["body"], "application/json"
             elif path == "/runs.json":
                 body, content_type = json.dumps(list_runs(runs_root)).encode(), "application/json"
-            elif path == "/labelled.json":
-                body, content_type = json.dumps(list_labelled(runs_root)).encode(), "application/json"
             elif path == "/rounds.json":
                 body, content_type = json.dumps(rounds.shown_rounds(lab_root) if lab_root else []).encode(), "application/json"
             elif path == "/agents.json":
                 body, content_type = json.dumps(agents.sessions(lab_root) if lab_root else []).encode(), "application/json"
-            elif path == "/scenes.json":
-                body, content_type = json.dumps(list_scenes(lab_root) if lab_root else []).encode(), "application/json"
-            elif path == "/experiments.json":
-                experiments = list_experiments(lab_root) if lab_root else []
-                body, content_type = json.dumps(experiments).encode(), "application/json"
             elif path == "/eye.json":
                 if lab_root:
                     eye.sync_rounds(eye_root, lab_root)
@@ -994,8 +868,8 @@ def serve(config: Config, job_log: Path, runs_dir: Path, hosts: list[str], port:
                 content_type = "text/html; charset=utf-8"
             else:
                 kind, _, rest = path.lstrip("/").partition("/")
-                # Experiments and their pictures come from the lab folder; everything else from the runs folder.
-                root = lab_root if kind in ("experiment", "labfiles", "round", "scenedata") else runs_root
+                # Rounds and their pictures come from the lab folder; everything else from the runs folder.
+                root = lab_root if kind in ("labfiles", "round") else runs_root
                 target = (root / rest).resolve() if root else None
                 # Only ever read inside that folder.
                 if target is None or root not in target.parents:
@@ -1007,8 +881,6 @@ def serve(config: Config, job_log: Path, runs_dir: Path, hosts: list[str], port:
                     return
                 if kind == "run" and target.is_dir():
                     body, content_type = json.dumps(run_detail(target)).encode(), "application/json"
-                elif kind == "labels" and (target / "labels.json").is_file():
-                    body, content_type = json.dumps(labels_detail(target)).encode(), "application/json"
                 elif kind == "log" and target.is_dir():
                     # Served apart from the run's details: it changes every few seconds and they do not.
                     log = {"active": background.alive(target / background.PID) is not None, "lines": background.log_tail(target / background.LOG)}
@@ -1042,10 +914,6 @@ def serve(config: Config, job_log: Path, runs_dir: Path, hosts: list[str], port:
                     download = f"{target.name}.usdz"
                 elif kind == "round" and (target / rounds.STATE).is_file():
                     body, content_type = json.dumps(round_detail(target)).encode(), "application/json"
-                elif kind == "scenedata" and (target / "scene.json").is_file():
-                    body, content_type = json.dumps(scene_detail(target)).encode(), "application/json"
-                elif kind == "experiment" and target.is_dir():
-                    body, content_type = json.dumps(experiment_detail(target)).encode(), "application/json"
                 elif kind in ("files", "labfiles") and target.is_file() and target.suffix.lower() in _IMAGE_TYPES:
                     body, content_type = target.read_bytes(), _IMAGE_TYPES[target.suffix.lower()]
                     cache = "max-age=86400"  # the page adds a version to the URL when a file changes

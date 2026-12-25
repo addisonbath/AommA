@@ -223,6 +223,77 @@ def draw_plan(run_dir: Path) -> Image.Image:
     return image
 
 
+# The oblique view's size and camera. Seen from 35 degrees off the walls and 48 degrees down, a room's floor, two of
+# its walls and what stands in it all show, and no wall is seen edge on.
+OBLIQUE_PX = (1400, 1000)
+OBLIQUE_TURN_DEG = 35.0
+OBLIQUE_DOWN_DEG = 48.0
+# The ceiling's cells and the 25 cm under it are cut, as a doll's house is opened, so the room shows from above; lamps
+# and shelf tops below that stay.
+OBLIQUE_CUT_M = 0.25
+# A cell whose normal points this far away from the camera is the inside of a near wall, which would hide the room.
+OBLIQUE_BACK = 0.35
+OBLIQUE_BG = (246, 246, 244)
+SHELL_GREY, UNBUILT_GREY = (222, 222, 222), (150, 150, 150)
+
+
+def _room_turn_deg(planes: list) -> float:
+    """The walls' direction around +z (degrees, modulo 90), so the view can be set square to the room: the median over
+    walls of each one's horizontal axis."""
+    angles = []
+    for plane in planes:
+        if plane.kind == "wall":
+            along = plane.u if abs(plane.u[2]) < abs(plane.v[2]) else plane.v
+            angles.append(np.degrees(np.arctan2(along[1], along[0])) % 90)
+    return float(np.median(angles)) if angles else 0.0
+
+
+def draw_oblique(run_dir: Path) -> Image.Image:
+    """The run's fused cells seen from above and to one side, each in its instance's colour (the plan's), the shell's
+    pale grey and the cells that formed no instance darker, shaded by their normals so surfaces read apart. The view
+    is orthographic, square to the room's walls, with the ceiling and the near walls cut away (`OBLIQUE_*`)."""
+    fused = F.read(run_dir)
+    points, normals = fused.points, fused.normals
+    planes = S.read(run_dir) if (run_dir / S.SHELL_FILE).exists() else []
+    ceilings = [p.origin[2] for p in planes if p.kind == "ceiling"]
+    top = (float(np.median(ceilings)) if ceilings else float(np.percentile(points[:, 2], 99))) - OBLIQUE_CUT_M
+
+    turn = np.radians(_room_turn_deg(planes) + OBLIQUE_TURN_DEG)
+    down = np.radians(OBLIQUE_DOWN_DEG)
+    view = np.array([np.cos(down) * np.cos(turn), np.cos(down) * np.sin(turn), -np.sin(down)])
+    right = np.cross(view, [0.0, 0.0, 1.0])
+    right /= np.linalg.norm(right)
+    up = np.cross(right, view)
+
+    keep = (points[:, 2] < top) & ((normals @ view < OBLIQUE_BACK) | (np.abs(normals[:, 2]) > 0.7))
+    owner = np.load(run_dir / I.CELLS_FILE) if (run_dir / I.CELLS_FILE).exists() else np.full(len(points), I.SHELL)
+    points, normals, owner = points[keep], normals[keep], owner[keep]
+
+    palette = np.array(PALETTE, float)
+    colours = np.where((owner >= 0)[:, None], palette[np.maximum(owner, 0) % len(palette)], [SHELL_GREY])
+    colours[owner == I.IN_NONE] = UNBUILT_GREY
+    # Lit from above and to one side; a face edge on to the light keeps 55% of its colour.
+    light = np.array([0.3, -0.5, 0.8]) / np.linalg.norm([0.3, -0.5, 0.8])
+    colours = np.clip(colours * (0.55 + 0.45 * np.abs(normals @ light))[:, None], 0, 255).astype(np.uint8)
+
+    width, height = OBLIQUE_PX
+    u, v, depth = points @ right, points @ up, points @ view
+    (u0, v0), (u1, v1) = np.percentile(np.c_[u, v], 0.5, axis=0), np.percentile(np.c_[u, v], 99.5, axis=0)
+    scale = min((width - 2 * PLAN_MARGIN_PX) / max(u1 - u0, 1e-6), (height - 2 * PLAN_MARGIN_PX) / max(v1 - v0, 1e-6))
+    px = ((u - u0) * scale + (width - (u1 - u0) * scale) / 2).astype(int)
+    py = (height - ((v - v0) * scale + (height - (v1 - v0) * scale) / 2)).astype(int)
+    # Each cell a square about its own size; drawn farthest first, so the nearest cell at a pixel is the one seen.
+    size = max(int(round(F.VOXEL_M * scale)), 1)
+    image = np.full((height, width, 3), OBLIQUE_BG, np.uint8)
+    order = np.argsort(-depth)
+    for dx in range(size):
+        for dy in range(size):
+            x, y = px[order] + dx, py[order] + dy
+            inside = (x >= 0) & (x < width) & (y >= 0) & (y < height)
+            image[y[inside], x[inside]] = colours[order][inside]
+    return Image.fromarray(image)
+
+
 def _dashed(draw: ImageDraw.ImageDraw, a: tuple, b: tuple, colour, dash_px: float = 6) -> None:
     a, b = np.asarray(a, float), np.asarray(b, float)
     length = float(np.linalg.norm(b - a))

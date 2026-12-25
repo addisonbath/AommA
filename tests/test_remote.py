@@ -47,6 +47,26 @@ def test_inputs_leaves_out_paths_inside_others(tmp_path, monkeypatch):
     assert remote.inputs(state) == ["lab/old/boxes"]
 
 
+def test_a_copys_ssh_waits_as_long_as_rsync_and_a_command_gives_up_sooner(monkeypatch):
+    # A Wi-Fi drop of over a minute ended two copies to jai that rsync itself would have waited out.
+    called = []
+    monkeypatch.setattr(remote.subprocess, "run", lambda args, **k: called.append(args) or
+                        type("Done", (), {"returncode": 0, "stderr": "", "stdout": ""})())
+    remote.rsync("a", "jai:b")
+    ssh = called[0][called[0].index("-e") + 1]
+    assert f"ServerAliveCountMax={remote.RSYNC_IDLE_S // 15}" in ssh and "ServerAliveInterval=15" in ssh
+    assert "ServerAliveCountMax=4" in remote._SSH
+
+
+def test_a_replay_index_named_by_its_views_file_copies_only_that_file(tmp_path, monkeypatch):
+    # A score folder named whole sends its renders too (1.9 GB for the baseline's two).
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "lab/base/score-dev/renders").mkdir(parents=True)
+    (tmp_path / "lab/base/score-dev/views.jsonl").write_text("")
+    state = _state(["uv run python lab/agreement_pairs.py replay-index {out}/replay lab/base/score-dev/views.jsonl"])
+    assert remote.inputs(state) == ["lab/base/score-dev/views.jsonl"]
+
+
 def test_held_out_data_is_never_copied(monkeypatch):
     monkeypatch.setattr(rounds, "held_out_scans", lambda *a: {"Scan-DiningScan-9": "DiningScan"})
     state = _state([])

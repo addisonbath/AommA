@@ -48,6 +48,11 @@ user, judged on the baseline before and after, and recorded in the ledger. An ag
 - **Behind a switch, off by default,** on its own branch. The arm is the same commit with the switch on, so the switch
   is all that differs, and the block's baseline runs are reused. An arm is refused if anything a build reads has
   changed on dev since the baseline (`loop/baseline.py`).
+- **A branch may not change what judges it.** An attempt's round runs at the branch's commit, so its comparison, the
+  form check inside it and its verdict are the branch's own code. An attempt or a val round is refused if the branch,
+  since it left dev, changed the scorers, references or judges, the loop's code (but its switch list), the round
+  runner, what a run is given and the splits, the protocol's numbers, the ledger or this spec
+  (`loop.harness.JUDGE_PATHS`).
 - **Two attempts** (`BUDGET`), then accepted, rejected or abandoned. Every attempt is recorded, abandoned ones too. A
   comeback is a new registration naming the one it revives.
 - **The budget's own check**, once 4 changes have been accepted on a second attempt: if their median val-to-dev gain

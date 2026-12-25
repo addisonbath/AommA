@@ -72,6 +72,36 @@
   "reason": "A wall whose mask is less than this share its own (not a built-in's, an opening's or floor) is placed behind its built-ins, or without them is not fitted."
  },
  {
+  "name": "stages.association.JOIN_WEIGHT",
+  "kind": "constant",
+  "value": 1.0,
+  "reason": "A viewpoint saying one weighs this, and a join's shape as much as one viewpoint (the pipeline review's design, \"a viewpoint's word equals one join\"; lab/20261215-pipeline-review, agent 4). Measured on the 8 train rooms' touching patch pairs against CA-1M's boxes (lab/20261217-cluster-patches/vote-reliability.txt), a smooth or convex join is as much evidence of one thing as a viewpoint saying one (log-likelihood ratio +0.23 each), a concave crease about three times as much against (-0.74). Set by the design's reason, not fitted."
+ },
+ {
+  "name": "stages.association.PATCH_M",
+  "kind": "constant",
+  "value": 0.1,
+  "reason": "Patches grow from seeds this far apart (one per cube of this side that holds cells): about 10 cm across, 25 cells of a flat surface at 2 cm, half the smallest instance (`instances.MIN_CELLS`), so a crease the normals miss or a mask edge no frame drew joins at most half an instance's worth of one thing to another."
+ },
+ {
+  "name": "stages.association.VIEWPOINT_DEG",
+  "kind": "constant",
+  "value": 30.0,
+  "reason": "Frames this close in both position and heading are one viewpoint and vote once: shot roles' \"apart\" (`data.scanroles.RoleRule`). Keyframes come in bursts 0.1 s apart, and a run's 23 frames are a median of about 6 viewpoints at these limits (lab/20261215-pipeline-review, agent 4)."
+ },
+ {
+  "name": "stages.association.VIEWPOINT_M",
+  "kind": "constant",
+  "value": 0.5,
+  "reason": "Frames this close in both position and heading are one viewpoint and vote once: shot roles' \"apart\" (`data.scanroles.RoleRule`). Keyframes come in bursts 0.1 s apart, and a run's 23 frames are a median of about 6 viewpoints at these limits (lab/20261215-pipeline-review, agent 4)."
+ },
+ {
+  "name": "stages.association.VIEW_WEIGHT",
+  "kind": "constant",
+  "value": 1.0,
+  "reason": "A viewpoint saying one weighs this, and a join's shape as much as one viewpoint (the pipeline review's design, \"a viewpoint's word equals one join\"; lab/20261215-pipeline-review, agent 4). Measured on the 8 train rooms' touching patch pairs against CA-1M's boxes (lab/20261217-cluster-patches/vote-reliability.txt), a smooth or convex join is as much evidence of one thing as a viewpoint saying one (log-likelihood ratio +0.23 each), a concave crease about three times as much against (-0.74). Set by the design's reason, not fitted."
+ },
+ {
   "name": "stages.ceiling.HEIGHT_M",
   "kind": "constant",
   "value": [
@@ -465,10 +495,22 @@
   "reason": "A wall is seen through, so no wall, when more points were measured over 30 cm behind it (within its length and height) than lie on it: a camera looked past where it would stand. A found line's points are cleared only 30 cm past its ends, so a wall in line with it elsewhere is not erased with it."
  },
  {
+  "name": "stages.fusedshell.SIMPLEST_SHELL",
+  "kind": "switch",
+  "value": false,
+  "reason": "On: the stage's simplest version, the floor and ceiling from the height histogram and walls by plain line fits, for today's four rules to be judged against. No floor (ceiling) is refused for what lies beyond it (`BELOW_SHARE`); every line the search finds with `MIN_CELLS` cells is a wall, built where its points in the band lie along the whole line, with no run, length, fill or height judged (`MIN_LENGTH_M`, `MIN_FILLED`, `MIN_HEIGHT_M`), no frames' look past it (`SEEN_PAST_M`) and no parallel wall behind it (`PARALLEL_DEG`). The search's caps (`MAX_WALLS`, `MAX_TRIES`) stay: they bound its cost, not what it judges a wall. On the 9 train shells the four rules refused 75 lines and dropped 3 walls (lab/20261221-shell-diagnosis). Together, on 16 dev venues, they cost 2 of the laser's 129 walls, halved false shell (0.045 to 0.024) and matched 26 more objects (p 0.004), at no change in seen depth or boxes on structure: the simplest version's extra walls are mostly not walls and take things' cells (lab/20261221-shell-bench)."
+ },
+ {
   "name": "stages.fusedshell.TRIALS",
   "kind": "constant",
   "value": 400,
   "reason": "Wall lines, as the single-photo shell fits them: points within 4 cm of a line are on it; a found line clears 25 cm either side; a wall must rise at least half a metre; 400 random pairs per search."
+ },
+ {
+  "name": "stages.fusedshell.WALLS_FULL_HEIGHT",
+  "kind": "switch",
+  "value": true,
+  "reason": "Off: a wall is built only where its fitting band's points lie (floor +15 cm to ceiling -15 cm), as fitted. On: it is still fitted in that band, then built from every sideways point within `INLIER_M` of its line and along its length, from the floor to the ceiling, which is still only what was measured. Off, 42-49% of the true walls' cells within 15 cm of the floor or ceiling are left to the instance stage, against 12-19% at mid-height (lab/20261215-pipeline-review, the shell agent), and the strips they form are boxed as objects or called part of the room. Counted offline on the dense+assoc train rooms, the full-height walls take 3% of the off-shell cells and most of 49 instances, 23 of them boxed; taking only those boxes out moves boxes on structure 39 to 35 and no matched object (lab/20261218-wall-height). On by default: on the shell bench, with every instance boxed and against walls in their band, it took boxes on structure 340 to 268 over the 21 keyed venues (-44 on the 14 dev ones, p 0.002), matched no fewer objects (-2 on dev, p 0.383 for a fall) and gave 4.10 cm better seen depth on dev [-6.59, -1.96], better on all 16 dev venues; against the simplest shell -3.72 cm [-6.61, -1.23] and +24 matched. False shell rose 0.024 to 0.025 on dev against the band (lab/20261221-shell-bench)."
  },
  {
   "name": "stages.image._FALLBACK_FOCAL_35MM",
@@ -489,10 +531,22 @@
   "reason": "Two segments are one thing when this share of the frames seeing both show them inside one mask (MaskClustering's released ScanNet value; the least flat of its numbers, 0.8-1.0 moved its AP by about 1)."
  },
  {
+  "name": "stages.instances.CLUSTER_PATCHES",
+  "kind": "switch",
+  "value": false,
+  "reason": "Whether SAM's masks are associated by one clustering of small 3D patches (`stages.association`) in place of linking, the undersegmented drop, the cell vote, grow and the 3D merge (`GROW_GROUPS`, `MERGE_3D` and `FOLD_FRAME_DUPLICATES` are then not read). Of the 203 duplicate boxes on the train rooms, 183 were fragments a median 2% of their object's volume, cut by one frame's masks that ten agreeing frames were needed to outvote, by near-identical frames of a burst voting apart, or grown from cells no mask held (lab/20261215-pipeline-review, agent 4). Off: tried offline on the train rooms it lost 29 of 138 matched objects to merges in both weightings (lab/20261217-cluster-patches/report.md): across a real boundary between touching objects, today's masks hold both sides together on about half the patch pairs and separate them on under a fifth, so a weighing of them merges; to be tried again on better masks."
+ },
+ {
   "name": "stages.instances.CONTAIN_SHARE",
   "kind": "constant",
   "value": 0.8,
   "reason": "A frame's mask holds a segment when it covers this share of the segment's cells that frame sees (MaskClustering's released ScanNet value; its AP is flat over 0.7-0.9)."
+ },
+ {
+  "name": "stages.instances.FOLD_FRAME_DUPLICATES",
+  "kind": "switch",
+  "value": false,
+  "reason": "Whether two masks of one frame that each hold the other (`CONTAIN_SHARE` of each other's cells) are folded into one segment before linking. SAM is asked again until a frame's thing pixels are covered and often answers with the same thing again, so on 3 train runs 129 pairs of a frame's masks overlapped at IoU over 0.9. Kept apart, the frame that made them holds each in its own mask and so speaks against linking them, and one dissent needs about ten agreeing frames to outvote at `AGREE_SHARE` 0.9: of 144 same-frame pairs sharing over 80% of their cells, 76 were linked."
  },
  {
   "name": "stages.instances.GROW_GROUPS",
@@ -507,6 +561,30 @@
   "reason": "Cells closer than this are one surface: neighbours on the 2 cm grid, diagonals included."
  },
  {
+  "name": "stages.instances.MASK_FRAMES_BY_POSE",
+  "kind": "switch",
+  "value": true,
+  "reason": "Whether the frames whose masks are read are picked farthest-first by camera pose (metres apart and degrees between their views, in the walk's own units, `data.walk.WalkRule.apart_m` and `apart_deg`) rather than every Nth in capture order: the same count either way. Thinning in time keeps too much of a slow pan and can drop a spot the camera passed in two or three frames; by pose, a fast sweep keeps more frames than a slow one. At 1 in 4 both lost nothing on dev; by pose with more margin (p 0.009 against 0.020 for a 5% fall), more matched (+33 against +20) and fewer off-shell cells seen by no frame read (median 32.8% against 35.4%; lab/20261221-masks-frames)."
+ },
+ {
+  "name": "stages.instances.MASK_FRAMES_EVERY",
+  "kind": "constant",
+  "value": 4,
+  "reason": "How many given frames there are for each one whose SAM masks are read (1: every frame). A frame left out is as if SAM had never been asked of it: its masks are not lifted and it casts no vote on linking; the fused cells and the shell still come from every frame. `aomma sam-cache` asks SAM only of the frames read (`frames_to_read`). SAM costs about 25 s of server time a frame (lab/20261220-masks-bench). On 14 dev venues, 1 frame in 4 by pose loses nothing against every frame: a 5% fall in matched objects ruled out (p 0.009; +33 matched), seen depth -1.64 cm [-6.25, +1.91], no guard refused, for a quarter of SAM's time; 1 in 8 did not rule out the fall (p 0.21; lab/20261221-masks-frames)."
+ },
+ {
+  "name": "stages.instances.MERGE_3D",
+  "kind": "switch",
+  "value": false,
+  "reason": "Whether linked groups that touch in 3D are merged after linking, before `assign` and grow (`merge_touching`). Linking needs frames that see both pieces: 145 of 506 extra pieces had no frame seeing both them and their object's main piece, so they stay apart however much they touch (duplicates per matched object: base 0.90, sam 1.74, grow 1.68 on the train rooms). A frame that sees both and holds them in different masks, or shows either split, vetoes the merge."
+ },
+ {
+  "name": "stages.instances.MERGE_CONTACT",
+  "kind": "constant",
+  "value": 5,
+  "reason": "Two groups touch when this many pairs of their voted cells lie within `LINK_M`: an edge about 10 cm long at 2 cm cells, so a corner or a stray cell is not contact (the value the user's eye test of unseen pairs drew them with)."
+ },
+ {
   "name": "stages.instances.MIN_CELLS",
   "kind": "constant",
   "value": 50,
@@ -519,10 +597,28 @@
   "reason": "A frame's segment counts once it lands on this many off-shell cells: fewer is a sliver at the frame's edge or a mask that bled onto the shell."
  },
  {
+  "name": "stages.instances.NO_MASKS",
+  "kind": "switch",
+  "value": false,
+  "reason": "Whether the instances are the off-shell cells' connected clusters alone, with no frame's masks or segments read: the stage's simplest version. Off until SAM's masks, which cost 31.5 h of server time for the control's 25 venues, are judged against it on copies of the control's runs."
+ },
+ {
   "name": "stages.instances.OFF_SHELL_M",
   "kind": "constant",
   "value": 0.05,
   "reason": "A cell within this of a built shell cell is the shell's: the score's own seen limit."
+ },
+ {
+  "name": "stages.instances.OVERLAP_SHARE",
+  "kind": "constant",
+  "value": 0.5,
+  "reason": "Two masks (or merged groups) are one thing when they share more than this share of the smaller's cells: SAM3D's published bidirectional merging (its delta, 0.5, checked against the paper), and one of the two overlap rules measured when this stage was first built on panoptic segments (lab/20261209-instances: 37 of 102 seen objects left split)."
+ },
+ {
+  "name": "stages.instances.SAM3D_MERGE",
+  "kind": "switch",
+  "value": false,
+  "reason": "Whether SAM's masks are linked as SAM3D (arXiv 2306.03908) links them, the plainest published lifter: the same rule as `SIMPLEST_INSTANCES`, but merged bottom-up over the read frames in capture order, each frame with the next, then the merged groups pairwise, until one is left (`merge_bottom_up`); no drop and no growing either. Neighbouring frames mostly see the same side of a thing, and each level compares merged groups rather than every mask with every mask, so it chains less through a mask that spills onto a neighbour."
  },
  {
   "name": "stages.instances.SAM_MASKS",
@@ -535,6 +631,36 @@
   "kind": "constant",
   "value": 1024,
   "reason": "The size a frame is segmented at: 1024 px on its long side, as a run's input.jpg, the size Mask2Former was checked at."
+ },
+ {
+  "name": "stages.instances.SIMPLEST_AGREE",
+  "kind": "switch",
+  "value": false,
+  "reason": "`SIMPLEST_AGREE`: masks linked by agreement across views (`link_by_views`) in place of shared cells."
+ },
+ {
+  "name": "stages.instances.SIMPLEST_DROP",
+  "kind": "switch",
+  "value": false,
+  "reason": "Today's three steps, each added alone to the simplest version (read only with `SIMPLEST_INSTANCES`), so each is judged by what it adds, as box fit's steps were. Together they are today's stage: the simplest with all three gives today's instances cell for cell. Today's stage beat the simplest on dev by +69 matched objects and -10.82 cm of seen depth, merging 16 of 188 seen objects against 51 and boxing no cluster no mask landed on (35 boxes over 2 m3 in the simplest; lab/20261222-instances-bench), so the three steps earned their place together but not yet apart. `SIMPLEST_DROP`: masks that more than `SPLIT_SHARE` of the other frames split are dropped before linking (`undersegmented`)."
+ },
+ {
+  "name": "stages.instances.SIMPLEST_GROW",
+  "kind": "switch",
+  "value": false,
+  "reason": "`SIMPLEST_GROW`: a cell no mask landed on joins the nearest group it is connected to (`grow`), as `GROW_GROUPS`."
+ },
+ {
+  "name": "stages.instances.SIMPLEST_INSTANCES",
+  "kind": "switch",
+  "value": false,
+  "reason": "Whether SAM's masks are linked the plainest way, the stage's simplest version given them: every pair of masks from different frames linked when they share more than `OVERLAP_SHARE` of the smaller's cells, the links followed through (`link_by_overlap`); no mask dropped as spanning several things, and no growing (a cell no mask landed on keeps its geometric cluster). The masks bench judged SAM's masks and today's linking together against geometry alone (+177 matched on dev, lab/20261220-masks-bench), never the linking apart; this is what today's drop, agreement across views and growing are judged against."
+ },
+ {
+  "name": "stages.instances.SMOOTH_DEG",
+  "kind": "constant",
+  "value": 20.0,
+  "reason": "Two touching groups no frame sees both of merge only across a smooth or convex join: their contact cells' normals turn less than this, or the join bulges out ((n_a - n_b) . (x_a - x_b) > 0, as LCCP reads convexity). Set before the user's marks on 30 such train pairs, which agreed with this rule on 16 of 24 deciding pairs and with never merging on 8-10 (lab/20261215-unseen-pairs/report.md): a concave crease is mostly two things, or a thing against the wall."
  },
  {
   "name": "stages.instances.SPLIT_SHARE",
@@ -804,6 +930,12 @@
   "reason": "An item's faces in the photo say how it is turned (see `seen_turn_deg`) only if they agree on a heading this well, over this many depth cells. Square items read 0.2-5.2 deg off the walls at 0.74-0.96, the office cabinet 35.2 at 0.97; round things, and the right nightstand, 53 cells seen, 0.12-0.46."
  },
  {
+  "name": "stages.masks.ALL_LIGHT_SERVERS",
+  "kind": "switch",
+  "value": true,
+  "reason": "Whether the frames are spread over every light server in config, each server first proved to give the main server's masks (`backends.lightservers`), rather than all asked of the main one. Changes how long the stage takes, never its masks: on jai, one server holds the GPU 95% busy (lab/20261218-sam-throughput), and this Mac's server gave jai's masks to the pixel at about 2.0 s a job against jai's 0.9 (lab/20261218-sam-mac). Two train venues built on jai's server alone and on both gave all 46 frames' masks and both runs' instances identical, the masks in 0.67-0.74 of the time (lab/20261218-sam-two-machines)."
+ },
+ {
   "name": "stages.masks.BATCH",
   "kind": "constant",
   "value": 12,
@@ -825,7 +957,7 @@
   "name": "stages.masks.MAX_PROMPTS",
   "kind": "constant",
   "value": 60,
-  "reason": "At most this many prompts a frame: twice the most things the probe's busiest frame held, a bound on a pathological frame's cost (about 100 s at 1.7 s a prompt), never reached by an ordinary one."
+  "reason": "At most this many prompts a frame: twice the most things the probe's busiest frame held, a bound on a pathological frame's cost (about 7 s of server time at 0.12 s a prompt), never reached by an ordinary one."
  },
  {
   "name": "stages.masks.MIN_REGION_PX",
@@ -834,10 +966,40 @@
   "reason": "An uncovered region smaller than this is not prompted: about a 10 cm thing at 3 m on a 1024 px frame, below which the region is a fringe of a mask already made rather than a thing of its own."
  },
  {
-  "name": "stages.masks.SAM_THRESHOLD",
+  "name": "stages.masks.NAMED_PROMPTS",
+  "kind": "switch",
+  "value": false,
+  "reason": "Whether each frame is also asked for every match of the venue's nouns (`named_masks`, `stages.names`). Off until its probe is read (lab/named_prompts.toml). Needs the node `AommaSAM3Words` (tools/comfy_sam3_points)."
+ },
+ {
+  "name": "stages.masks.PER_WORD",
+  "kind": "constant",
+  "value": 20,
+  "reason": "The most matches kept a noun in a frame, the best scored first: more of one kind than a train frame shows (the chairs round a table), so it binds only on a noun that matches nearly everything."
+ },
+ {
+  "name": "stages.masks.PLACEBO_JPEG",
+  "kind": "switch",
+  "value": false,
+  "reason": "A placebo (`lab/with.py placebo_jpeg`): each frame uploaded to SAM at JPEG quality 94 instead of 95, which should change nothing a mask follows. A rebuild of the same code repeats exactly (lab/20261214-baseline-sam-b), so it cannot show how far a change moves what it was not aimed at; this nudges every frame's masks, and through them the groups, the boxes and the VLM's pictures and asks, as a change to the instances does."
+ },
+ {
+  "name": "stages.masks.PROMPT_INSIDE",
+  "kind": "switch",
+  "value": false,
+  "reason": "Whether SAM is asked again, after the covering pass, at each piece of the off-shell cells (cut at concave creases) a frame shows that no prompt landed on (`pieces`, `inside_points`). Off: dry-run on two train runs, the pieces leak through noisy normals (the largest held 45% of a room's off-shell cells) and the pass added under one prompt a frame (lab/mask_probe.toml, its note), so its probe has not been run."
+ },
+ {
+  "name": "stages.masks.WHOLE_CANDIDATES",
+  "kind": "switch",
+  "value": false,
+  "reason": "Whether each prompt keeps, of the mask SAM gives and the three it made before choosing (part to whole), the largest that holds its point, lies mostly over thing pixels and holds together in depth (`whole`). Half of SAM's answers on the train rooms were a piece of their object, a quarter isolated it (lab/20261215-pipeline-review, agent 9). Needs the node's `candidates` input (tools/comfy_sam3_points). Off until its probe is read (lab/mask_candidates.toml)."
+ },
+ {
+  "name": "stages.masks.WORD_THRESHOLD",
   "kind": "constant",
   "value": 0.5,
-  "reason": "SAM's own score a mask must reach, as the photo pipeline's point prompts use it (`stages.segment`)."
+  "reason": "A noun's match is kept when SAM 3 scores it above this: `SAM3_Detect`'s default, the threshold SAM 3's detection is evaluated at."
  },
  {
   "name": "stages.meaning.MOST",
@@ -850,6 +1012,30 @@
   "kind": "constant",
   "value": 40,
   "reason": "A name longer than this is a description, not a name."
+ },
+ {
+  "name": "stages.meaning.OUTLINE_HELD",
+  "kind": "switch",
+  "value": false,
+  "reason": "Whether an instance is outlined by the pixels it holds in each view (the instance stage's `held.npz`) rather than by its masks drawn whole. A mask that touched a thing and spread over the floor stays whole in the thing's record while the shell takes the floor's cells: on OfficeA 48% of the outlined pixels land on the shell's cells, 27-68% a venue on the ARKitScenes train venues (lab/20261220-officea-walk), so the VLM is shown what the instance does not hold. Off until judged at this stage's own bench: it changes what the VLM answers."
+ },
+ {
+  "name": "stages.names.MOST_NOUNS",
+  "kind": "constant",
+  "value": 40,
+  "reason": "The most nouns kept from one answer: a busy shelf could be listed item by item, and each word costs every frame a detection pass; forty is about twice the things a busy train frame holds."
+ },
+ {
+  "name": "stages.names.NAME_FRAMES",
+  "kind": "constant",
+  "value": 6,
+  "reason": "Frames shown a venue: spread evenly through the given frames, so each part of the walk is seen once. Six of the 23 given frames a dense run has cover a room's sides at about one frame per wall and two more, at about 2 s an ask."
+ },
+ {
+  "name": "stages.names.NOUN_CHARS",
+  "kind": "constant",
+  "value": 40,
+  "reason": "The most nouns kept from one answer: a busy shelf could be listed item by item, and each word costs every frame a detection pass; forty is about twice the things a busy train frame holds."
  },
  {
   "name": "stages.occlusion._NEARER",
@@ -1451,6 +1637,36 @@
   "reason": "A box's side is put against a wall's face when it stands this near it, in front or behind: the built-in limit of the one-photo pipeline (`square.BACK_TO_WALL_M`), where the kitchen's base cabinets stood up to 12 cm off."
  },
  {
+  "name": "stages.shape.BOX_BACK",
+  "kind": "switch",
+  "value": false,
+  "reason": "Its side put on a measured wall's face when it stands within `BACK_TO_WALL_M` of it (`back_to_wall`): a box may grow to a measured surface it was not seen to touch. Off: on true instances it moved 467 of 853 boxes, changed seen depth by under 0.1 cm and raised merges (lab/20261220-175315-box-steps)."
+ },
+ {
+  "name": "stages.shape.BOX_CUT",
+  "kind": "switch",
+  "value": true,
+  "reason": "The extent cut at the cells' `CUT` percentiles in place of their least and greatest. On, the one step kept: on the control's own instances, whose cells may hold a neighbour's strays, it matched 23 more objects on dev (p 0.016), halved merges a matched object (0.96 to 0.45) and was 6.3 cm better on seen depth, level with true boxes (lab/20261220-box-kept). With the scatter step as well it matched 40 fewer (the same round)."
+ },
+ {
+  "name": "stages.shape.BOX_FACES",
+  "kind": "switch",
+  "value": false,
+  "reason": "Steps that may be added to the simplest version, each alone first, each kept only when it earns its place on the end measures: more objects matched, or better seen depth with no fewer matched. Each was a step of the fit above, or is a candidate of its own. They act only with `SIMPLEST_BOX` on. The heading from the cells' upright faces where they agree (`square.SQUARE_SHARE`), else the room's grid."
+ },
+ {
+  "name": "stages.shape.BOX_LESS_SCATTER",
+  "kind": "switch",
+  "value": false,
+  "reason": "The four plan sides and the top moved in by the run's own measured scatter (`scatter`); the bottom kept, since the instance stage leaves out cells just over the floor and the lowest cell is seldom past a thing's true bottom. Off: on the control's own instances it matched 22 fewer objects over 21 venues (p 0.011) for 0.8 cm (lab/20261220-box-kept)."
+ },
+ {
+  "name": "stages.shape.BOX_STAND",
+  "kind": "switch",
+  "value": false,
+  "reason": "Its bottom put on the measured level under it (`stand`), the same rule. Off: it moved 386 boxes and changed seen depth by under 0.1 cm (the same round)."
+ },
+ {
   "name": "stages.shape.CUT",
   "kind": "constant",
   "value": [
@@ -1476,6 +1692,24 @@
   "kind": "constant",
   "value": 20.0,
   "reason": "An up-facing cell's normal lies within this of straight up: the floor's own limit (`fusedshell.FACING_DEG`)."
+ },
+ {
+  "name": "stages.shape.NEAR_FACE_M",
+  "kind": "constant",
+  "value": 0.06,
+  "reason": "The cells this near a plane's face are read for the scatter: past the LiDAR's 1-1.5 cm, short of most things' depth."
+ },
+ {
+  "name": "stages.shape.ONE_SIGMA_PCT",
+  "kind": "constant",
+  "value": 15.87,
+  "reason": "One standard deviation of a normal spread, as the percentile below its median."
+ },
+ {
+  "name": "stages.shape.SIMPLEST_BOX",
+  "kind": "switch",
+  "value": true,
+  "reason": "Whether each box is the rebuild's simplest version: the smallest box on the room's grid, its heading the walls', its extent its cells' least to greatest, neither backed to a wall nor stood (`simplest`). A stage is kept only when it beats its simplest version, and on true instances the fit above (heading from faces, percentile cut, backing, standing) matched no more objects: dev 318 against 324 at IoU 0.25, p 0.67 (lab/20261220-box-bench). It was 2.4 cm better on seen depth, which the next candidates must win back on this base. Off, the fit above is built."
  },
  {
   "name": "stages.shape.WALL_WITHIN_DEG",

@@ -19,6 +19,11 @@ The box is fitted here, in the gravity frame, never by a library's 3D oriented-b
 a perfectly upright 2 x 1 x 0.5 m box, returned it tilted 2.8 degrees, 18% too tall, its x axis pointing down. With
 up known, an upright box is a heading, a rectangle in plan and a height range, each with axes named in this code.
 
+Those four steps make the fit. By default each box is instead the rebuild's simplest version (`SIMPLEST_BOX`): the
+smallest box on the room's grid, with its extent cut at the percentiles (`BOX_CUT`), the one step that earned its place.
+Each other step, and the sides less the measured scatter, can be added back to it alone (`BOX_*`), so that each is
+judged on what it adds.
+
 Frames are the run's +z-up world, metres. Every instance is boxed, whatever it was called: which go into the twin
 (not those the meaning stage called part of the room) is the twin's choice.
 """
@@ -50,6 +55,40 @@ BACK_TO_WALL_M = 0.15
 # A box is turned onto a wall it backs onto when its side is this near square to it already.
 WALL_WITHIN_DEG = 10.0
 
+# Whether each box is the rebuild's simplest version: the smallest box on the room's grid, its heading the walls', its
+# extent its cells' least to greatest, neither backed to a wall nor stood (`simplest`). A stage is kept only when it
+# beats its simplest version, and on true instances the fit above (heading from faces, percentile cut, backing,
+# standing) matched no more objects: dev 318 against 324 at IoU 0.25, p 0.67 (lab/20261220-box-bench). It was 2.4 cm
+# better on seen depth, which the next candidates must win back on this base. Off, the fit above is built.
+SIMPLEST_BOX = True
+
+# Steps that may be added to the simplest version, each alone first, each kept only when it earns its place on the
+# end measures: more objects matched, or better seen depth with no fewer matched. Each was a step of the fit above, or
+# is a candidate of its own. They act only with `SIMPLEST_BOX` on.
+# The heading from the cells' upright faces where they agree (`square.SQUARE_SHARE`), else the room's grid.
+BOX_FACES = False
+# The extent cut at the cells' `CUT` percentiles in place of their least and greatest. On, the one step kept: on the
+# control's own instances, whose cells may hold a neighbour's strays, it matched 23 more objects on dev (p 0.016),
+# halved merges a matched object (0.96 to 0.45) and was 6.3 cm better on seen depth, level with true boxes
+# (lab/20261220-box-kept). With the scatter step as well it matched 40 fewer (the same round).
+BOX_CUT = True
+# The four plan sides and the top moved in by the run's own measured scatter (`scatter`); the bottom kept, since the
+# instance stage leaves out cells just over the floor and the lowest cell is seldom past a thing's true bottom. Off: on
+# the control's own instances it matched 22 fewer objects over 21 venues (p 0.011) for 0.8 cm (lab/20261220-box-kept).
+BOX_LESS_SCATTER = False
+# Its side put on a measured wall's face when it stands within `BACK_TO_WALL_M` of it (`back_to_wall`): a box may grow
+# to a measured surface it was not seen to touch. Off: on true instances it moved 467 of 853 boxes, changed seen depth
+# by under 0.1 cm and raised merges (lab/20261220-175315-box-steps).
+BOX_BACK = False
+# Its bottom put on the measured level under it (`stand`), the same rule. Off: it moved 386 boxes and changed seen
+# depth by under 0.1 cm (the same round).
+BOX_STAND = False
+
+# The cells this near a plane's face are read for the scatter: past the LiDAR's 1-1.5 cm, short of most things' depth.
+NEAR_FACE_M = 0.06
+# One standard deviation of a normal spread, as the percentile below its median.
+ONE_SIGMA_PCT = 15.87
+
 
 @dataclass
 class Box:
@@ -76,8 +115,11 @@ class Box:
 
 @dataclass
 class Shapes:
+    """Every instance's box; `scatter_m` is the run's measured scatter where a step used it (`scatter`)."""
+
     frame: str
     boxes: list[Box] = field(default_factory=list)
+    scatter_m: float | None = None
 
     def write(self, run_dir: Path) -> None:
         (run_dir / SHAPE_FILE).write_text(json.dumps(asdict(self), indent=1) + "\n")
@@ -85,7 +127,7 @@ class Shapes:
     @classmethod
     def read(cls, run_dir: Path) -> "Shapes":
         data = json.loads((run_dir / SHAPE_FILE).read_text())
-        return cls(data["frame"], [Box(**b) for b in data["boxes"]])
+        return cls(data["frame"], [Box(**b) for b in data["boxes"]], data.get("scatter_m"))
 
 
 def axes(yaw_deg: float) -> np.ndarray:
@@ -105,6 +147,41 @@ def extent(points: np.ndarray, yaw_deg: float) -> tuple[np.ndarray, np.ndarray, 
     lo, hi = np.percentile(points[:, :2] @ ax.T, CUT, axis=0)
     bottom, top = np.percentile(points[:, 2], CUT)
     return (lo + hi) / 2 @ ax, hi - lo, float(bottom), float(top)
+
+
+def bounds(points: np.ndarray, yaw_deg: float) -> tuple[np.ndarray, np.ndarray, float, float]:
+    """Centre and size in plan at heading `yaw_deg`, and bottom and top, from `points`' least and greatest."""
+    ax = axes(yaw_deg)
+    plan = points[:, :2] @ ax.T
+    lo, hi = plan.min(0), plan.max(0)
+    return (lo + hi) / 2 @ ax, hi - lo, float(points[:, 2].min()), float(points[:, 2].max())
+
+
+def less(measure, by_m: float):
+    """`measure` (`extent` or `bounds`) with the four plan sides and the top moved in by `by_m`, never under 1 cm."""
+    def measured(points: np.ndarray, yaw_deg: float):
+        centre, size, bottom, top = measure(points, yaw_deg)
+        return centre, np.maximum(size - 2 * by_m, 0.01), bottom, max(top - by_m, bottom + 0.01)
+    return measured
+
+
+def scatter(points: np.ndarray, planes: list[S.Plane]) -> float | None:
+    """The run's cells' scatter about the shell's planes (m): read on the side behind each face, where no thing can
+    stand, as the median signed distance less its `ONE_SIGMA_PCT` percentile, of the cells within `NEAR_FACE_M` of a
+    face and inside its built mask. On the box bench's train runs it was 1.6-2.1 cm (lab/box_c2_train.py). None with
+    no such cells."""
+    found = []
+    for plane in planes:
+        d = (points - plane.origin) @ plane.normal
+        a = np.floor((points - plane.origin) @ plane.u / S.CELL_M).astype(int)
+        b = np.floor((points - plane.origin) @ plane.v / S.CELL_M).astype(int)
+        ok = (np.abs(d) < NEAR_FACE_M) & (a >= 0) & (b >= 0) & (a < plane.mask.shape[0]) & (b < plane.mask.shape[1])
+        ok[ok] = plane.mask[a[ok], b[ok]]
+        found.append(d[ok])
+    d = np.concatenate(found) if found else np.zeros(0)
+    if not len(d):
+        return None
+    return float(np.median(d) - np.percentile(d, ONE_SIGMA_PCT))
 
 
 def heading(points: np.ndarray, normals: np.ndarray) -> tuple[float, str, float]:
@@ -162,9 +239,10 @@ def wall_span(wall: S.Plane) -> tuple[float, float]:
     return float(rows.min() * S.CELL_M), float((rows.max() + 1) * S.CELL_M)
 
 
-def back_to_wall(box: Box, points: np.ndarray, walls: list[S.Plane]) -> Box:
+def back_to_wall(box: Box, points: np.ndarray, walls: list[S.Plane], measure=extent) -> Box:
     """The box turned onto the wall whose face one of its sides stands within `BACK_TO_WALL_M` of, square to it
-    within `WALL_WITHIN_DEG`, and refitted at that heading, its side then put on the face; the nearest such wall."""
+    within `WALL_WITHIN_DEG`, and refitted at that heading by `measure` (`extent`, or the simplest version's), its side
+    then put on the face; the nearest such wall."""
     best = None
     for wall in walls:
         n = wall.normal[:2] / np.linalg.norm(wall.normal[:2])
@@ -183,7 +261,7 @@ def back_to_wall(box: Box, points: np.ndarray, walls: list[S.Plane]) -> Box:
         return box
     _, turn, n = best
     yaw = box.yaw_deg + turn
-    centre, size, _, _ = extent(points, yaw)
+    centre, size, _, _ = measure(points, yaw)
     turned = Box(**{**asdict(box), "translate": [float(centre[0]), float(centre[1]), box.translate[2]],
                     "size": [float(size[0]), float(size[1]), box.size[2]], "yaw_deg": float(yaw), "heading": "wall"})
     # The wall nearest after the turn: its face is where the back goes.
@@ -199,16 +277,59 @@ def back_to_wall(box: Box, points: np.ndarray, walls: list[S.Plane]) -> Box:
                   "size": [float(grown[0]), float(grown[1]), turned.size[2]], "backed_m": round(gap, 4)})
 
 
+def room_grid(walls: list[S.Plane]) -> float:
+    """The room's grid as a heading in [0, 90) degrees: its walls' directions folded onto a quarter turn and averaged
+    round that circle, each weighted by its built area; 0 with no wall."""
+    if not walls:
+        return 0.0
+    turns = np.radians([4 * (np.degrees(np.arctan2(w.normal[1], w.normal[0])) % 90) for w in walls])
+    weights = np.array([max(1, int(w.mask.sum())) for w in walls], float)
+    return float(np.degrees(np.arctan2(weights @ np.sin(turns), weights @ np.cos(turns))) / 4) % 90
+
+
+def simplest(instance: int, points: np.ndarray, yaw_deg: float, measure=bounds, how: str = "grid",
+             square: float = 0.0) -> Box:
+    """The smallest box at heading `yaw_deg` holding every one of `points`; with another `measure`, its extent."""
+    centre, size, bottom, top = measure(points, yaw_deg)
+    return Box(instance, len(points), [float(size[0]), float(size[1]), max(top - bottom, 0.01)],
+               [float(centre[0]), float(centre[1]), bottom], float(yaw_deg), how, square)
+
+
+def stepped(instance: int, points: np.ndarray, normals: np.ndarray, grid: float, measure,
+            walls: list[S.Plane]) -> Box:
+    """The simplest version with the steps switched on before standing: its heading (`BOX_FACES`), its extent by
+    `measure` (`BOX_CUT`, `BOX_LESS_SCATTER`), then backed onto a wall (`BOX_BACK`)."""
+    yaw, how, square = grid, "grid", 0.0
+    if BOX_FACES:
+        turn, share = squareness(normals, np.ones(len(normals)))
+        if share >= SQUARE_SHARE:
+            yaw, how, square = turn, "faces", round(share, 3)
+    box = simplest(instance, points, yaw, measure, how, square)
+    return back_to_wall(box, points, walls, measure) if BOX_BACK else box
+
+
 def build(points: np.ndarray, normals: np.ndarray, cell_label: np.ndarray, planes: list[S.Plane]) -> Shapes:
     """Every instance's box from the run's fused cells (`points`, `normals`), each cell's instance (`cell_label`, as
     `instances.CELLS_FILE` holds them) and the shell's `planes`."""
     floor = next((p for p in planes if p.kind == "floor"), None)
     floor_z = float(floor.origin[2]) if floor is not None else None
     walls = [p for p in planes if p.kind == "wall"]
+    grid = room_grid(walls)
     shapes = Shapes("run (+z up, metres)")
+    measure = extent if BOX_CUT else bounds
+    if SIMPLEST_BOX and BOX_LESS_SCATTER:
+        shapes.scatter_m = scatter(points, planes)
+        if shapes.scatter_m is not None:
+            measure = less(measure, shapes.scatter_m)
     for n in range(int(cell_label.max()) + 1 if len(cell_label) else 0):
         mine = cell_label == n
         if not mine.any():
+            continue
+        if SIMPLEST_BOX:
+            box = stepped(n, points[mine], normals[mine], grid, measure, walls)
+            if BOX_STAND:
+                box = stand(box, points[~mine], normals[~mine], floor_z)
+            shapes.boxes.append(box)
             continue
         box = fit(n, points[mine], normals[mine])
         box = back_to_wall(box, points[mine], walls)

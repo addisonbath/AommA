@@ -65,6 +65,7 @@ import re
 import shlex
 import subprocess
 import sys
+import threading
 import time
 import tomllib
 from datetime import datetime
@@ -90,6 +91,13 @@ _HOLD_POLL_S = 15
 VLM_TURN, VLM_WAITING = "vlm_turn", "vlm_waiting"
 # How often a queued round looks whether the round it waits for has finished: a minute against rounds of hours.
 _AFTER_POLL_S = 60
+# A step whose processes have used no CPU and printed nothing for this long is flagged as maybe stuck, not killed: a
+# step blocked on a GPU job or a lock can be as quiet. The longest single job in runs/timings.jsonl on either machine
+# is a 3D model at 2388 s (40 min), so an hour is past any real wait; a depth render whose Blender macOS never let
+# start sat for 3 h 20 min unnoticed before this.
+QUIET_S = 60 * 60
+# How often a running step's processes are looked at.
+_QUIET_POLL_S = 60
 # Waiting, running (live), finished either way, or skipped because an earlier step gave it no runs.
 _PHASES = ("waiting", "live", "done", "failed", "skipped")
 _WORD = re.compile(r"\{([a-z_]+(?::[\w-]+)?)\}")
@@ -473,7 +481,7 @@ def cut_off(state: dict) -> None:
     for record in state["steps"]:
         for item in record["items"]:
             if item["phase"] == "live":
-                item.update(phase="waiting", note="cut off while running; runs again")
+                item.update(phase="waiting", note="cut off while running; runs again", quiet_since=None)
 
 
 def next_prompt(folder: Path, state: dict) -> str | None:
@@ -486,6 +494,56 @@ def next_prompt(folder: Path, state: dict) -> str | None:
     if outcome.startswith("done"):
         return (state.get("plan") or {}).get("then", "Review the finished round {out}").replace("{out}", str(folder))
     return f"Find out why the round {folder} stopped ({outcome})"
+
+
+class Quiet:
+    """When a step's processes last did anything, from readings of their activity (any value that changes when they
+    run or print); `since` is when the current quiet began, once it has lasted `QUIET_S`, else None."""
+
+    def __init__(self, now: float):
+        self.reading: object = None
+        self.began = now
+
+    def update(self, reading: object, now: float) -> float | None:
+        if reading != self.reading:
+            self.reading, self.began = reading, now
+        return self.began if now - self.began >= QUIET_S else None
+
+
+def quiet_prompt(folder: Path, step_id: str, item: dict) -> str:
+    """What the notification of a quiet step asks Claude, the same whichever machine noticed."""
+    what = step_id + (f" on {Path(item['id']).name}" if item.get("id") else "")
+    since = datetime.fromtimestamp(item["quiet_since"]).strftime("%H:%M")
+    return (f"Find out whether the round {folder} is stuck: its step {what} has used no CPU and printed nothing "
+            f"since {since}")
+
+
+def quiet_items(state: dict) -> list[tuple[str, dict]]:
+    """The running steps flagged quiet, as (step id, item)."""
+    return [(record["id"], item) for record in state.get("steps", []) for item in record.get("items", [])
+            if item.get("phase") == "live" and item.get("quiet_since")]
+
+
+def _wait_watched(folder: Path, state: dict, step_id: str, item: dict, process: subprocess.Popen, log: Path) -> int:
+    """Wait for a step's command, flagging it in the round's state (and with a notification) while its processes
+    have done nothing for `QUIET_S`, and clearing the flag if they start again; its exit code."""
+    quiet = Quiet(time.time())
+    # Waited on in a thread that blocks in waitpid: Popen.wait(timeout) polls with time.sleep instead.
+    waiter = threading.Thread(target=process.wait, daemon=True)
+    waiter.start()
+    while True:
+        waiter.join(_QUIET_POLL_S)
+        if not waiter.is_alive():
+            return process.returncode
+        reading = (background.tree_activity(process.pid), log.stat().st_size if log.exists() else 0)
+        since = quiet.update(reading, time.time())
+        if since is not None and not item.get("quiet_since"):
+            item["quiet_since"] = since
+            _save(folder, state)
+            background.notify("aomma round step quiet", quiet_prompt(folder, step_id, item))
+        elif since is None and item.get("quiet_since"):
+            item["quiet_since"] = None
+            _save(folder, state)
 
 
 def _item(record: dict, run_path: str) -> dict:
@@ -518,9 +576,14 @@ def _run_item(folder: Path, state: dict, step: dict, item: dict, words: dict, ru
         if left_out:
             out.write(f"left out, failed earlier: {' '.join(left_out)}\n")
         out.flush()
-        code = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
-                              env=env).returncode
-    item.update(phase="done" if code == 0 else "failed", finished=time.time(), exit=code)
+        process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, env=env)
+        try:
+            code = _wait_watched(folder, state, step["id"], item, process, log)
+        except BaseException:
+            process.kill()
+            process.wait()
+            raise
+    item.update(phase="done" if code == 0 else "failed", finished=time.time(), exit=code, quiet_since=None)
     _save(folder, state)
     with log.open() as written:
         written.seek(start)

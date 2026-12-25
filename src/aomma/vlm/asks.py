@@ -139,3 +139,18 @@ class RecordingVLM:
 def read_asks(run_dir: Path) -> list[RecordedAsk]:
     """A run's recorded asks, in the order they were asked."""
     return [RecordedAsk.read(p) for p in sorted((Path(run_dir) / FOLDER).glob("[0-9][0-9][0-9][0-9].json"))]
+
+
+def answered_by(run_dir: Path) -> list[list[str]]:
+    """The models and Ollama versions that answered a run's asks, as sorted [model, version] pairs. An ask reused from
+    a baseline run (`replayed_from`) is left out: its reply came from whatever answered the baseline."""
+    return [list(pair) for pair in sorted({(a.model, a.server_version) for a in read_asks(run_dir)
+                                          if not a.replayed_from})]
+
+
+def mixed(answered: list[list[list[str]]]) -> list[tuple[str, str]]:
+    """Every (model, version) pair in `answered` (each a run's `answered_by`) when there is more than one, else none.
+    Two arms are compared only when one model under one Ollama version answered both: a rebuild repeats exactly only
+    then (lab/20261214-baseline-sam-b), so a server updated between the arms would read as the change's effect."""
+    pairs = sorted({(model, version) for run in answered for model, version in run})
+    return pairs if len(pairs) > 1 else []

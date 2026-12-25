@@ -164,6 +164,18 @@ def test_outcomes_and_what_may_come_back(folder):
     done = proposals.outcome(good, "fix-floor", COMMIT, AT)
     assert (done.result, done.reproposable) == ("accepted", False)
     assert proposals.may_merge(good + [done], "fix-floor")
+    # A change the audit reopened, or one from a block the user closed, is never merged.
+    from aomma.loop.loopledger import AuditDrawn, AuditVerdict, BlockClosed
+
+    accepted = good + [done]
+    block = next(e.block for e in accepted if isinstance(e, Registered))
+    assert not proposals.may_merge(accepted + [BlockClosed(at=AT, commit=COMMIT, block=block, reason="r", by="u")],
+                                   "fix-floor")
+    venues = ["v1", "v2", "v3"]
+    audited = accepted + [AuditDrawn(at=AT, commit=COMMIT, proposal="fix-floor", seed=1, venues=venues)]
+    audited += [AuditVerdict(at=AT, commit=COMMIT, proposal="fix-floor", venue=v, verdict="worse",
+                             moved_over_5cm=True) for v in venues]
+    assert not proposals.may_merge(audited, "fix-floor")
     # Val cannot confirm: rejected, but it may come back if val grows.
     bad = entries + [proposals.val_verdict(entries, "fix-floor", _comparison(-0.3, None, 0.4, True), PROTOCOL,
                                            COMMIT, AT)]

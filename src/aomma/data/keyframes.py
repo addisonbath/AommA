@@ -16,6 +16,13 @@ measure. It is written once, with the rule that made it, and never drawn again; 
 redrawn. ARKitScenes' draws sit beside their shot roles in `datasets/arkitscenes/keyframes.json`, one entry per
 video; our scans' in `refs/<scan>/keyframes.json`. A held-out capture is drawn by the same code on the machine that
 holds it, and nothing about its draw but counts is printed.
+
+A second draw, for the `dense+assoc` condition only, gives the instance stage more frames of the same walk for
+matching masks across views (`association`): never fused, never shown to the VLM, never in the seen set or the score.
+Linking two pieces of a thing needs a frame that sees both, and 145 of 506 extra pieces on the train rooms had none
+among a run's 23 frames. Its frames come from the same pool as the keyframes and pass the same nearness tests, so a
+frame near a reference is never given either way: the association draw is the eligible keyframes the keyframe draw left,
+spread along the walk the same way (`AssociationRule`). It is frozen as the keyframe draw is, in a file of its own.
 """
 
 import json
@@ -48,6 +55,23 @@ class KeyframeRule:
     # as measured.
     offset: float = 0.5
     # Which rule this is beyond its numbers; a draw written by another version is refused.
+    version: int = 1
+
+
+ASSOCIATION_FILE = "association.json"
+
+
+@dataclass(frozen=True)
+class AssociationRule:
+    """How a capture's association frames are drawn (`association`): of the keyframes the keyframe draw found
+    eligible (by `keyframe`'s nearness tests) and did not give, at most `count`, spread along the walk."""
+
+    # At most this many association frames: a train room has a median of 72 eligible frames besides its 20 given, so
+    # most rooms give all of theirs, and the cap bounds a long walk's SAM cost to about four times the given frames'.
+    count: int = 80
+    # Where along each stretch of the walk a frame is taken from, as the keyframe draw does.
+    offset: float = 0.5
+    keyframe: KeyframeRule = KeyframeRule()
     version: int = 1
 
 
@@ -97,12 +121,9 @@ def spread(eligible: list[int], along: np.ndarray, count: int, offset: float) ->
     return chosen
 
 
-def draw(capture: Capture, pool: list[View], rule: KeyframeRule) -> dict:
-    """The keyframes of `pool` given to the capture's runs, by `rule`, and how many were eligible.
-
-    The walk is measured over the input shots and the pool's keyframes with depth, so the keyframes spread over the
-    stretches the inputs leave as well. Only "reference" shots count as references: references from filtered
-    moments are a diagnostic, never acceptance (`specs/score.md`)."""
+def _eligible(capture: Capture, pool: list[View], rule: KeyframeRule) -> tuple[list[View], np.ndarray, list[int], int]:
+    """The walk (input shots and the pool's keyframes with depth, in the order taken), how far along it each frame is,
+    the indices of the keyframes eligible to be given (near no reference, by `rule`), and how many had depth."""
     inputs = [s for s in capture.shots if s.role == "input"]
     references = [s for s in capture.shots if s.role == "reference"]
     candidates = [k for k in pool if k.depth_size]
@@ -111,12 +132,32 @@ def draw(capture: Capture, pool: list[View], rule: KeyframeRule) -> dict:
     near = near_reference(capture, candidates, references, rule)
     names = {c.name for c in candidates}
     eligible = [i for i, f in enumerate(frames) if f.kind == "keyframe" and f.name in names and f.name not in near]
+    return frames, along, eligible, len(candidates)
+
+
+def draw(capture: Capture, pool: list[View], rule: KeyframeRule) -> dict:
+    """The keyframes of `pool` given to the capture's runs, by `rule`, and how many were eligible.
+
+    The walk is measured over the input shots and the pool's keyframes with depth, so the keyframes spread over the
+    stretches the inputs leave as well. Only "reference" shots count as references: references from filtered
+    moments are a diagnostic, never acceptance (`specs/score.md`)."""
+    frames, along, eligible, candidates = _eligible(capture, pool, rule)
     chosen = spread(eligible, along, rule.count, rule.offset)
     return {"given": [frames[i].name for i in sorted(chosen)], "eligible": len(eligible),
-            "candidates": len(candidates), "made": str(date.today())}
+            "candidates": candidates, "made": str(date.today())}
 
 
-def _record(path: Path, rule: KeyframeRule) -> dict:
+def draw_association(capture: Capture, pool: list[View], given_names: set[str], rule: AssociationRule) -> dict:
+    """The association frames of `pool`, by `rule`: the keyframes eligible under the keyframe rule that are not in
+    `given_names` (the capture's keyframe draw), at most `rule.count` of them spread along the walk."""
+    frames, along, eligible, candidates = _eligible(capture, pool, rule.keyframe)
+    left = [i for i in eligible if frames[i].name not in given_names]
+    chosen = spread(left, along, rule.count, rule.offset)
+    return {"given": [frames[i].name for i in sorted(chosen)], "eligible": len(left), "candidates": candidates,
+            "made": str(date.today())}
+
+
+def _record(path: Path, rule: KeyframeRule | AssociationRule) -> dict:
     """The draws already written at `path`, refusing a different rule; an empty record if none."""
     if not path.exists():
         return {"rule": asdict(rule), "captures": {}}
@@ -126,13 +167,14 @@ def _record(path: Path, rule: KeyframeRule) -> dict:
     return record
 
 
-def path_for(capture: Capture, refs: Path = REFS) -> Path:
-    """Where a capture's draw is kept: beside ARKitScenes' shot roles, or in the scan's refs folder."""
+def path_for(capture: Capture, refs: Path = REFS, file: str = FILE) -> Path:
+    """Where a capture's draw is kept (`file`: the keyframes' or the association frames'): beside ARKitScenes' shot
+    roles, or in the scan's refs folder."""
     if capture.source == "arkitscenes":
         from aomma.data.arkitscenes import DATA
 
-        return DATA / FILE
-    return refs / capture.name / FILE
+        return DATA / file
+    return refs / capture.name / file
 
 
 def _key(capture: Capture) -> str:
@@ -158,10 +200,44 @@ def assign(capture: Capture, rule: KeyframeRule | None = None, refs: Path = REFS
 
 
 def given(capture: Capture, refs: Path = REFS, path: Path | None = None) -> list[View]:
-    """The keyframes the capture's runs are given, from its frozen draw; refused if it has none yet."""
+    """The keyframes the capture's runs are given, from its frozen draw; refused if it has none yet. A capture opened
+    under the walk's protocol gives the walk's (`data.walk`)."""
+    if capture.protocol == "walk":
+        from aomma.data import walk
+
+        return walk.given(capture, path)
     path = path or path_for(capture, refs)
     entry = json.loads(path.read_text())["captures"].get(_key(capture)) if path.exists() else None
     if entry is None:
         raise SystemExit(f"{capture.name}: no keyframes drawn yet (`aomma keyframes-draw`)")
+    names = set(entry["given"])
+    return [k for k in capture.keyframes if k.name in names]
+
+
+def assign_association(capture: Capture, rule: AssociationRule | None = None, refs: Path = REFS,
+                       path: Path | None = None, keyframes_path: Path | None = None) -> dict:
+    """The capture's association draw: read back if already written (never drawn again), else drawn from what the
+    keyframe draw left and written. Refused until the keyframes are drawn, since it is drawn from what they leave."""
+    from aomma.data.scanroles import keyframes_for_runs
+
+    rule = rule or AssociationRule()
+    path = path or path_for(capture, refs, ASSOCIATION_FILE)
+    record = _record(path, rule)
+    key = _key(capture)
+    if key not in record["captures"]:
+        given_names = {k.name for k in given(capture, refs, keyframes_path)}
+        record["captures"][key] = draw_association(capture, keyframes_for_runs(capture, refs), given_names, rule)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(record, indent=1) + "\n")
+    return record["captures"][key]
+
+
+def association(capture: Capture, refs: Path = REFS, path: Path | None = None) -> list[View]:
+    """The frames the capture's `dense+assoc` runs are given for association only, from its frozen draw; refused if
+    it has none yet."""
+    path = path or path_for(capture, refs, ASSOCIATION_FILE)
+    entry = json.loads(path.read_text())["captures"].get(_key(capture)) if path.exists() else None
+    if entry is None:
+        raise SystemExit(f"{capture.name}: no association frames drawn yet (`aomma keyframes-draw --association`)")
     names = set(entry["given"])
     return [k for k in capture.keyframes if k.name in names]

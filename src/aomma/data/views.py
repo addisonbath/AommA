@@ -17,7 +17,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from aomma.data.capture import VENUE_RUN_TO_SCAN, Capture, View, _manifest, open_capture
+from aomma.data.capture import (SEEN_AS_DENSE, VENUE_RUN_TO_SCAN, Capture, View, _manifest, open_capture,
+                                protocol_of)
 from aomma.layout import SceneLayout
 from aomma.render.blender import render_depth_views
 
@@ -51,14 +52,15 @@ def run_scan(run_dir: Path) -> tuple[Capture, View | None]:
     manifest = _manifest(run_dir)
     if "scan" not in manifest:
         raise SystemExit(f"{run_dir} was not made from a scan")
-    scan = open_capture(Path(manifest["scan"]))
+    scan = open_capture(Path(manifest["scan"]), protocol_of(manifest.get("condition")))
     return scan, scan.view(manifest["shot"]) if "shot" in manifest else None
 
 
 def given_views(run_dir: Path, scan: Capture, shot: View | None) -> list[View]:
     """The frames `run_dir` was given, for the score's seen test (`specs/score.md`): under `dense`, its capture's
-    input shots and drawn keyframes (`data.keyframes`); under any other condition, its own shot."""
-    if _manifest(run_dir).get("condition") == "dense":
+    input shots and given keyframes (`data.keyframes`, or `data.walk` under `walk`; association frames never); under
+    any other condition, its own shot."""
+    if _manifest(run_dir).get("condition") in SEEN_AS_DENSE:
         from aomma.data.keyframes import given
 
         return [s for s in scan.shots if s.role == "input"] + given(scan)

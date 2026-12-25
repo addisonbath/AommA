@@ -50,6 +50,35 @@
   .chapter { margin-bottom: 12px; border-left: 4px solid var(--accent); }
   .chapter p { margin: 8px 0 0; max-width: 820px; }
   .venues { margin-bottom: 16px; }
+  /* Chapter 2: a story in sections, each a heading, a caption and its pictures or charts. */
+  :root { --loss: #a3a39b; }
+  @media (prefers-color-scheme: dark) { :root { --loss: #6c6c66; } }
+  .story h2 { font-size: 19px; margin: 32px 0 4px; }
+  .story h2:first-child { margin-top: 8px; }
+  .story > p, .story .lead { max-width: 820px; margin: 4px 0 12px; }
+  .story .label { font-weight: 600; font-size: 13px; margin: 0 0 4px; }
+  .story > .card + .card { margin-top: 16px; }
+  .chart svg { width: 100%; height: auto; display: block; overflow: visible; }
+  .chart text { fill: var(--text); font-size: 13px; }
+  .chart .axis { stroke: var(--line); }
+  .chart .zero { stroke: var(--muted); }
+  .chart .gain { fill: var(--accent); }
+  .chart .oracle { fill: var(--accent); opacity: 0.42; }
+  .chart .loss { fill: var(--loss); }
+  .chart .hit { fill: transparent; }
+  .chart .valtext { fill: var(--muted); font-variant-numeric: tabular-nums; }
+  .legend { display: flex; gap: 14px; align-items: center; font-size: 13px; color: var(--muted); margin: 4px 0 10px; }
+  .legend .sw { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 4px; vertical-align: -1px; }
+  .legend .sw.gain { background: var(--accent); }
+  .legend .sw.oracle { background: var(--accent); opacity: 0.42; }
+  #tip { position: fixed; pointer-events: none; background: var(--card); border: 1px solid var(--line); border-radius: 6px;
+         padding: 6px 9px; font-size: 13px; box-shadow: 0 2px 8px rgba(0,0,0,.12); display: none; max-width: 280px; z-index: 2; }
+  details { margin-top: 10px; }
+  summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+  table.numbers { border-collapse: collapse; width: 100%; font-size: 14px; margin-top: 6px; }
+  table.numbers th, table.numbers td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line); }
+  table.numbers th { color: var(--muted); font-weight: 500; }
+  table.numbers .num { text-align: right; font-variant-numeric: tabular-nums; }
 </style>
 </head>
 <body>
@@ -63,6 +92,141 @@
   <nav class="venues" id="venues"></nav>
   <div id="room"><p class="empty">Loading…</p></div>
 </main>
+<div id="tip"></div>
+
+<!-- Chapter 2's part: what the rebuild has measured, told in order. The rooms are placed from showcase/index.json by
+     slug (data-venue), the charts drawn from the numbers in #ch2-charts. -->
+<template id="ch2-story">
+<div class="story">
+  <div class="card">
+    <p class="lead" style="margin:0"><strong>No test result yet.</strong> The first comes from rooms scanned on my
+    phone in homes never scanned before, built once the pipeline is. Until then, this shows what the rebuild has
+    measured, on rooms I develop on: Apple's ARKitScenes train and dev rooms, as totals only, and OfficeA, a dev
+    room (not a train room) scanned on my phone. OfficeA has no annotated boxes and no laser scan, so it shows what the pipeline builds,
+    not a score.</p>
+  </div>
+
+  <h2>Where the error is</h2>
+  <p>Before rebuilding any stage, I put its truth in its place, one stage at a time, and rebuilt everything after it
+  with the same code. What each gains over the pipeline as it stood is that stage's share of the error. The boxes and
+  the instances (which cells make one thing) hold most of the objects still to win, and the instances all of the
+  depth; the shell and the names hold almost none. With every stage true, the twin would hold 81% of the objects its
+  frames saw, against 30% for the pipeline as it stood.</p>
+  <div class="grid" style="margin-top:0">
+    <div class="card chart">
+      <div class="step">Objects</div>
+      <div class="meta caption">Matched objects gained a room, against 15.1 for the pipeline as it stood.</div>
+      <svg id="ch2-ladder-objects" role="img" aria-label="Matched objects gained a room by each stage made true"></svg>
+    </div>
+    <div class="card chart">
+      <div class="step">Depth</div>
+      <div class="meta caption">Change in seen depth error against the laser, cm, from 17.9; left of zero is better,
+      grey is worse. Only the instances' and all together's intervals clear zero.</div>
+      <svg id="ch2-ladder-depth" role="img" aria-label="Change in seen depth error by each stage made true"></svg>
+    </div>
+  </div>
+  <details><summary>The numbers</summary><table class="numbers" id="ch2-ladder-table"></table></details>
+  <div class="meta" style="margin-top:6px">Mean over the 21 train and dev rooms that Apple's CA-1M annotates: a box
+  matches an annotated object when their overlap is at least a quarter of the space the two take up together (IoU
+  0.25).</div>
+
+  <h2>Each stage has to earn its place, at a cost</h2>
+  <p>A stage is kept only if it beats its simplest version, and its truth shows how much is left to win. The masks
+  earn theirs: without them, geometry alone merges touching things. They are also the costliest stage, so I tried
+  reading fewer frames' masks. One frame in four, spread by camera pose, matches as many objects as every frame, for a
+  quarter of the GPU time; at one in eight, a loss can no longer be ruled out. Box fit went the other way: of its four steps, only one beat the
+  smallest box on the room's grid, so it is now that one step.</p>
+  <div class="card chart">
+    <div class="legend"><span><span class="sw gain"></span>the pipeline</span><span><span class="sw oracle"></span>truth put in place</span></div>
+    <div class="pair">
+      <div><p class="label">Objects matched over 21 rooms, of the 1,056 their frames saw; every arm named from the
+      truth, so only the masks differ</p><svg id="ch2-masks" role="img" aria-label="Objects matched by the masks used"></svg></div>
+      <div><p class="label">SAM's GPU hours over the 21 rooms, by the frames whose masks are read</p><svg id="ch2-hours" role="img" aria-label="SAM GPU hours by frames read"></svg></div>
+    </div>
+  </div>
+
+  <h2>A change passes a rule written before it runs</h2>
+  <p>Each change is judged on rooms, not pixels, paired room by room, and passes only by a rule written down before
+  it runs. Here, the shell: today's wall rules against the simplest shell, and walls built to their full measured
+  height against the same. The rule asked for the whole interval to sit left of zero. Full height passes; today's
+  rules don't, though they match 26 more objects. Two things the chart doesn't show: the bench boxed every instance,
+  with no names, and in a full build the names drop part of those wall strips, so the gain end to end is likely
+  smaller; and against today's shell, full height was refused by the guard on false walls (worse on 9 dev rooms by a
+  tenth of a point of their pixels, which a check found to be true walls), and I made it the default all the same
+  (<a href="writeups/rebuild.html">rebuilt from the inputs up</a>).</p>
+  <div class="card chart">
+    <div class="meta caption">Change in seen depth error against the laser on the 16 dev rooms: the dot is the mean
+    difference, the line its 95% interval. Left of zero is better.</div>
+    <svg id="ch2-shell" role="img" aria-label="Paired depth differences with 95% intervals for two shell changes"></svg>
+  </div>
+
+  <h2>What it builds so far: one room, a week apart</h2>
+  <p>OfficeA, built from a scan on my phone by the pipeline of 14 December, and again on 21 December part-way
+  through the rebuild: with its whole walk, 80 frames instead of 28, and box fit rebuilt, but before the walls were
+  built to full height and the masks read from 1 frame in 4, so some strips of wall are still boxed as things. More of
+  the room is measured: walls that had gaps where no frame looked are whole. It finds more things too, 119 against 43, but
+  more is not by itself better: some are pieces of one thing, like the sofa's seat, the shelf in the corner is a
+  cluster of small boxes, and nothing here says how many are right.</p>
+  <div class="card">
+    <div class="step"><span class="n">1</span>What it found</div>
+    <div class="meta caption">The fused depth cells, seen from above with the ceiling and the nearest walls cut away, each
+    thing found in its own colour; the room's shell pale grey, cells too few to make a thing darker.</div>
+    <div class="pair" data-venues="office-before office-after" data-show="instances"></div>
+  </div>
+  <div class="card">
+    <div class="step"><span class="n">2</span>Its boxes, from above</div>
+    <div class="meta caption">Each thing's upright box outlined in its colour; dashed grey where the vision model called
+    it part of the room. Walls in black; the bar under each is 1 m.</div>
+    <div class="pair" data-venues="office-before office-after" data-show="plan"></div>
+  </div>
+  <div class="card">
+    <div class="step"><span class="n">3</span>The twins in 3D</div>
+    <div class="meta caption">The editable twins: the shell's planes and one box per thing, ceiling hidden. Drag to
+    orbit, scroll or pinch to zoom, right-drag or two fingers to pan.</div>
+    <div class="pair" data-venues="office-before office-after" data-show="scene"></div>
+  </div>
+
+  <h2>Next</h2>
+  <p>The instance stage, where most of what is left lies; then the rebuilt pipeline against the frozen one, end to
+  end, and the test rooms. The whole story: <a href="writeups/rebuild.html">rebuilt from the inputs up</a> and
+  <a href="writeups/measure-first.html">the measure comes first</a>; where everything stands:
+  <a href="writeups/chapter2.html#where-it-stands">chapter 2's plan</a>.</p>
+</div>
+</template>
+
+<!-- The numbers behind chapter 2's charts, from the rounds that measured them (the oracle ladder, the masks bench and
+     the masks frames, the shell bench); the write-ups give the same numbers in their tables. -->
+<script type="application/json" id="ch2-charts">
+{
+  "ladder": [
+    {"label": "Box fit (true boxes)", "objects": 10.8, "depth": 0.4},
+    {"label": "Instances", "objects": 10.0, "depth": -4.1},
+    {"label": "Masks", "objects": 5.5, "depth": -0.5},
+    {"label": "Names", "objects": 0.5, "depth": 0.3},
+    {"label": "Shell (the laser's own)", "objects": 0.0, "depth": 0.9},
+    {"label": "All of them together", "objects": 25.5, "depth": -4.2, "strong": true}
+  ],
+  "masks": [
+    {"label": "No masks (geometry)", "value": 34, "text": "34 (3.2%)"},
+    {"label": "SAM, every frame", "value": 333, "text": "333 (31.5%)"},
+    {"label": "SAM, 1 frame in 4", "value": 378, "text": "378 (35.8%) · kept", "strong": true},
+    {"label": "True masks", "value": 455, "text": "455 (43.1%)", "kind": "oracle"},
+    {"label": "True instances", "value": 546, "text": "546 (51.7%)", "kind": "oracle"}
+  ],
+  "hours": [
+    {"label": "Every frame", "value": 23.3, "text": "23.3 h · 333 objects", "detail": "3,219 frames"},
+    {"label": "1 in 2", "value": 11.3, "text": "11.3 h · 363 objects", "detail": "1,616 frames"},
+    {"label": "1 in 4", "value": 5.7, "text": "5.7 h · 378 objects · kept", "detail": "814 frames", "strong": true},
+    {"label": "1 in 8", "value": 2.9, "text": "2.9 h · 335 · fails its line", "detail": "413 frames: 335 objects, but a 5% fall could not be ruled out", "kind": "loss"}
+  ],
+  "shell": [
+    {"label": "Walls to full height vs the simplest shell", "value": -3.72, "low": -6.61, "high": -1.23, "pass": true,
+     "text": "−3.7 cm · passes", "detail": "24 more matched objects, 36 fewer boxes on walls and floors"},
+    {"label": "Today's wall rules vs the simplest shell", "value": 0.37, "low": -1.37, "high": 1.99, "pass": false,
+     "text": "+0.4 cm · does not pass", "detail": "26 more matched objects, 8 more boxes on walls and floors"}
+  ]
+}
+</script>
 
 <script type="module">
 const box = document.getElementById("room");
@@ -71,14 +235,14 @@ const chapterCard = document.getElementById("chapter");
 const venuesNav = document.getElementById("venues");
 let entries = [];
 
-// What each chapter is, and why chapter 2 shows no venues yet. The venues themselves come from showcase/index.json.
+// What each chapter is. Chapter 1's venues come from showcase/index.json; chapter 2's part is the #ch2-story template.
 const CHAPTERS = [
   {n: 1, title: "Chapter 1: one photo to a 3D scene", meta: "12 November – 4 December 2026, frozen as the chapter-1 release",
    text: "Each room as the photo pipeline built it, stage by stage: the room's shell, a box for every object, then a generated model posed in each box.",
    empty: ""},
   {n: 2, title: "Chapter 2: a phone scan to an editable twin, improved by an agent loop", meta: "From 4 December 2026, in progress",
    text: "A phone scan of a room becomes an editable USD twin, and an agent proposes changes to the pipeline that a harness it cannot edit accepts or rejects.",
-   empty: "No chapter-2 venues yet. Nothing from chapter 2 is published until the test rooms scanned on my own phone are built and scored, so the first results shown are from rooms nobody developed on. Where it stands: "},
+   story: true},
 ];
 
 function el(tag, props = {}, ...children) {
@@ -119,6 +283,113 @@ function renderRoom(entry) {
       el("div", {className: "meta", style: "margin-top:6px"}, el("a", {href: viewer, target: "_blank", textContent: "Open full screen"}))));
 }
 
+// Chapter 2's charts: a few plain kinds drawn as SVG from #ch2-charts, each mark with a hover note.
+const SVG = "http://www.w3.org/2000/svg";
+const tip = document.getElementById("tip");
+function node(tag, attrs, parent) {
+  const n = document.createElementNS(SVG, tag);
+  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+  parent.appendChild(n);
+  return n;
+}
+function hover(target, html) {
+  target.addEventListener("mousemove", (e) => {
+    tip.innerHTML = html;
+    tip.style.display = "block";
+    tip.style.left = `${Math.min(e.clientX + 12, innerWidth - 290)}px`;
+    tip.style.top = `${e.clientY + 12}px`;
+  });
+  target.addEventListener("mouseleave", () => { tip.style.display = "none"; });
+}
+const signed = (v, digits = 1) => (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(digits);
+
+// One bar a row from zero; a negative row runs left in grey. Rows: {label, value, text, kind, strong, detail}.
+function bars(svg, rows, {lo = 0, hi, width = 520, labelW = 170, valW = 150, unit = ""}) {
+  const rowH = 34, barH = 16, top = 6, height = top + rows.length * rowH + 22;
+  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  const x0 = labelW, x1 = width - valW, sx = (v) => x0 + (v - lo) / (hi - lo) * (x1 - x0);
+  for (const t of [...new Set([lo, 0, hi])]) {
+    node("line", {x1: sx(t), x2: sx(t), y1: top - 2, y2: height - 20, class: t === 0 ? "zero" : "axis"}, svg);
+    node("text", {x: sx(t), y: height - 4, "text-anchor": "middle", class: "valtext"}, svg).textContent =
+      t === 0 ? "0" : lo < 0 ? signed(t, 0) : String(t);
+  }
+  rows.forEach((row, i) => {
+    const y = top + i * rowH + (rowH - barH) / 2;
+    const name = node("text", {x: 0, y: y + barH / 2 + 4.5}, svg);
+    name.textContent = row.label;
+    if (row.strong) name.setAttribute("font-weight", "600");
+    const hit = node("rect", {x: 0, y: top + i * rowH, width, height: rowH, class: "hit"}, svg);
+    const a = sx(Math.min(0, row.value)), b = sx(Math.max(0, row.value)), w = Math.max(b - a, 2);
+    node("rect", {x: a, y, width: w, height: barH, rx: Math.min(4, w / 2),
+                  class: row.kind || (row.value < 0 ? "loss" : "gain")}, svg);
+    node("text", {x: (row.value < 0 ? sx(0) : b) + 6, y: y + barH / 2 + 4.5, class: "valtext"}, svg).textContent = row.text;
+    hover(hit, `<strong>${row.label}</strong><br>${row.text}${unit ? " " + unit : ""}${row.detail ? "<br>" + row.detail : ""}`);
+  });
+}
+
+// One line a row: a dot at the mean, a line over its interval, zero marked. Rows: {label, value, low, high, pass}.
+function intervals(svg, rows, {lo, hi}) {
+  const width = 1040, labelW = 330, valW = 250, rowH = 46, top = 10, height = top + rows.length * rowH + 26;
+  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  const x0 = labelW, x1 = width - valW, sx = (v) => x0 + (v - lo) / (hi - lo) * (x1 - x0);
+  for (let t = lo; t <= hi; t += 2) {
+    node("line", {x1: sx(t), x2: sx(t), y1: top - 4, y2: height - 22, class: t === 0 ? "zero" : "axis"}, svg);
+    node("text", {x: sx(t), y: height - 6, "text-anchor": "middle", class: "valtext"}, svg).textContent =
+      t === 0 ? "0 cm" : signed(t, 0);
+  }
+  node("text", {x: sx(lo) - 14, y: height - 6, "text-anchor": "end", class: "valtext"}, svg).textContent = "← better";
+  rows.forEach((row, i) => {
+    const y = top + i * rowH + rowH / 2, cls = row.pass ? "gain" : "loss";
+    node("text", {x: 0, y: y + 4.5, "font-weight": "600"}, svg).textContent = row.label;
+    const hit = node("rect", {x: 0, y: top + i * rowH, width, height: rowH, class: "hit"}, svg);
+    node("rect", {x: sx(row.low), y: y - 2, width: sx(row.high) - sx(row.low), height: 4, rx: 2, class: cls}, svg);
+    node("circle", {cx: sx(row.value), cy: y, r: 7, class: cls, style: "stroke: var(--card); stroke-width: 2px"}, svg);
+    node("text", {x: x1 + 16, y: y + 4.5, class: "valtext"}, svg).textContent = row.text;
+    hover(hit, `<strong>${row.label}</strong><br>${signed(row.value, 2)} cm, 95% interval ${signed(row.low, 2)} to ${signed(row.high, 2)}<br>${row.detail}`);
+  });
+}
+
+// A venue snapshot (tools/snapshot.py) in a story's slot: its oblique view, its plan or its twin in 3D.
+function venueCell(entry, show) {
+  const base = `showcase/${entry.slug}/`, c = entry.counts;
+  const label = {instances: `${entry.title} · ${c.frames} frames · ${c.instances} things`,
+                 plan: `${entry.title} · ${c.boxed} boxes, ${c.left_out} left out as part of the room`,
+                 scene: entry.title}[show];
+  if (show === "scene") {
+    const viewer = `viewer.html?twin=1&scene=${encodeURIComponent(base + "scene.glb")}`;
+    return el("div", {}, el("p", {className: "label", textContent: label}),
+      el("iframe", {className: "viewer", src: viewer, title: `${entry.title} in 3D`, loading: "lazy"}),
+      el("div", {className: "meta", style: "margin-top:6px"}, el("a", {href: viewer, target: "_blank", textContent: "Open full screen"})));
+  }
+  const file = base + entry.pictures[show];
+  return el("div", {}, el("p", {className: "label", textContent: label}),
+    el("a", {href: file, target: "_blank"}, el("img", {className: "shot", src: file, alt: label, loading: "lazy"})));
+}
+
+function renderStory() {
+  const story = document.getElementById("ch2-story").content.cloneNode(true);
+  for (const slot of story.querySelectorAll("[data-venues]")) {
+    for (const slug of slot.dataset.venues.split(" ")) {
+      const entry = entries.find((e) => e.slug === slug);
+      if (entry) slot.append(venueCell(entry, slot.dataset.show));
+    }
+  }
+  const data = JSON.parse(document.getElementById("ch2-charts").textContent);
+  // Objects gained, and depth as the change in error (negative is better, as in the shell's chart): a stage made
+  // true that leaves the twin worse is grey.
+  const ladder = (key) => data.ladder.map((r) => ({label: r.label, value: r[key], strong: r.strong, text: signed(r[key]),
+                                                   kind: key === "depth" && r[key] > 0 ? "loss" : "oracle"}));
+  bars(story.getElementById("ch2-ladder-objects"), ladder("objects"), {hi: 30, valW: 60, unit: "matched objects a room"});
+  bars(story.getElementById("ch2-ladder-depth"), ladder("depth"), {lo: -5, hi: 2, valW: 60, unit: "cm of seen depth error"});
+  story.getElementById("ch2-ladder-table").innerHTML =
+    "<tr><th>Truth in place of</th><th class='num'>Matched objects a room</th><th class='num'>Seen depth error, change (cm)</th></tr>" +
+    data.ladder.map((r) => `<tr><td>${r.label}</td><td class="num">${signed(r.objects)}</td><td class="num">${signed(r.depth)}</td></tr>`).join("");
+  bars(story.getElementById("ch2-masks"), data.masks, {hi: 600, labelW: 150, valW: 120, unit: "objects matched"});
+  bars(story.getElementById("ch2-hours"), data.hours, {hi: 25, labelW: 100, valW: 170});
+  intervals(story.getElementById("ch2-shell"), data.shell, {lo: -8, hi: 4});
+  box.replaceChildren(story);
+}
+
 function link(href, text, on) {
   return el("a", {href, textContent: text, className: on ? "on" : ""});
 }
@@ -130,6 +401,11 @@ function route() {
   chaptersNav.replaceChildren(...CHAPTERS.map((c) => link(`#ch${c.n}`, `Chapter ${c.n}`, c === chapter)));
   chapterCard.replaceChildren(el("div", {className: "title", textContent: chapter.title}),
     el("div", {className: "meta", textContent: chapter.meta}), el("p", {textContent: chapter.text}));
+  if (chapter.story) {
+    venuesNav.replaceChildren();
+    renderStory();
+    return;
+  }
   if (!venues.length) {
     venuesNav.replaceChildren();
     box.replaceChildren(el("p", {className: "empty"}, chapter.empty,

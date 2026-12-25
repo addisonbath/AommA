@@ -9,9 +9,10 @@ a wall and RoomPlan's own errors put a shot 5-27 cm from them that lies on the m
 looked for in it. Found in an input shot, the board would be in a run's photo, so the shot is
 left out. Found in reference shots, it gives the phone's own scale: the board's distance
 from its printed size alone (OpenCV), against the LiDAR's depth at its corners. A scan
-with no marker scale is not used: depth work stands on scans whose LiDAR the board has
-checked (the first scans, made before the board was used, are in
-`scans/archive/`). The scan's session events (`diagnostics.json`) are listed when they fall during the shots.
+whose board gives a scale off the LiDAR's is not used. A scan with the board in no view is
+used, with a warning that its LiDAR's scale is unchecked (the user, 22 December: a missing
+board is a warning, not a failure). A scan from before the board was part of the protocol
+(no `marker` in `capture.json`) is not used; the first scans are in `scans/archive/`. The scan's session events (`diagnostics.json`) are listed when they fall during the shots.
 
 Two files of ours beside the references say what the app cannot (the app's files stay
 read-only to us): `marker_measured.json`, the board's square as measured with a ruler
@@ -260,7 +261,9 @@ def marker_scale(marker: dict | None, views: dict[str, dict], measured: bool | N
     if measured is None:
         measured = marker.get("measuredSquareMillimetres") not in (None, marker["squareMillimetres"])
     if not ratios:
-        return {"status": "board in no reference shot: no marker scale", "measured": measured, "ok": False}
+        # Warned of, not refused (`check_scan`): the scale is unchecked, not found wrong.
+        return {"status": "board in no reference shot: no marker scale", "measured": measured, "ok": True,
+                "warning": "the board is in no view, so the LiDAR's scale is unchecked"}
     ratio = float(np.median(list(ratios.values())))
     off = abs(ratio - 1) > SCALE_TOLERANCE
     if not off:
@@ -340,9 +343,10 @@ def check_scan(scan: Scan, refs: Path = REFS) -> dict:
     problems = [] if scale["ok"] else [f"marker scale: {scale['status']}"]
     if not any(s["ok"] and s["role"] == "input" for s in shots.values()):
         problems.append("no usable input shot")
+    warnings = [f"marker scale: {scale['warning']}"] if "warning" in scale else []
     result = {
         "scan": str(scan.folder), "shots": shots, "marker_scale": scale, "events": events,
-        "problems": problems, "ok": not problems,
+        "problems": problems, "warnings": warnings, "ok": not problems,
     }
     anyway = json.loads((ours / "use_anyway.json").read_text()) if (ours / "use_anyway.json").exists() else None
     if problems and anyway and all(any(p.startswith(allowed) for allowed in anyway["problems"]) for p in problems):
@@ -410,8 +414,10 @@ def describe(result: dict) -> list[str]:
     for event in result["events"]:
         lines.append(f"  event {event['kind']}" + (f" ({event['detail']})" if event["detail"] else "")
                      + (f" x{event['count']}" if event["count"] > 1 else "") + f", after shot {event['after_shot']}")
+    for warning in result.get("warnings", []):
+        lines.append(f"  WARNING {warning}")
     if result["ok"]:
-        lines.append("scan ok")
+        lines.append("scan ok" + (" (with warnings)" if result.get("warnings") else ""))
     elif "used_anyway" in result:
         lines.append(f"SCAN FAILED, USED ANYWAY: {'; '.join(result['problems'])} (why: {result['used_anyway']['why']})")
     else:

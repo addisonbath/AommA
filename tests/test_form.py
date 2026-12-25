@@ -111,10 +111,11 @@ def test_compare_names_dev_venues_and_counts_val_only(tmp_path):
     good = _run(tmp_path, "good", _boxes())
     bad = _run(tmp_path, "bad", _boxes())
     _add_mesh(tmp_path / "runs" / bad / T.TWIN_USD, "/skin", [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]], [4], [0, 1, 2, 3])
-    dev = form.compare_runs({"v1": good, "v2": good}, {"v1": good, "v2": bad}, runs=tmp_path / "runs")["form"]
+    good, bad = tmp_path / "runs" / good, tmp_path / "runs" / bad
+    dev = form.compare_runs({"v1": good, "v2": good}, {"v1": good, "v2": bad})["form"]
     assert dev["before"]["broken_count"] == 0 and dev["after"]["broken_count"] == 1
     assert list(dev["after"]["broken"]) == ["v2"]
-    val = form.compare_runs({"v1": good}, {"v1": bad}, named=False, runs=tmp_path / "runs")["form"]
+    val = form.compare_runs({"v1": good}, {"v1": bad}, named=False)["form"]
     assert val["after"] == {"checked": 1, "broken_count": 1}
 
 
@@ -126,3 +127,45 @@ def test_the_verdict_refuses_an_arm_out_of_form():
     refused = acceptance._form(comparison(2))
     assert refused[0].passed is False and refused[0].gates
     assert acceptance._form({}) == []
+    # Twins whose runs could not be read as scored leave the verdict undecided, never passed unchecked.
+    unread = acceptance._form({"runs_unread": "not on this machine"})
+    assert unread[0].passed is None and unread[0].gates
+
+
+
+def test_an_upright_box_does_not_lean_and_a_turned_one_leans_by_its_turn():
+    import numpy as np
+
+    from aomma.scoring import form
+
+    # A 1 m cube on the origin, then the same cube turned 3 degrees about the y axis: both are cuboids; the first
+    # leans 0 degrees from +z, the second exactly 3 (worked by hand: its vertical edge is (sin 3, 0, cos 3)).
+    x, y, z = np.eye(3)
+    upright = np.array([0 * x, x, x + y, y, z, x + z, x + y + z, y + z])
+    faces = [0, 3, 2, 1, 4, 5, 6, 7, 0, 1, 5, 4, 1, 2, 6, 5, 2, 3, 7, 6, 3, 0, 4, 7]
+    c, s = np.cos(np.radians(3)), np.sin(np.radians(3))
+    turned = upright @ np.array([[c, 0, -s], [0, 1, 0], [s, 0, c]])
+    for corners in (upright, turned):
+        assert form.cuboid(corners, [4] * 6, faces) is None
+    assert form.leans(upright, faces) < 1e-6
+    assert abs(form.leans(turned, faces) - 3.0) < 1e-6
+
+
+def test_a_diagonal_standing_vertical_does_not_make_a_leaning_box_upright():
+    import numpy as np
+
+    from aomma.scoring import form
+
+    # A 5 x 50 x 100 cm box (x, y, z) turned about y by atan(5/100): its x-z face diagonal from the first corner then
+    # stands exactly vertical, while its edges lean 2.86 degrees (worked by hand: the tall edge is (sin t, 0, cos t)).
+    sx, sy, sz = 0.05, 0.5, 1.0
+    x, y, z = np.diag([sx, sy, sz])
+    box = np.array([0 * x, x, x + y, y, z, x + z, x + y + z, y + z])
+    t = np.arctan2(sx, sz)
+    c, s = np.cos(t), np.sin(t)
+    turned = box @ np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]])
+    faces = [0, 3, 2, 1, 4, 5, 6, 7, 0, 1, 5, 4, 1, 2, 6, 5, 2, 3, 7, 6, 3, 0, 4, 7]
+    assert form.cuboid(turned, [4] * 6, faces) is None
+    diagonal = turned[5] - turned[0]
+    assert abs(diagonal[0]) < 1e-9 and abs(diagonal[1]) < 1e-9  # the diagonal is vertical
+    assert abs(form.leans(turned, faces) - np.degrees(t)) < 1e-6

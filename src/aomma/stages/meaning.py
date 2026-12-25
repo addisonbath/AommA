@@ -49,6 +49,12 @@ assert get_args(Kind) == (*ANNOTATED, "other", "room")
 NAME_CHARS = 40
 # More than this in one outline is a reply gone wrong, not a count: the largest merge on the train rooms held 6.
 MOST = 30
+# Whether an instance is outlined by the pixels it holds in each view (the instance stage's `held.npz`) rather than by
+# its masks drawn whole. A mask that touched a thing and spread over the floor stays whole in the thing's record while
+# the shell takes the floor's cells: on OfficeA 48% of the outlined pixels land on the shell's cells, 27-68% a venue on
+# the ARKitScenes train venues (lab/20261220-officea-walk), so the VLM is shown what the instance does not hold. Off
+# until judged at this stage's own bench: it changes what the VLM answers.
+OUTLINE_HELD = False
 
 PROMPT = """The picture shows one thing in a room, outlined in magenta. Each panel is a different view of the same \
 thing; the outline marks it in every panel. The outline was drawn from a 3D scan and may be rough at the edges.
@@ -142,6 +148,9 @@ class Frames:
     # Where the instances came from SAM 3.1's masks (`stages.masks`), each frame's masks ((N, H, W) booleans at the
     # segments' size): an instance's segment ids then number these masks, not the panoptic segments.
     masks: dict[str, np.ndarray] | None = None
+    # With `OUTLINE_HELD`, each frame's pixels the instances hold ((H, W) instance ids at the masks' size,
+    # `instances.held_pixels`), where the instance stage wrote them.
+    held: dict[str, np.ndarray] | None = None
 
     @property
     def size(self) -> dict[str, tuple[int, int]]:
@@ -157,7 +166,11 @@ def picture_of(instance: Instance, cells: np.ndarray, frames: Frames) -> tuple[l
     crops = []
     for view in chosen:
         ids = [s.segment for s in instance.segments if s.frame == view.frame]
-        if frames.masks is not None and ids:
+        held = frames.held[view.frame] == instance.id if OUTLINE_HELD and frames.held and view.frame in frames.held \
+            else None
+        if held is not None and held.any():
+            mask = held  # where it holds no pixel of the view, its masks are drawn whole, as before
+        elif frames.masks is not None and ids:
             mask = frames.masks[view.frame][ids].any(0)
         else:
             mask = V.outline_mask(frames.segments[view.frame], [] if frames.masks is not None else ids, cells,

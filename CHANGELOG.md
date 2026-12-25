@@ -3,6 +3,45 @@
 Each entry is one publish of this repository: a curated snapshot of the private development repository
 (`tools/publish.py`), so each is one commit here.
 
+## Chapter 2: the pipeline rebuilt from its inputs up, stage by stage (December 2026)
+
+- The walk (`data/walk.py`): a run is given every photo frame of its venue's walk but 6 references, chosen where the
+  rest of the walk also sees what they see, in place of 3 inputs and 20 keyframes (a median 33% of the walk's mesh
+  covered, against 63% for every frame). SAM's masks asked once per frame from the frame alone and kept per capture
+  (`stages/samcache.py`), so builds ask SAM nothing. Three venues whose photos reach under 30% of their walk are set
+  aside.
+- My scans' 10 Hz stream (`data/stream.py`) unpacked once into upright frames and read as views; on a scan with a
+  stream, the walk draws its references from the stream's frames, its keyframes left out. On OfficeD's scan the
+  stream's poses hold: fused whole, its floor band and wall layer widen by less than the 0.5 cm line (0.46 and
+  0.19 cm).
+- The rebuild: each stage measured for accuracy against its own truth, value against its simplest version and its
+  oracle, and cost; the pipeline as it stood frozen as the control and rebuilt on the walk (object recall 30.1% and a
+  mean seen depth error of 17.9 cm against the laser, on the 21 annotated train and dev rooms).
+- Oracles (`references/oracles.py`, `aomma oracle`): truth put in place of one stage of a built run. The ladder's
+  error budget: box fit and instances hold most of what is left to win, the shell and the names almost none.
+- Box fit (`stages/shape.py`) is now the smallest box on the room's grid with its cells' extent cut at the 2nd and
+  98th percentiles: the one step of four that beat the simplest version, judged on true instances and then on the
+  control's own. Fuse measured against the laser and kept as it was.
+- Masks: SAM's against none (geometry alone keys 34 of 1,056 objects, SAM's 333), true masks and true instances.
+  Kept, and read, and asked, for 1 frame in 4 picked farthest-first by camera pose
+  (`stages.instances.MASK_FRAMES_EVERY`, `MASK_FRAMES_BY_POSE`; `frames_to_read`, which `aomma sam-cache` shares): as
+  many objects for a quarter of SAM's time.
+- The shell (`stages/fusedshell.py`): today's code against its simplest version (every wall line kept), with no
+  names so every strip left over is boxed. Walls are now built over their full measured height
+  (`stages.fusedshell.WALLS_FULL_HEIGHT`), not a band 15 cm in from floor and ceiling: on dev 3.7 cm better seen depth
+  and 36 fewer boxes on the room's structure than the simplest. Today's four refusals earn objects, not depth.
+- The measure: the exact paired test over venues (`scoring/paired.py`); a placebo for the noise a change knocks on;
+  the object key's corrections and its duplicates and merges per matched object; the venue built
+  (`scoring/venuebuilt.py`); every arm's model answers checked to come from one model (`aomma vlm-check`).
+- Each venue stage's wall and CPU seconds recorded in the run; the instance stage 12 times faster with its output
+  byte for byte the same.
+- A Claude Code CLI backend for the VLM, used to test Opus 5.5 as a namer (no better than Qwen 4); nothing billed.
+- Results, chapter 2: the rebuild as a story. Where the error is (the oracle ladder), the masks' worth against
+  their GPU time, the shell's paired test against its rule, and OfficeA (a dev room) built a week apart; no test
+  result yet. `tools/snapshot.py` keeps a per-venue run as its oblique view (`dashboard.venue.draw_oblique`), plan and
+  twin, and the site's 3D viewer colours a twin by part.
+- The README's glossary covers the rebuild's terms; chapter 2's "Where it stands" is updated to 22 December.
+
 ## Chapter 2: the twin end to end, the form as a rule, objects measured (December 2026)
 
 - The pipeline from the whole walk (`pipeline/venue.py`, `aomma venue-twin`): one run per room given its 3 inputs and

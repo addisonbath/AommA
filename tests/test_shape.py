@@ -154,3 +154,126 @@ def test_a_twin_box_s_faces_all_point_out():
         a, b, c = points[quad[:3]]
         normal = np.cross(b - a, c - b)
         assert normal @ (points[quad].mean(0) - middle) > 0
+
+
+def turned_wall(yaw_deg: float, length: float = 4.0) -> S.Plane:
+    """A wall whose face points along `yaw_deg` (degrees from +x, in plan)."""
+    n = np.array([np.cos(np.radians(yaw_deg)), np.sin(np.radians(yaw_deg)), 0.0])
+    u = np.array([-n[1], n[0], 0.0])
+    mask = np.ones((int(length / S.CELL_M), int(2.4 / S.CELL_M)), bool)
+    return S.Plane("wall", np.zeros(3), u, np.array([0, 0, 1.0]), n, mask)
+
+
+def test_the_room_grid_is_the_walls_direction_on_a_quarter_turn():
+    # Four walls of a room turned 30 deg, facing every way: one heading, 30.
+    assert SH.room_grid([turned_wall(30 + 90 * k) for k in range(4)]) == pytest.approx(30, abs=1e-6)
+    # Walls at 89 and 1 deg are 2 deg apart on the quarter turn: the grid is 0, not their plain mean 45.
+    assert SH.fold_deg(SH.room_grid([turned_wall(89), turned_wall(1)])) == pytest.approx(0, abs=1e-6)
+    assert SH.room_grid([]) == 0.0
+
+
+def test_the_simplest_box_holds_every_cell_on_the_room_grid():
+    pts, nrm = box_surface((1.0, 0.5, 0.9), (2.0, 1.0), 30.0, 0.1)
+    box = SH.simplest(4, pts, 30.0)
+    assert box.size == pytest.approx([1.0, 0.5, 0.9], abs=1e-6)
+    assert box.translate == pytest.approx([2.0, 1.0, 0.1], abs=1e-6)
+    assert (box.instance, box.heading, box.stood, box.backed_m) == (4, "grid", "own", 0.0)
+    # At another heading it is larger, still holding every cell.
+    turned = SH.simplest(4, pts, 0.0)
+    assert turned.size[0] * turned.size[1] > 0.5
+
+
+def test_the_switch_boxes_every_instance_the_simplest_way(monkeypatch):
+    pts, nrm = box_surface((1.0, 0.6, 0.9), (0.0, 0.4), 4.0, 0.05, sides=(0, 1, 3))
+    labels = np.zeros(len(pts), np.int32)
+    monkeypatch.setattr(SH, "SIMPLEST_BOX", True)
+    monkeypatch.setattr(SH, "BOX_CUT", False)
+    [box] = SH.build(pts, nrm, labels, [wall_at_y(0.0, 1.0)]).boxes
+    assert box.heading == "grid" and box.backed_m == 0.0 and box.stood == "own"
+    assert box.translate[2] == pytest.approx(0.05)
+
+
+def test_the_simplest_box_is_the_default_and_the_switch_off_builds_the_fit(monkeypatch):
+    pts, nrm = box_surface((1.0, 0.6, 0.9), (0.0, 0.4), 4.0, 0.05, sides=(0, 1, 3))
+    labels = np.zeros(len(pts), np.int32)
+    assert SH.SIMPLEST_BOX
+    monkeypatch.setattr(SH, "SIMPLEST_BOX", False)
+    [box] = SH.build(pts, nrm, labels, [wall_at_y(0.0, 1.0)]).boxes
+    assert box.heading != "grid"
+
+
+def test_with_no_step_on_the_stepped_box_is_the_simplest(monkeypatch):
+    pts, nrm = box_surface((1.0, 0.6, 0.9), (0.3, 0.4), 12.0, 0.05, sides=(0, 1, 3))
+    labels = np.zeros(len(pts), np.int32)
+    monkeypatch.setattr(SH, "BOX_CUT", False)
+    [box] = SH.build(pts, nrm, labels, [wall_at_y(0.0, 1.0)]).boxes
+    assert box == SH.simplest(0, pts, SH.room_grid([wall_at_y(0.0, 1.0)]))
+
+
+def test_by_default_the_simplest_box_is_cut_at_the_percentiles():
+    pts, nrm = box_surface((1.0, 0.6, 0.9), (0.3, 0.4), 12.0, 0.05, sides=(0, 1, 3))
+    labels = np.zeros(len(pts), np.int32)
+    assert SH.SIMPLEST_BOX and SH.BOX_CUT and not SH.BOX_LESS_SCATTER
+    [box] = SH.build(pts, nrm, labels, [wall_at_y(0.0, 1.0)]).boxes
+    grid = SH.room_grid([wall_at_y(0.0, 1.0)])
+    assert box == SH.simplest(0, pts, grid, SH.extent)
+    assert box.size[0] < SH.simplest(0, pts, grid).size[0]
+
+
+def test_the_scatter_is_read_behind_the_faces_only():
+    rng = np.random.default_rng(0)
+    wall = wall_at_y(0.0, 1.0)
+    # Cells on the wall's face scattered 1.5 cm, and a thing standing 3 cm in front of it, which must not count.
+    on = np.c_[rng.uniform(-1.5, 1.5, 20000), rng.normal(0, 0.015, 20000), rng.uniform(0.1, 2.0, 20000)]
+    thing = np.c_[rng.uniform(-0.5, 0.5, 5000), np.full(5000, 0.03), rng.uniform(0.1, 1.0, 5000)]
+    assert SH.scatter(on, [wall]) == pytest.approx(0.015, abs=0.001)
+    assert SH.scatter(np.r_[on, thing], [wall]) == pytest.approx(0.015, abs=0.003)
+    assert SH.scatter(on + [0, 0, 10.0], [wall]) is None
+
+
+def test_less_scatter_moves_the_plan_sides_and_top_in_and_keeps_the_bottom(monkeypatch):
+    rng = np.random.default_rng(1)
+    pts, nrm = box_surface((1.0, 0.6, 0.9), (0.0, 1.0), 0.0, 0.05)
+    wall = wall_at_y(0.0, 1.0)
+    face = np.c_[rng.uniform(-1.5, 1.5, 20000), rng.normal(0, 0.02, 20000), rng.uniform(0.1, 2.0, 20000)]
+    points = np.r_[pts, face]
+    normals = np.r_[nrm, np.tile([0, 1.0, 0], (len(face), 1))]
+    labels = np.r_[np.zeros(len(pts), np.int32), np.full(len(face), -1, np.int32)]
+    monkeypatch.setattr(SH, "BOX_LESS_SCATTER", True)
+    monkeypatch.setattr(SH, "BOX_CUT", False)
+    shapes = SH.build(points, normals, labels, [wall])
+    s = shapes.scatter_m
+    assert s == pytest.approx(0.02, abs=0.002)
+    [box] = shapes.boxes
+    assert box.size == pytest.approx([1.0 - 2 * s, 0.6 - 2 * s, 0.9 - s], abs=1e-6)
+    assert box.translate[2] == pytest.approx(0.05)
+
+
+def test_each_step_alone_on_the_simplest_box(monkeypatch):
+    # A cabinet turned 4 deg on a grid of 0, its front and sides measured, 8 cm off a wall, 6 cm over the floor.
+    pts, nrm = box_surface((1.0, 0.5, 0.9), (0.0, 0.33), 4.0, 0.06, sides=(0, 1, 3))
+    floor = S.Plane("floor", np.array([-2.0, -2.0, 0.0]), np.array([1.0, 0, 0]), np.array([0, 1.0, 0]),
+                    np.array([0, 0, 1.0]), np.ones((80, 80), bool))
+    planes = [wall_at_y(0.0, 1.0), floor]
+    labels = np.zeros(len(pts), np.int32)
+    monkeypatch.setattr(SH, "BOX_CUT", False)
+    base = SH.build(pts, nrm, labels, planes).boxes[0]
+    assert base.heading == "grid" and base.stood == "own" and base.backed_m == 0.0
+    monkeypatch.setattr(SH, "BOX_FACES", True)
+    faced = SH.build(pts, nrm, labels, planes).boxes[0]
+    assert faced.heading == "faces" and SH.fold_deg(faced.yaw_deg - 4.0) == pytest.approx(0, abs=0.5)
+    monkeypatch.setattr(SH, "BOX_FACES", False)
+    monkeypatch.setattr(SH, "BOX_CUT", True)
+    cut = SH.build(pts, nrm, labels, planes).boxes[0]
+    assert cut.size[0] < base.size[0] and cut.heading == "grid"
+    monkeypatch.setattr(SH, "BOX_CUT", False)
+    monkeypatch.setattr(SH, "BOX_BACK", True)
+    backed = SH.build(pts, nrm, labels, planes).boxes[0]
+    assert backed.heading == "wall" and backed.backed_m > 0
+    assert (SH.footprint(backed.translate[:2], backed.size[:2], backed.yaw_deg)[:, 1].min()
+            == pytest.approx(0.0, abs=1e-6))
+    monkeypatch.setattr(SH, "BOX_BACK", False)
+    monkeypatch.setattr(SH, "BOX_STAND", True)
+    stood = SH.build(pts, nrm, labels, planes).boxes[0]
+    assert stood.stood == "floor" and stood.translate[2] == pytest.approx(0.0)
+    assert stood.translate[2] + stood.size[2] == pytest.approx(base.translate[2] + base.size[2])

@@ -802,7 +802,7 @@ def score_run(run_dir: Path, work: Path, scene: str = "boxes.usda") -> list[dict
     start.
     """
     from aomma.data import keyframes
-    from aomma.data.capture import _manifest
+    from aomma.data.capture import SEEN_AS_DENSE, _manifest
     from aomma.data.views import run_scan, run_to_scan
     from aomma.render.blender import render_depth_views
 
@@ -822,7 +822,7 @@ def score_run(run_dir: Path, work: Path, scene: str = "boxes.usda") -> list[dict
     # keyframes. Each frame's LiDAR is sampled at image points in scan space, like
     # every other pose and intrinsics here (the seen arithmetic never touches the
     # run frame).
-    if manifest.get("condition") == "dense":
+    if manifest.get("condition") in SEEN_AS_DENSE:
         given = [s for s in scan.shots if s.role == "input"] + keyframes.given(scan)
     else:
         given = [shot]

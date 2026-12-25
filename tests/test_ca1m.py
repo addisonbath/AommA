@@ -91,3 +91,28 @@ def test_boxes_in_the_run_match_their_corners_and_leave_out_structure():
     corners = C.corners(box) @ laser_to_run[:3, :3].T + laser_to_run[:3, 3]
     local = (corners - found["centre"]) @ found["axes"].T
     assert np.allclose(np.abs(local), found["half"])
+
+
+def test_every_spelling_of_a_structural_label_is_structure():
+    from aomma.data import ca1m
+
+    for label in ("wall", "Wall", "floor", "ceiling", "door_frame", "door frame", "doorframe", "Door Frame"):
+        assert ca1m.is_structural(label), label
+    for label in ("door", "window frame", "glassdoor frame", "baseboard", "rug", "", None):
+        assert not ca1m.is_structural(label), label
+
+
+def test_the_laser_floor_is_kept_and_read_back(tmp_path):
+    import json
+
+    from aomma.data import ca1m
+
+    class Capture:
+        video_id = "v1"
+
+    (tmp_path / "v1").mkdir()
+    floor = {"level": -0.02, "min_xy": [-1.0, -2.0], "max_xy": [3.0, 1.0]}
+    (tmp_path / "v1" / ca1m.FLOOR_FILE).write_text(json.dumps({"floor": floor}))
+    assert ca1m.laser_floor(Capture(), tmp_path) == floor
+    box = ca1m.floor_box(floor)
+    assert np.allclose(box["centre"], [1.0, -0.5, -0.02]) and np.allclose(box["half"], [2.0, 1.5, 0.0])

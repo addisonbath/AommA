@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The measure comes first</title>
+<style>
+  :root {
+    --bg: #f6f6f4; --card: #ffffff; --text: #1c1c1a; --muted: #6b6b66; --line: #e3e3de;
+    --accent: #2f6fde; --track: #e9e9e4;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #151614; --card: #1f201d; --text: #ecece8; --muted: #9a9a93; --line: #32332f;
+      --accent: #6ea2ff; --track: #2c2d29;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 24px 16px 64px; }
+  header { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 28px; }
+  header .home { font-size: 22px; font-weight: 700; color: var(--text); text-decoration: none; }
+  header nav a { color: var(--muted); text-decoration: none; font-weight: 500; margin-right: 12px; }
+  h1 { font-size: 28px; line-height: 1.25; margin: 0 0 6px; }
+  h2 { font-size: 19px; margin: 36px 0 8px; }
+  .meta { color: var(--muted); font-size: 14px; }
+  a { color: var(--accent); }
+  figure { margin: 20px 0; }
+  figure img { width: 100%; height: auto; display: block; border-radius: 8px; background: var(--track); }
+  figcaption { color: var(--muted); font-size: 14px; margin-top: 6px; }
+  .table-wrap { overflow-x: auto; margin: 16px 0; }
+  table { border-collapse: collapse; width: 100%; font-size: 15px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-weight: 600; }
+  td.n, th.n { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  tr:last-child td { border-bottom: 0; }
+  tr.best td { font-weight: 600; }
+  li { margin: 6px 0; }
+  ol.chain { padding-left: 22px; }
+  ol.chain li { margin: 4px 0; }
+  .summary { background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 8px; padding: 4px 18px; margin: 20px 0; }
+  .summary p { margin: 12px 0; }
+  .note { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin: 16px 0; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <a class="home" href="../index.html">AommA</a>
+    <nav><a href="../index.html">Write-ups</a><a href="../results.html">Results</a></nav>
+  </header>
+
+  <h1>The measure comes first: defining what counts, and taking the noise out</h1>
+  <div class="meta">11–15 December 2026 · chasing SAM's masks and the twin's boxes, and what each step needed from the
+  measure; then taking the noise out, and what zero noise showed</div>
+
+  <div class="summary">
+    <p><strong>In short.</strong> For five days I chased one problem: the twin's boxes didn't match the room's
+    objects. On the train rooms the twin held 14% of the objects its inputs saw. SAM's masks and a rule for leftover
+    cells took that to 22%, but nearly every step forward was a step in defining the measure: why an object has no
+    box, what recall can't see, what one object is, and how to keep my eye blind. Then, before the last fixes could
+    be judged, the noise had to go. Once two builds of the same code came out identical to the byte, that showed
+    three things the noise had hidden: a rule that only worked while there was noise, a test that called luck real on
+    8 rooms, and that the noise which matters when judging a change is how far it ripples, which only a deliberate
+    nudge can measure.</p>
+  </div>
+
+  <h2>The problem</h2>
+  <p>Depth couldn't tell right boxes from wrong ones (<a href="depth-not-enough.html">When depth wasn't enough</a>),
+  so objects lead now. The object measure asks, of the objects the run's inputs saw, how many the twin holds as one
+  box each, matched by place against CA-1M's exhaustive annotated boxes, never by name. On the 8 scored train rooms
+  the twin held 79 of 548: 14.4%.</p>
+
+  <h2>A measure that says why</h2>
+  <p>A recall number says how many, not why. So the first step was a cause table: for every seen object without a
+  good box, the reason.</p>
+  <div class="table-wrap"><table>
+    <tr><th>Why a seen object had no good box</th><th class="n">Objects, of 548</th></tr>
+    <tr><td>Merged into another object's box</td><td class="n">192</td></tr>
+    <tr><td>Taken by the shell (built as wall or floor)</td><td class="n">145</td></tr>
+    <tr><td>Boxed, but the box misses it</td><td class="n">62</td></tr>
+    <tr><td>Named part of the room, so not boxed</td><td class="n">50</td></tr>
+    <tr><td>Held: one good box</td><td class="n">79</td></tr>
+  </table></div>
+  <p>Merging was the largest cause. The segmenter then in use, Mask2Former, labels what it finds, and it puts a vase
+  on a sideboard into the sideboard's segment, so the two end up as one box. The fix was SAM 3.1, prompted where the
+  geometry says things stand, which gives a whole-object mask for whatever is under a point.</p>
+
+  <h2>The first try: worse, and why</h2>
+  <p>SAM's first run made things worse. Recall fell from 14.4% to 9.3%, objects lost to merging rose from 192 to
+  272, and my eye preferred the old build on 8 of 10 blind pairs. A measure that only ranks would have ended there:
+  SAM is worse, drop it.</p>
+  <p>The cause table pointed somewhere else. Tracing each merged object to the step that joined it showed that 199 of
+  the 272 had no SAM mask at all. A bug marked each region done after its first prompt, so SAM was asked once per
+  region, and 43–60% of the pixels where things stood were never asked about. Those cells fell to plain geometric
+  clusters. Fixed, the rerun held 108 of 548 (19.7%), and merging fell from 192 to 150.</p>
+
+  <h2>What recall couldn't see</h2>
+  <p>The rerun also nearly doubled the boxes, from 277 to 523, and precision fell from 34% to 25%. My eye, on 10
+  blind pairs: SAM 5, the old build 3, about the same 2, and the fault I named most was duplicates: one pillow in four
+  boxes, a door in three. Recall counts an object found when one box matches it. It never sees the other three.</p>
+  <p>The next fix had the same shape. A rule giving cells no mask landed on to the group they touch took recall to
+  22.1% and merging down to 104, but leftover cells often went to a neighbour's group instead. My eye: the grow rule
+  5, SAM alone 1, about the same 4, and I never picked the twin with fewer matched objects.</p>
+  <p>So recall leads, and three counts are guarded: a change is refused when duplicate boxes per matched object,
+  boxes lying on walls or floor, or merges per matched object go up. Duplicates per matched object were 0.90 before
+  SAM and 1.68 after the grow rule. The third guard is there because the obvious cure for duplicates is to merge, and
+  a merge lowers duplicates by construction: without it, an eager merge would pass while fusing objects together.</p>
+
+  <h2>What "one object" means</h2>
+  <p>Counting merged and split objects means nothing until one object is defined. A cabinet run, a stove with its
+  oven, the things on a shelf: before anything was counted, the conventions were written down, taking CA-1M's own
+  granularity. Anything that can move on its own is its own object, and anything flat in a wall's plane belongs to the
+  wall. They apply alike to the twin, the reference boxes and my eye.</p>
+  <p>Where geometry can't say, the eye sets the rule. For the 3D merge, touching pieces that no photo saw together
+  can't be kept apart by any photo. I marked 30 such pairs, drawn at random from 454, without seeing what any rule
+  would do with them. 16 of the 24 that decided anything were one object, so never merging would be wrong two times in
+  three. The rule merges them only across a smooth or convex join, and the merge guard catches what it gets wrong.</p>
+
+  <h2>Keeping the eye blind</h2>
+  <p>The measure has to agree with my eye on blind pairs before it leads. On a room of my own, I was told each twin's
+  box count before I judged, and the pictures printed it too: not blind. Now no numbers are shown before the
+  verdicts.</p>
+  <p>The same pairs showed that the measure has to encode what I value. Claude, looking before my verdicts, would have
+  picked the other twin both times: it counted wrong boxes against a twin. I counted found objects for it and called
+  the duplicates fixable. Recall leads, with duplicates guarded, because that is the order I judge in.</p>
+
+  <h2>Taking the noise out</h2>
+  <p>SAM and the grow rule went on by default on 10 blind pairs each, with no noise measured. Before they could be
+  judged properly, and before any later fix could be, the noise had to be known.</p>
+  <p>Chapter 1 learned that a model asked again at temperature 0 repeats itself
+  (<a href="evaluation.html">How AommA knows it's getting better</a>). Chapter 2's model didn't: between two builds of
+  the same code, one shot in about 35 moved 6–12 cm because a single answer differed, and with other requests in
+  flight on the GPU machine the noise was 10–17 cm against about 2. On 8 or 18 rooms, noise like that buries the
+  gains being chased.</p>
+  <p>So the noise was taken out where it comes from:</p>
+  <ul>
+    <li><strong>One question at a time</strong>, for every round and agent session, enforced in code.</li>
+    <li><strong>Answers recorded and reused.</strong> A comparison gives any question asked exactly as the baseline
+    asked it the baseline's answer, and asks the model only what the change altered. A build replaying its baseline
+    scored exactly the baseline.</li>
+    <li><strong>SAM's masks kept with a key</strong> of what they were asked from, so a copy of a run asks SAM again
+    only where something SAM sees has changed.</li>
+  </ul>
+  <p>Then the test: both splits rebuilt from scratch, SAM asked again on every photo and all 1,973 questions asked
+  afresh. All 28 twins came out identical to the byte.</p>
+  <p>Why the model's last differences went isn't fully settled. Its answers aren't random: 1,973 questions gave the
+  same 1,973 answers. But they depend on more than the question: asked again alone in a shuffled order, 26 of 384 gave
+  different answers across four tries. The likeliest reading is that an answer depends on what the model server
+  handled just before it.</p>
+
+  <h2>What zero noise showed</h2>
+  <p><strong>A rule that needed noise.</strong> Condition 4, which says when the hand fixes are done, counts how
+  many matched objects a fix moves. The most a fix may move and still count as changing nothing, N, was to come from
+  that noise pair. With zero noise N came out 0, and since every fix moves something, the hand fixes could never be
+  declared done.</p>
+  <p><strong>A test that called luck real.</strong> With no noise, what's uncertain is which rooms happened to be
+  sampled. The test chosen for that was a bootstrap: draw the rooms again at random, many times, and see how often the
+  gain disappears. On 8 rooms it fails. One extra object in 3 of 8 rooms reads as a real gain, and one extra box on a
+  wall in 3 rooms would refuse a fix such as the fold.</p>
+  <div class="note">An exact test swaps each room's before and after, every possible way (256 ways on 8 rooms), and
+  asks how often a change this large comes from the swapping alone: here 1 in 8, nowhere near real. The fold and the
+  merge are now judged by it, decided before any of their results was read.</div>
+  <p><strong>The noise that matters is a change's ripple.</strong> If an answer depends on what came before it, a
+  fix that changes some masks changes some pictures, and can flip answers it never touched. Rebuilding the same code
+  can't show that: it asks the same questions in the same order by construction. A placebo can: a change that should
+  do nothing. Here SAM gets each photo at JPEG quality 94 instead of 95, a nudge that travels the same path the fold
+  and the merge do: masks, groups, boxes, the pictures the model is asked about, its answers. Whatever that moves is
+  ripple, not improvement. N is now the larger of 5 objects (about one point of recall) and what the placebo
+  moves.</p>
+  <p>In chapter 1, the answer to a zero noise floor was to make the model random on purpose. I set that aside this
+  time: sampling at a temperature the pipeline never uses shakes every answer at once, far more than a real change
+  does, and the model server can't repeat the draw.</p>
+
+  <h2>A trap on the way</h2>
+  <p>The placebo as first proposed would have measured nothing. It named quality 95 as the model's pictures (they
+  are 90; 95 is the photos sent to SAM), and the masks' key didn't include how a photo was encoded, so copies of the
+  baseline would have kept their old masks and the nudge would have reached nothing. It is the trap chapter 1 fell
+  into twice, when a second noise draw reused the first one's random seeds. The encoding is now part of the key.</p>
+
+  <h2>Fixed conditions, checked</h2>
+  <p>Zero noise holds only while nothing else changes: the same model, the same server version, one question at a
+  time. An update to the model server between two arms would read as the change's effect, so every scored build now
+  records what answered it, and comparisons refuse two arms answered differently.</p>
+
+  <h2>Keeping the record honest</h2>
+  <p>Some of these rules were set after a result was seen; the new N came after the zeros. That isn't forbidden, but
+  it has to be said, so the record says it, and why it isn't tuning: the zeros say nothing about how far a change
+  ripples. The exact test was chosen before any result it judges existed, and the placebo's expected result and the
+  rule that turns it into N were written into its plan before it was run.</p>
+
+  <h2>What it cost</h2>
+  <ul>
+    <li>SAM's masks took 10–18 minutes a room, until a server node that reads each photo once made the same masks 14
+    times faster.</li>
+    <li>Every step went to my eye as 10 blind pairs: slow, and the only check that saw what recall couldn't.</li>
+    <li>A day of re-deciding, and a stricter test that sees less: on 8 rooms a gain now needs about 6 rooms moving
+    the same way. Small real gains will read "not shown" on the train rooms, so the 16 dev rooms and my eye carry more
+    of the weight.</li>
+    <li>About an hour and a half of building for the placebo, queued behind the re-judgement it informs.</li>
+  </ul>
+
+  <h2>What I'd do differently</h2>
+  <p>I'd build the cause table before the first fix, not after the first failure, and check that SAM was asked where
+  it should be before judging what it produced: the bug cost a round and nearly a wrong conclusion. I'd ask what a
+  noise measurement is for before choosing how to take it: to judge a fix, the noise that matters is what a fix does
+  to things it wasn't aimed at. And I'd put a known case through the statistical test before trusting it, as I had
+  learned to do for the measures themselves (<a href="bookshelf-holes.html">The bookshelf that couldn't fit</a>).</p>
+
+  <h2>Lessons</h2>
+  <ul>
+    <li><strong>A measure that says why beats one that only ranks.</strong> "SAM is worse" became "SAM was never
+    asked about half the room".</li>
+    <li><strong>Every gain in a count needs a check on what the count can't see.</strong></li>
+    <li><strong>Define the unit before counting it,</strong> and let the eye set the rule where geometry can't.</li>
+    <li><strong>Keep the eye blind,</strong> and make the measure follow what the eye values.</li>
+    <li><strong>Take noise out at its source,</strong> then look again at everything built on it.</li>
+    <li><strong>Measure the noise a change brings, not the noise a rebuild brings.</strong></li>
+    <li><strong>Say when a rule was set after a result was seen,</strong> and why that isn't tuning.</li>
+  </ul>
+
+  <h2>What came next</h2>
+  <p class="meta">The plan as it stood on 15 December. On 18 December the hand fixes stopped and the pipeline began to
+  be rebuilt from its inputs up instead (<a href="rebuild.html">rebuilt from the inputs up</a>).</p>
+  <p>The re-judgement of SAM, the grow rule, the fold and the 3D merge by the exact test, and the placebo's result,
+  which sets N. The hand fixes go on until two in a row each move no more than N objects. Then the object measure
+  faces its blind test against my eye, and only after that can the loop open again
+  (<a href="chapter2.html">Chapter 2</a>, "Where it stands").</p>
+</main>
+</body>
+</html>

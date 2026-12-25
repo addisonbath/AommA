@@ -121,3 +121,27 @@ def test_check_judges_held_objects_only():
     assert out["merged_counts"] == {"right": 1}
     assert out["by_label"]["chair"] == {"as stool": 1}
     assert out["in_no_box"] == {"other": 2}
+
+
+def test_with_outline_held_an_instance_is_drawn_by_the_pixels_it_holds_else_by_its_masks_whole(monkeypatch):
+    from aomma.stages.instances import Instance, Segment
+
+    drawn = []
+    monkeypatch.setattr(V, "views_of", lambda cells, frames, size, lidar: ["view"])
+    monkeypatch.setattr(V, "choose", lambda views: [SimpleNamespace(frame="f")])
+    monkeypatch.setattr(V, "crop", lambda photo, mask: drawn.append(mask.copy()))
+    monkeypatch.setattr(V, "picture", lambda crops: b"png")
+    masks = np.zeros((1, 2, 4), bool)
+    masks[0, 0, :] = True  # its mask: the whole top row, spilling
+    held = np.full((2, 4), -1)
+    held[0, :2] = 5  # it holds the first two pixels
+    frames = M.Frames({"f": None}, {"f": np.zeros((2, 4), int)}, {}, {"f": None}, {"f": masks}, {"f": held})
+    instance = Instance(5, None, 10, [0, 0, 0], [0, 0, 0], [1, 1, 1], [Segment("f", 0, "", 10)])
+    M.picture_of(instance, np.zeros((1, 3)), frames)
+    monkeypatch.setattr(M, "OUTLINE_HELD", True)
+    M.picture_of(instance, np.zeros((1, 3)), frames)
+    held[:] = -1  # it holds nothing in the view: drawn by its masks whole
+    M.picture_of(instance, np.zeros((1, 3)), frames)
+    assert drawn[0].tolist() == masks[0].tolist()
+    assert drawn[1].tolist() == [[True, True, False, False], [False] * 4]
+    assert drawn[2].tolist() == masks[0].tolist()

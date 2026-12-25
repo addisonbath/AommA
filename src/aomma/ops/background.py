@@ -33,6 +33,38 @@ def alive(pid_file: Path) -> int | None:
     return pid
 
 
+def cpu_time_s(text: str) -> float:
+    """Seconds from `ps -o time`: "0:01.23" or "1:02:03" on macOS, "1-02:03:04" (days first) on Linux."""
+    days, _, clock = text.strip().rpartition("-")
+    seconds = 0.0
+    for part in clock.split(":"):
+        seconds = seconds * 60 + float(part)
+    return seconds + (int(days) * 86400 if days else 0)
+
+
+def tree_activity(pid: int) -> tuple[tuple[int, ...], float] | None:
+    """A process and every process under it: their ids and the CPU seconds they have used between them, from one
+    `ps` of all processes; None once the process is gone. Two readings that match mean nothing in the tree ran."""
+    listing = subprocess.run(["ps", "-ax", "-o", "pid=,ppid=,time="], capture_output=True, text=True).stdout
+    children: dict[int, list[int]] = {}
+    used: dict[int, float] = {}
+    for line in listing.splitlines():
+        fields = line.split()
+        if len(fields) != 3:
+            continue
+        child, parent = int(fields[0]), int(fields[1])
+        children.setdefault(parent, []).append(child)
+        used[child] = cpu_time_s(fields[2])
+    if pid not in used:
+        return None
+    tree, todo = [], [pid]
+    while todo:
+        at = todo.pop()
+        tree.append(at)
+        todo.extend(children.get(at, []))
+    return tuple(sorted(tree)), round(sum(used[at] for at in tree), 2)
+
+
 def detach(arguments: list[str], log: Path, pid_file: Path) -> int:
     """Start `aomma <arguments>` in the background, its output added to `log`; returns its process id.
 

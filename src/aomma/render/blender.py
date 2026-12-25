@@ -2,26 +2,86 @@
 
 import os
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 
-from aomma.ops import timings
+from aomma.ops import background, timings
 
 DEFAULT_BLENDER = "/Applications/Blender.app/Contents/MacOS/Blender"
 _SCRIPTS = Path(__file__).parent
+
+# macOS can leave a launch stuck before its first instruction (at dyld's start, waiting on the system's code checks):
+# the process exists, uses no CPU and never finishes. On jai one sat there 3 h 20 min and stalled a round, and every
+# new Blender hung the same way until the check was cleared. A healthy Blender uses CPU within a second of launch
+# (`--version` returns in 1 s there), so one with none after this long is stuck, not slow.
+STARTUP_WAIT_S = 60.0
+# A stuck launch is killed and Blender launched again this many more times before the job fails.
+STARTUP_RETRIES = 2
+_POLL_S = 1.0
+
+
+class BlenderStuck(RuntimeError):
+    """Blender never started running: the launch is held by the system, not by our script."""
+
+
+def _cpu_seconds(pid: int) -> float | None:
+    """CPU time a process has used so far, from `ps` (macOS and Linux); None once the process is gone."""
+    done = subprocess.run(["ps", "-o", "time=", "-p", str(pid)], capture_output=True, text=True)
+    text = done.stdout.strip()
+    if done.returncode != 0 or not text:
+        return None
+    return background.cpu_time_s(text)
+
+
+def _launch(command: list[str], out, err) -> subprocess.Popen:
+    """Start `command` and return it once it is running; kill and relaunch a launch that never starts, and raise
+    BlenderStuck when every try sticks."""
+    for attempt in range(1 + STARTUP_RETRIES):
+        proc = subprocess.Popen(command, stdout=out, stderr=err, text=True)
+        deadline = time.monotonic() + STARTUP_WAIT_S
+        while time.monotonic() < deadline:
+            if proc.poll() is not None:
+                return proc
+            used = _cpu_seconds(proc.pid)
+            if used is None or used > 0:
+                return proc
+            time.sleep(_POLL_S)
+        proc.kill()
+        proc.wait(timeout=30)
+        print(f"Blender used no CPU in {STARTUP_WAIT_S:.0f} s of launch try {attempt + 1}: killed", flush=True)
+    raise BlenderStuck(
+        f"Blender never started in {1 + STARTUP_RETRIES} launches of {STARTUP_WAIT_S:.0f} s each (no CPU used): the "
+        "system is holding launches. Check that `Blender --version` returns on this machine (clearing it may need "
+        "`sudo killall syspolicyd amfid` or a restart), then rerun the step."
+    )
 
 
 def _run(script: str, *args: str, expect: Path) -> None:
     blender = os.environ.get("AOMMA_BLENDER", DEFAULT_BLENDER)
     expect.unlink(missing_ok=True)
     started = time.monotonic()
-    result = subprocess.run(
-        [blender, "--background", "--factory-startup", "--python", str(_SCRIPTS / script), "--", *args],
-        capture_output=True,
-        text=True,
-    )
+    command = [blender, "--background", "--factory-startup", "--python", str(_SCRIPTS / script), "--", *args]
+    # Output goes to files, not pipes, so nothing blocks while the launch is watched.
+    with tempfile.TemporaryFile("w+") as out, tempfile.TemporaryFile("w+") as err:
+        try:
+            returncode = _launch(command, out, err).wait()
+        except BlenderStuck:
+            timings.record(
+                {
+                    "kind": "blender",
+                    "label": f"{script} -> {expect.name}",
+                    "run": timings.run_of(expect),
+                    "outcome": "stuck",
+                    "ran_s": round(time.monotonic() - started, 2),
+                }
+            )
+            raise
+        out.seek(0)
+        err.seek(0)
+        output = out.read() + err.read()
     # Blender can exit 0 even when the script raised, so check for the output file.
-    failed = result.returncode != 0 or not expect.exists()
+    failed = returncode != 0 or not expect.exists()
     timings.record(
         {
             "kind": "blender",
@@ -32,7 +92,7 @@ def _run(script: str, *args: str, expect: Path) -> None:
         }
     )
     if failed:
-        tail = "\n".join((result.stdout + result.stderr).splitlines()[-20:])
+        tail = "\n".join(output.splitlines()[-20:])
         raise RuntimeError(f"Blender {script} failed:\n{tail}")
 
 

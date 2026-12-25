@@ -58,6 +58,9 @@ _AOMMA = ".venv/bin/python -c 'from aomma.cli import main; main()'"
 _SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=15",
         "-o", "ServerAliveCountMax=4"]
 RSYNC_IDLE_S = 300
+# A copy's ssh waits as long as rsync does: with 4 keep-alives, a Wi-Fi drop of over a minute ended two copies of
+# 1.5 GB to jai mid-way (lab/20261216-assoc-frames), though rsync itself would have waited 5 min.
+_RSYNC_SSH = [*_SSH[:-1], f"ServerAliveCountMax={RSYNC_IDLE_S // 15}"]
 
 
 class Lost(Exception):
@@ -99,7 +102,7 @@ def ssh(machine: dict, command: str, timeout: float = 120) -> str:
 
 def rsync(*arguments: str) -> None:
     """rsync over ssh; paths on the other machine are `<ssh>:<absolute path>`. Raises Lost if it cannot get through."""
-    done = subprocess.run([_rsync(), "-a", f"--timeout={RSYNC_IDLE_S}", "-e", " ".join(_SSH), *arguments],
+    done = subprocess.run([_rsync(), "-a", f"--timeout={RSYNC_IDLE_S}", "-e", " ".join(_RSYNC_SSH), *arguments],
                           capture_output=True, text=True, stdin=subprocess.DEVNULL)
     if done.returncode in (10, 12, 30, 35, 255):  # connection, protocol, timeouts
         raise Lost(done.stderr.strip()[-600:])
@@ -223,7 +226,7 @@ def ca1m_for(paths: list[str], data: Path | None = None) -> list[str]:
 
 def _left_behind(sources: list[str], target: str) -> list[str]:
     """What a dry run would still send: files changed or added since the copy."""
-    left = subprocess.run([_rsync(), "-aRn", "--itemize-changes", f"--timeout={RSYNC_IDLE_S}", "-e", " ".join(_SSH),
+    left = subprocess.run([_rsync(), "-aRn", "--itemize-changes", f"--timeout={RSYNC_IDLE_S}", "-e", " ".join(_RSYNC_SSH),
                            *sources,
                            target], capture_output=True, text=True).stdout.splitlines()
     return [line for line in left if line.startswith((">f", "cd"))]
@@ -793,6 +796,8 @@ def watch(machine: dict, folder: Path) -> dict:
     """Copy the round's state back every 30 seconds until it ends there, then bring it back and notify."""
     lost_since = None
     gone = 0
+    # The round there runs without notifications, so a step it flags quiet is told of here, once per quiet spell.
+    told: set[tuple] = set()
     while True:
         try:
             state = mirror(machine, folder)
@@ -801,6 +806,11 @@ def watch(machine: dict, folder: Path) -> dict:
                 lost_since = None
             if state.get("finished"):
                 break
+            for step_id, item in rounds.quiet_items(state):
+                key = (step_id, item["id"], item["quiet_since"])
+                if key not in told:
+                    told.add(key)
+                    background.notify("aomma round step quiet", rounds.quiet_prompt(folder, step_id, item))
             # Its process gone without saying the round ended: looked at twice, as it may be just ending.
             gone = gone + 1 if not alive_there(machine, folder) else 0
             if gone >= 2:

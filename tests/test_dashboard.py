@@ -126,18 +126,13 @@ def test_an_experiment_is_told_in_a_few_lines_and_the_newest_is_found(tmp_path):
         record_action(new, "a")  # not reviewed
 
 
-def test_a_queued_job_is_put_down_to_its_run_or_its_experiment_and_trial(tmp_path):
-    runs, lab = tmp_path / "runs", tmp_path / "lab"
+def test_a_queued_job_is_put_down_to_its_run(tmp_path):
+    runs = tmp_path / "runs"
     (runs / "20261114-064019-bookshelf").mkdir(parents=True)
-    (lab / "20261114-081407-office" / "20261114-081407-office-t3").mkdir(parents=True)
 
-    assert job_owner("20261114-064019-bookshelf", runs, lab) == {"kind": "run", "name": "20261114-064019-bookshelf"}
-    # The worker's own turns carry the experiment's name; a trial's jobs carry its folder's.
-    assert job_owner("20261114-081407-office", runs, lab) == {"kind": "experiment", "name": "20261114-081407-office"}
-    assert job_owner("20261114-081407-office-t3", runs, lab) == {"kind": "experiment", "name": "20261114-081407-office", "trial": 3}
-    # A name that is neither (a one-off check, or a folder since removed) has no owner.
-    assert job_owner("lab-ping", runs, lab) is None and job_owner("", runs, lab) is None
-    assert job_owner("20261114-081407-office", runs, None) is None
+    assert job_owner("20261114-064019-bookshelf", runs) == {"kind": "run", "name": "20261114-064019-bookshelf"}
+    # A name that is not a run (a one-off check, or a folder since removed) has no owner.
+    assert job_owner("lab-ping", runs) is None and job_owner("", runs) is None and job_owner("../x", runs) is None
 
 
 def test_a_photo_that_is_not_a_picture_is_refused_before_anything_is_saved(tmp_path):
@@ -230,41 +225,6 @@ def test_a_round_that_has_ended_waits_for_review_like_an_experiment(tmp_path):
     ]
 
 
-def test_labelled_runs_are_listed_by_round_and_one_is_shown_with_its_pictures(tmp_path):
-    import numpy as np
-    from PIL import Image
-
-    from aomma.dashboard.dashboard import labels_detail, list_labelled
-    from aomma.stages.labels import label_run
-
-    run = tmp_path / "20261122-084312-KitchenScan-006-depth+roomplan"
-    (run / "masks").mkdir(parents=True)
-    Image.new("RGB", (64, 48)).save(run / "input.jpg")
-    depth = np.full((48, 64), 2.0)
-    depth[30:] = 1.0  # something a metre in front of the wall, which no mask claims: not grown into
-    v, u = np.mgrid[0:48, 0:64].astype(float)
-    points = np.stack([(u - 32) / 64 * depth, (v - 24) / 64 * depth, depth], axis=-1).astype(np.float32)
-    np.save(run / "points.npy", points)
-    (run / "survey.json").write_text(json.dumps({"walls": [{"id": "main_wall"}], "openings": [], "built_ins": []}))
-    wall = np.zeros((48, 64), bool)
-    wall[:30] = True
-    Image.fromarray(wall).save(run / "masks" / "main_wall.png")
-    (run / "run.json").write_text(json.dumps({"scan": "scans/Scan-KitchenScan-1795219255", "shot": "006", "condition": "depth+roomplan"}))
-    (tmp_path / "20261121-000000-unlabelled").mkdir()  # no label map: not listed
-    label_run(run)
-
-    listed = list_labelled(tmp_path)
-    assert [row["name"] for row in listed] == [run.name]
-    assert listed[0]["batch"] == "20261122-084312"
-    assert listed[0]["scan"] == "Scan-KitchenScan-1795219255" and listed[0]["shot"] == "006"
-    assert abs(listed[0]["report"]["unknown"] - 18 / 48) < 1e-3
-
-    detail = labels_detail(run)
-    assert detail["map"]["path"] == f"{run.name}/labels.png"
-    assert detail["how"]["path"] == f"{run.name}/debug/labels_settled.png"
-    assert detail["labels"][0]["id"] == "main_wall" and detail["colours"]["wall"]
-
-
 def test_a_round_shows_its_write_up_plan_pictures_and_step_output(tmp_path):
     from aomma.dashboard.dashboard import round_detail
 
@@ -285,33 +245,32 @@ def test_a_round_shows_its_write_up_plan_pictures_and_step_output(tmp_path):
     assert [(log["file"], log["text"]) for log in detail["logs"]] == [("compare.txt", "rule holds\n")]
 
 
-def test_built_scenes_are_listed_and_one_is_sent_with_its_points(tmp_path):
-    import numpy as np
+def test_a_rounds_charts_read_back_as_written(tmp_path):
+    from aomma.dashboard.charts import Chart, Charts, Mark, Row
 
-    from aomma.dashboard.dashboard import _SCENE_POINTS, list_scenes, scene_detail
+    charts = Charts(made_by="lab/x.py", charts=[
+        Chart(kind="bars", title="Matched", series=["none", "sam"],
+              rows=[Row(label="none", value=34, series="none", text="34"), Row(label="sam", value=333, series="sam")]),
+        Chart(kind="intervals", title="Depth", rows=[Row(label="sam vs none", value=-5.6, low=-12.7, high=2.3,
+                                                         series="sam", strong=True, detail={"p": "0.000"})],
+              marks=[Mark(at=0), Mark(at=2.5, label="limit")], sources=["sam/depth-dev.txt"])])
+    charts.write(tmp_path)
+    assert Charts.read(tmp_path) == charts
+    assert Charts.read(tmp_path / "nothing") is None
 
-    def scene(folder, scan):
-        folder.mkdir(parents=True)
-        box = {"centre": [0, 0, 0], "size": [1, 1, 1], "heading_deg": 0}
-        items = [{"id": "desk", "one_view": False, "box": box, "sightings": [], "reports": []},
-                 {"id": "shell", "one_view": True, "box": None, "sightings": [], "reports": []}]
-        (folder / "scene.json").write_text(json.dumps({"scan": scan, "shots": {"005": "r5", "006": "r6"}, "left_out": {}, "items": items}))
-        np.savez_compressed(folder / "points.npz", **{"005/desk": np.full((_SCENE_POINTS * 3, 3), 1.234, np.float32)})
 
-    scene(tmp_path / "20261126-noise-floor" / "scene-base" / "Scan-OfficeScan-1", "Scan-OfficeScan-1")
-    scene(tmp_path / "scene" / "Scan-KitchenScan-2", "Scan-KitchenScan-2")
-    (tmp_path / "20261126-noise-floor" / "scene-base" / "notes").mkdir()  # no scene.json: not listed
+def test_a_round_shows_its_report_and_charts_when_it_has_them(tmp_path):
+    from aomma.dashboard.charts import Chart, Charts, Row
+    from aomma.dashboard.dashboard import round_detail
 
-    listed = {row["path"]: row for row in list_scenes(tmp_path)}
-    office = listed["20261126-noise-floor/scene-base/Scan-OfficeScan-1"]
-    assert (office["round"], office["step"], office["shots"]) == ("20261126-noise-floor", "base", ["005", "006"])
-    assert (office["items"], office["many"], office["no_box"]) == (2, 1, 1)
-    assert listed["scene/Scan-KitchenScan-2"]["round"] is None
-
-    detail = scene_detail(tmp_path / "scene" / "Scan-KitchenScan-2")
-    sent = detail["points_mm"]["005/desk"]
-    assert len(sent) == _SCENE_POINTS * 3 and sent[0] == 1234  # a sample, flat, in mm
-    assert detail["items"][0]["id"] == "desk"
+    folder = tmp_path / "lab" / "20261220-bench"
+    _write(folder / "round.json", json.dumps({"title": "Bench", "steps": []}))
+    assert round_detail(folder)["report"] == "" and round_detail(folder)["charts"] is None
+    _write(folder / "report.md", "# The bench\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n")
+    Charts(made_by="lab/x.py", charts=[Chart(kind="bars", title="T", rows=[Row(label="a", value=1)])]).write(folder)
+    detail = round_detail(folder)
+    assert detail["report"].startswith("# The bench")
+    assert detail["charts"]["charts"][0]["rows"][0]["value"] == 1
 
 
 def test_the_viewer_shows_the_scored_boxes_of_a_staged_build(tmp_path):
@@ -455,3 +414,31 @@ def test_a_venue_runs_reference_pose_is_the_scans_own_in_the_viewer():
     assert np.allclose(BLENDER_TO_GLTF @ np.linalg.inv(VENUE_RUN_TO_SCAN), np.eye(4))
     # And the export's own turn: Blender's up (+z) is glTF's up (+y), Blender's forward (+y) glTF's -z.
     assert np.allclose(BLENDER_TO_GLTF @ [0, 0, 1, 0], [0, 1, 0, 0]) and np.allclose(BLENDER_TO_GLTF @ [0, 1, 0, 0], [0, 0, -1, 0])
+
+
+def test_venue_oblique_view_draws_the_cells_in_their_instances_colours(tmp_path):
+    import numpy as np
+
+    from aomma.dashboard import venue
+
+    run = tmp_path / "20261210-000000-arkitscenes-11111111-dense"
+    _toy_venue_run(run)
+    image = np.asarray(venue.draw_oblique(run)).reshape(-1, 3).astype(int)
+    assert image.shape[0] == venue.OBLIQUE_PX[0] * venue.OBLIQUE_PX[1]
+    r, g, b = image.T
+    assert ((r > 120) & (g < 40) & (b < 70)).any()  # the chair, shaded instance 0's red
+    assert ((abs(r - g) < 3) & (abs(g - b) < 3) & (r > 150) & (r < 230)).any()  # the floor, shaded shell grey
+
+
+def test_the_oblique_view_is_squared_to_the_walls():
+    import numpy as np
+
+    from aomma.dashboard import venue
+    from aomma.stages import fusedshell as S
+
+    turn = np.radians(30)
+    along, up = np.array([np.cos(turn), np.sin(turn), 0.0]), np.array([0.0, 0.0, 1.0])
+    wall = S.Plane("wall", np.zeros(3), up, along, np.cross(up, along), np.ones((2, 2), bool))
+    across = S.Plane("wall", np.zeros(3), np.array([-np.sin(turn), np.cos(turn), 0.0]), up, along, np.ones((2, 2), bool))
+    assert venue._room_turn_deg([wall, across]) == pytest.approx(30)  # walls at 30 and 120 degrees: one room turn
+    assert venue._room_turn_deg([]) == 0.0

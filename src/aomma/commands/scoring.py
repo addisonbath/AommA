@@ -16,10 +16,17 @@ from aomma.services import QUEUE, any_held_out
 
 def add_parsers(sub: argparse._SubParsersAction) -> None:
     """Add the commands that judge and score built runs."""
-    p = sub.add_parser("shell-check", help="each per-venue run's shell (shell.json) against the laser truth's, the LiDAR's version beside it; writes <into>/shell_check.jsonl; held-out runs print means only")
-    p.add_argument("runs", type=Path, nargs="+", help="per-venue run folders with a shell")
+    p = sub.add_parser("shell-check", help="each per-venue run's shell (shell.json) against the laser truth's (frozen once per capture beside the video) and CA-1M's structure, with coverage of what the given frames saw, the LiDAR's version beside it; writes <into>/shell_check.jsonl; held-out runs print means only")
+    p.add_argument("runs", type=Path, nargs="*", help="per-venue run folders with a shell")
+    p.add_argument("--runs-from", type=Path, action="append", default=[],
+                   help="a file naming run folders, one a line, as a round's import log does (repeatable)")
     p.add_argument("--into", type=Path, required=True, help="folder for shell_check.jsonl")
     p.set_defaults(run=_run_shell_check)
+    p = sub.add_parser("venue-built", help="each per-venue run's venue built: the share of ARKit's mesh of the whole walk within 5 cm of its twin, beside the share its fused frames allowed (scoring/venuebuilt.py); writes <into>/venue_built.jsonl; held-out runs print means only")
+    p.add_argument("runs", type=Path, nargs="+", help="per-venue run folders with a twin")
+    p.add_argument("--into", type=Path, required=True, help="folder for venue_built.jsonl")
+    p.add_argument("--scene", default="twin.usda", help="the run's scene to measure (default twin.usda)")
+    p.set_defaults(run=_run_venue_built)
     p = sub.add_parser("instance-check", help="each per-venue run's instances (instances.json) against ARKitScenes' annotated boxes: found, merged, impure, split, missed; writes <into>/instance_check.jsonl; held-out runs print totals only")
     p.add_argument("runs", type=Path, nargs="+", help="per-venue run folders with instances")
     p.add_argument("--into", type=Path, required=True, help="folder for instance_check.jsonl")
@@ -33,7 +40,9 @@ def add_parsers(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--into", type=Path, required=True, help="folder for object_check.jsonl")
     p.set_defaults(run=_run_object_check)
     p = sub.add_parser("object-key", help="each per-venue run's twin against CA-1M's exhaustive boxes (scoring/objectkey.py): recall at IoU 0.25 matched one to one, by size; splits and merges; precision over annotated space; writes <into>/totals.json, and object_key.jsonl per venue except for held-out runs, which print and write totals only")
-    p.add_argument("runs", type=Path, nargs="+", help="per-venue run folders with a twin")
+    p.add_argument("runs", type=Path, nargs="*", help="per-venue run folders with a twin")
+    p.add_argument("--runs-from", type=Path, action="append", default=[],
+                   help="a file naming run folders, one a line (repeatable)")
     p.add_argument("--into", type=Path, required=True, help="folder for totals.json and object_key.jsonl")
     p.set_defaults(run=_run_object_key)
     p = sub.add_parser("meaning-check", help="each per-venue run's meanings (meaning.json) against ARKitScenes' annotated labels: per object an instance holds, its kind right, wrong or unasked, beside the panoptic label's; writes <into>/meaning_check.jsonl; held-out runs print totals only")
@@ -103,6 +112,16 @@ def add_parsers(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--runs-from", type=Path, action="append", default=[],
                    help="also score the run folders listed in this file, one a line (an earlier round's import log)")
     p.set_defaults(run=_run_e2e_score)
+    p = sub.add_parser("capture-mesh", help="write each run's capture's own mesh (ARKit's) into the run as capture_mesh.usda, for e2e-score --scene: a baseline that costs nothing")
+    p.add_argument("runs", type=Path, nargs="*")
+    p.add_argument("--runs-from", type=Path, action="append", default=[], help="run folders listed in this file")
+    p.set_defaults(run=_run_capture_mesh)
+    p = sub.add_parser("pose-drift", help="how far ARKit's poses disagree across each run's recording, by its laser depth (data.posedrift); writes <into>/<video>.json and summary.json")
+    p.add_argument("runs", type=Path, nargs="*")
+    p.add_argument("--runs-from", type=Path, action="append", default=[], help="run folders listed in this file")
+    p.add_argument("--into", type=Path, required=True)
+    p.add_argument("--every", type=int, default=1, help="every n-th high-resolution keyframe (the shots always)")
+    p.set_defaults(run=_run_pose_drift)
     p = sub.add_parser("e2e-compare", help="two e2e-score folders paired by venue, input and view (specs/score.md, Comparing two arms): after minus before with a venue-bootstrap interval; writes <after>/compare.json")
     p.add_argument("before", type=Path)
     p.add_argument("after", type=Path)
@@ -111,6 +130,9 @@ def add_parsers(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--drop", action="append", default=[], metavar="VENUE:INPUT",
                    help="leave this input out of both arms (repeatable): a figure read beside the full comparison")
     p.add_argument("--into", type=Path, help="write compare.json here instead of into <after>")
+    p.add_argument("--conditions-differ", action="store_true",
+                   help="the arms were built under different conditions (dense against dense+assoc): pair them by "
+                        "venue, input, view and reference alone; without it a condition mismatch is refused")
     p.set_defaults(run=_run_e2e_compare)
     p = sub.add_parser("e2e-accept", help="the acceptance rule (config/protocol.json) on an e2e-compare result: accepted, rejected or undecided; writes accept-<split>.json beside it; exits 1 unless accepted")
     p.add_argument("comparison", type=Path, help="an e2e-compare compare.json, or the folder holding it")
@@ -283,15 +305,84 @@ def _run_e2e_score(args: argparse.Namespace) -> None:
     if not runs:
         raise SystemExit("no runs to score")
     summary = endtoend.score_runs(runs, args.into, args.scene)
+    _note_answered(runs, args.into)
     # Held-out runs' per-venue numbers stay in the folder's files (views.jsonl, venues.json), for the user only.
     print(endtoend.describe(summary, aggregate_only=any_held_out(runs)))
+
+
+ANSWERED = "answered_by.json"
+
+
+def _note_answered(runs: list[Path], into: Path) -> None:
+    """Which models and Ollama versions answered the scored runs' asks, as one list for the folder (no run named, so
+    a held-out run's name is not written again), for a comparison to refuse arms two servers answered."""
+    from aomma.vlm import asks
+
+    pairs = sorted({tuple(p) for run in runs for p in asks.answered_by(run)})
+    into.mkdir(parents=True, exist_ok=True)
+    (into / ANSWERED).write_text(json.dumps({"answered_by": [list(p) for p in pairs], "runs": len(runs)}) + "\n")
+
+
+def _refuse_mixed(*folders: Path) -> None:
+    """Refuse to compare score folders whose runs two models or Ollama versions answered (`vlm.asks.mixed`): a rebuild
+    repeats exactly only under one. A folder scored before this was recorded is said so and not checked."""
+    from aomma.vlm import asks
+
+    found = {f: json.loads((f / ANSWERED).read_text())["answered_by"] for f in folders if (f / ANSWERED).is_file()}
+    unrecorded = [str(f) for f in folders if f not in found]
+    if unrecorded:
+        print(f"which VLM answered is not recorded for {', '.join(unrecorded)}: not checked here "
+              f"(aomma vlm-check on the runs)")
+    if pairs := asks.mixed(list(found.values())):
+        raise SystemExit("refused: the arms' asks were answered by " + "; ".join(f"{m} under Ollama {v or '?'}"
+                                                                           for m, v in pairs)
+                         + ". Compare only arms one model and one Ollama version answered.")
+
+
+def _run_capture_mesh(args: argparse.Namespace) -> None:
+    """`aomma capture-mesh`."""
+    from aomma.usd.mesh import capture_mesh
+
+    runs = [*args.runs, *runs_listed(args.runs_from)]
+    if not runs:
+        raise SystemExit("no runs given")
+    for run in runs:
+        print(capture_mesh(Path(run)), flush=True)
+
+
+def _run_pose_drift(args: argparse.Namespace) -> None:
+    """`aomma pose-drift`: one measure per recording, however many runs were made of it. Train and dev only: it reads
+    every high-resolution frame of a recording, and prints per-venue numbers."""
+    from aomma.data import posedrift
+    from aomma.data.views import run_scan
+
+    runs = [*args.runs, *runs_listed(args.runs_from)]
+    if not runs:
+        raise SystemExit("no runs given")
+    if any_held_out(runs):
+        raise SystemExit("pose-drift reads every frame of a recording and prints per-venue numbers: never on held-out runs")
+    done: dict[str, dict] = {}
+    for run in runs:
+        capture, _ = run_scan(Path(run))
+        if getattr(capture, "video_id", None) is None or capture.video_id in done:
+            continue
+        done[capture.video_id] = found = posedrift.write(capture, args.into, args.every)
+        print(f"{capture.video_id}: {found.get('frames', 0)} frames, lateral median {found.get('lateral_median_cm')} cm,"
+              f" p90 {found.get('lateral_p90_cm')} cm at {found.get('median_depth_m')} m", flush=True)
+    medians = [v["lateral_median_cm"] for v in done.values() if v.get("frames")]
+    (args.into / "summary.json").write_text(json.dumps({"recordings": done}, indent=1) + "\n")
+    if medians:
+        print(f"{len(medians)} recordings: median of their medians {sorted(medians)[len(medians) // 2]} cm, "
+              f"largest {max(medians)} cm")
 
 
 def _run_e2e_compare(args: argparse.Namespace) -> None:
     """`aomma e2e-compare`."""
     from aomma.scoring import endtoend
 
-    result = endtoend.compare_scores(args.before, args.after, args.seed, args.one_sided, args.drop)
+    _refuse_mixed(args.before, args.after)
+    result = endtoend.compare_scores(args.before, args.after, args.seed, args.one_sided, args.drop,
+                                     conditions_differ=args.conditions_differ)
     into = args.into or args.after
     into.mkdir(parents=True, exist_ok=True)
     (into / "compare.json").write_text(json.dumps(result, indent=1) + "\n")
@@ -318,12 +409,14 @@ def _run_e2e_score2(args: argparse.Namespace) -> None:
     if not runs:
         raise SystemExit("no runs given")
     print(score2.describe_scores(score2.score_runs(runs, args.into, args.scene)))
+    _note_answered(runs, args.into)
 
 
 def _run_e2e_compare2(args: argparse.Namespace) -> None:
     """`aomma e2e-compare2`."""
     from aomma.scoring import score2
 
+    _refuse_mixed(args.before, args.after)
     print(score2.describe_comparisons(score2.compare_folders(args.before, args.after, args.seed, args.one_sided)))
 
 
@@ -447,12 +540,18 @@ def _run_object_key(args: argparse.Namespace) -> None:
     from dataclasses import asdict
 
     from aomma.scoring import objectkey
+    from aomma.vlm import asks
 
-    held = any_held_out(args.runs)
+    runs = [*args.runs, *runs_listed(args.runs_from)]
+    if not runs:
+        raise SystemExit("object-key: no runs named")
+    held = any_held_out(runs)
     args.into.mkdir(parents=True, exist_ok=True)
-    scores, unscored = [], 0
-    for run_dir in args.runs:
+    scores, unscored, answered = [], 0, {}
+    for run_dir in runs:
         score = objectkey.score_run(run_dir)
+        # What answered the run's asks, so a comparison can refuse arms two servers answered (vlm.asks.mixed).
+        answered[run_dir.name] = asks.answered_by(run_dir)
         if score is None:
             unscored += 1
             if not held:
@@ -460,12 +559,13 @@ def _run_object_key(args: argparse.Namespace) -> None:
             continue
         scores.append(score)
         if not held:
-            print(f"{score.venue}: recall {score.matched}/{score.seen}, splits {score.splits}, merges {score.merges}, "
+            print(f"{score.venue}: recall {score.matched}/{score.seen}, splits {score.splits}, merges {score.merges}, duplicates {score.duplicates}, "
                   f"boxes {score.boxes} ({score.right} right, {score.on_structure} on structure, {score.wrong_other} "
                   f"other wrong, {score.unscored} unscored)", flush=True)
     if not held:
         (args.into / "object_key.jsonl").write_text("".join(
-            json.dumps({**asdict(s), "recall_pct": s.recall_pct, "precision_pct": s.precision_pct}) + "\n"
+            json.dumps({**asdict(s), "recall_pct": s.recall_pct, "precision_pct": s.precision_pct,
+                        "answered_by": answered[s.run]}) + "\n"
             for s in scores))
     totals = {**objectkey.totals(scores), "runs_unscored": unscored}
     (args.into / "totals.json").write_text(json.dumps(totals, indent=1) + "\n")
@@ -480,17 +580,20 @@ def _run_twin_form(args: argparse.Namespace) -> None:
 
     held = any_held_out(args.runs)
     args.into.mkdir(parents=True, exist_ok=True)
-    broken = 0
+    broken = past = 0
     with open(args.into / "twin_form.jsonl", "w") as out:
         for run_dir in args.runs:
             form = check_run(run_dir)
             out.write(json.dumps({"run": str(run_dir), **asdict(form)}) + "\n")
             broken += not form.kept
+            past += form.past_measured
             if not held:
                 said = "kept" if form.kept else f"OUT OF FORM: {form.broken[0]}" + (
                     f" (and {len(form.broken) - 1} more)" if len(form.broken) > 1 else "")
-                print(f"{run_dir.name}: {form.planes} planes, {form.boxes} boxes; {said}", flush=True)
-    print(f"{len(args.runs)} twins: {broken} out of form")
+                beyond = f"; {form.past_measured} past what was measured" if form.past_measured else ""
+                print(f"{run_dir.name}: {form.planes} planes, {form.boxes} boxes{beyond}; {said}", flush=True)
+    print(f"{len(args.runs)} twins: {broken} out of form; {past} boxes reach past what their run measured "
+          "(reported, not yet refused)")
     if broken:
         raise SystemExit(1)
 
@@ -528,12 +631,39 @@ def _run_instance_check(args: argparse.Namespace) -> None:
             print(f"  {label:12s} {sum(c.values()):3d} seen: " + ", ".join(f"{k} {v}" for k, v in c.most_common()))
 
 
+def _run_venue_built(args: argparse.Namespace) -> None:
+    """`aomma venue-built`."""
+    import numpy as np
+
+    from aomma.scoring.venuebuilt import measure
+
+    held = any_held_out(args.runs)
+    args.into.mkdir(parents=True, exist_ok=True)
+    rows = []
+    with open(args.into / "venue_built.jsonl", "w") as out:
+        for run_dir in args.runs:
+            row = measure(run_dir, args.scene)
+            rows.append(row)
+            out.write(json.dumps(row) + "\n")
+            out.flush()
+            if not held:
+                print(f"{row['venue']}: built {row['built']:.1%} of the venue ({row['venue_m2']} m2), allowed "
+                      f"{row['allowed']:.1%}, built of allowed {row['built_of_allowed']:.1%}", flush=True)
+    for key in ("built", "allowed", "built_of_allowed"):
+        values = [r[key] for r in rows]
+        print(f"{key}: {len(rows)} venues, median {np.median(values):.1%}, mean {np.mean(values):.1%}")
+
+
 def _run_shell_check(args: argparse.Namespace) -> None:
     """`aomma shell-check`."""
     import numpy as np
 
+    from aomma.commands import runs_listed
     from aomma.judges.shellcheck import check
 
+    args.runs = [*args.runs, *runs_listed(args.runs_from)]
+    if not args.runs:
+        raise SystemExit("no runs given")
     held = any_held_out(args.runs)
     args.into.mkdir(parents=True, exist_ok=True)
     rows = []
@@ -546,13 +676,28 @@ def _run_shell_check(args: argparse.Namespace) -> None:
             if not held:
                 shell = row["shell"]
                 floor = shell["floor_error_m"]
-                print(f"{row['venue']}: coverage {shell['coverage']:.2f}, false {shell['false_shell']:.3f}, floor "
+                structure = (f", CA-1M structure drawn {shell['structure_drawn']:.2f}" if "structure_drawn" in shell
+                             else ", no CA-1M structure")
+                print(f"{row['venue']}: coverage {shell['coverage']:.2f} (of what was seen "
+                      f"{shell['coverage_seen']:.2f}){structure}, false {shell['false_shell']:.3f}, floor "
                       f"{floor if isinstance(floor, str) or floor is None else f'{100 * floor:+.1f} cm'}, walls "
                       f"{shell['walls_matched']} of {row['truth_walls']} (LiDAR version: coverage "
                       f"{row['lidar_version']['coverage']:.2f})", flush=True)
     for arm in ("shell", "lidar_version"):
         floors = [r[arm]["floor_error_m"] for r in rows]
         right = sum(isinstance(f, float) and abs(f) < 0.05 for f in floors)
-        print(f"{arm}: {len(rows)} venues, coverage {np.mean([r[arm]['coverage'] for r in rows]):.3f}, false shell "
+        with_ca1m = [r[arm] for r in rows if "structure_drawn" in r[arm]]
+        kinds = {}
+        for r in with_ca1m:
+            for kind, v in r["structure"].items():
+                kinds.setdefault(kind, [0, 0])
+                kinds[kind][0] += v["pixels"]
+                kinds[kind][1] += v["drawn"]
+        by_kind = ", ".join(f"{k} {d / max(n, 1):.2f}" for k, (n, d) in kinds.items())
+        print(f"{arm}: {len(rows)} venues, coverage {np.mean([r[arm]['coverage'] for r in rows]):.3f} (of what was "
+              f"seen {np.mean([r[arm]['coverage_seen'] for r in rows]):.3f}), false shell "
               f"{np.mean([r[arm]['false_shell'] for r in rows]):.3f}, floor within 5 cm in {right}, walls matched "
-              f"{sum(r[arm]['walls_matched'] for r in rows)} of {sum(r['truth_walls'] for r in rows)}")
+              f"{sum(r[arm]['walls_matched'] for r in rows)} of {sum(r['truth_walls'] for r in rows)}; CA-1M "
+              f"structure drawn over {len(with_ca1m)} venues "
+              f"{np.mean([r['structure_drawn'] for r in with_ca1m]) if with_ca1m else float('nan'):.3f} "
+              f"(pooled by kind: {by_kind})")

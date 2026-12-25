@@ -24,6 +24,7 @@ from aomma.loop import acceptance
 from aomma.loop.loopledger import (
     GUARDS,
     Attempt,
+    BlockClosed,
     Change,
     Condition,
     DevVerdict,
@@ -204,11 +205,21 @@ def outcome(entries: list[Entry], proposal: str, commit: str, at: str) -> Outcom
 
 def may_merge(entries: list[Entry], proposal: str) -> bool:
     """Whether `aomma loop-merge` may flip the proposal's switch on dev: its outcome is accepted, with a dev and a val
-    verdict that accepted it (decision 1: the user runs the merge, one change at a time)."""
+    verdict that accepted it (decision 1: the user runs the merge, one change at a time), and neither its audit
+    reopened it nor its block was closed (`specs/loop-protocol.md`: a closed block's acceptances are never merged).
+    Without these two, the digest asked the user to merge both of block 2's reopened changes."""
+    from aomma.loop import audit
+
     outcomes = _of(entries, Outcome, proposal)
-    return (bool(outcomes) and outcomes[-1].result == "accepted" and not _of(entries, Merged, proposal)
+    if not (outcomes and outcomes[-1].result == "accepted" and not _of(entries, Merged, proposal)
             and any(v.accepted for v in _of(entries, DevVerdict, proposal))
-            and any(v.accepted for v in _of(entries, ValVerdict, proposal)))
+            and any(v.accepted for v in _of(entries, ValVerdict, proposal))):
+        return False
+    tally = audit.tally(entries, proposal)
+    if tally is not None and tally.finding == "reopen":
+        return False
+    closed = {e.block for e in entries if isinstance(e, BlockClosed)}
+    return not any(r.block in closed for r in _of(entries, Registered, proposal))
 
 
 def budget_check(entries: list[Entry]) -> str | None:

@@ -165,3 +165,21 @@ def test_box_names_follow_the_plan_order_the_pictures_number(tmp_path):
     assert agreement.box_names(tmp_path, boxes) == ["lamp", "unnamed", "sofa"]
     assert agreement.legend(["lamp", "sofa"]) == "  1  lamp\n  2  sofa"
     assert agreement.legend(["lamp", "sofa"], only=[1]) == "  2  sofa"
+
+
+# The replay index is a lab script, kept in the private repository only, so the public snapshot skips this test.
+@pytest.mark.skipif(not Path("lab/agreement_pairs.py").exists(), reason="lab/ is not published")
+def test_the_replay_index_reads_a_views_file_or_its_score_folder(tmp_path):
+    import importlib.util
+    import json
+    from pathlib import Path
+
+    spec = importlib.util.spec_from_file_location("agreement_pairs", Path("lab/agreement_pairs.py"))
+    pairs = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pairs)
+    for split, venue in (("train", "1"), ("dev", "2")):
+        (tmp_path / split).mkdir()
+        (tmp_path / split / "views.jsonl").write_text(json.dumps({"venue": venue, "run": f"runs/{venue}"}) + "\n")
+    pairs.replay_index(tmp_path / "a", [tmp_path / "train" / "views.jsonl", tmp_path / "dev"])
+    rows = [json.loads(line) for line in (tmp_path / "a" / "views.jsonl").read_text().splitlines()]
+    assert rows == [{"venue": "1", "run": "runs/1"}, {"venue": "2", "run": "runs/2"}]

@@ -13,6 +13,9 @@ photo's first stages are not held up for hours behind another run's models;
 the cost is that the two share the GPU while both run. Within a lane, tickets
 are served in the order they were taken, unless someone has moved one with `move`.
 
+A lane is per GPU: a light server on another machine (this Mac's, beside jai's)
+has lanes of its own, so its jobs run alongside the main machine's.
+
 The queue is a file, guarded by a lock, so that any process can join it and
 the dashboard can show it. A ticket whose process has died is dropped.
 """
@@ -56,14 +59,16 @@ class JobQueue:
             scratch.write_text(json.dumps(state))
             scratch.replace(self.path)
 
-    def enqueue(self, kind: str, label: str, run: str = "") -> int:
-        """Take a place in the queue for a job to be run later with `turn`; returns the ticket's number."""
+    def enqueue(self, kind: str, label: str, run: str = "", gpu: str = "") -> int:
+        """Take a place in the queue for a job to be run later with `turn`; returns the ticket's number. `gpu` names
+        the machine whose GPU will run it, "" for the main model machine (`services.gpu_lane`)."""
         assert kind in LANE, kind
         with self._locked() as state:
             number = state["next"]
             state["next"] += 1
             state["tickets"].append(
-                {"id": number, "kind": kind, "label": label, "run": run, "pid": os.getpid(), "state": "waiting", "enqueued": time.time()}
+                {"id": number, "kind": kind, "label": label, "run": run, "pid": os.getpid(), "state": "waiting",
+                 "enqueued": time.time(), "gpu": gpu}
             )
         return number
 
@@ -98,7 +103,7 @@ class JobQueue:
             return True
 
     @contextmanager
-    def turn(self, kind: str, label: str, run: str = "", ticket: int | None = None):
+    def turn(self, kind: str, label: str, run: str = "", ticket: int | None = None, gpu: str = ""):
         """Wait for this job's turn, hold the machine while the block runs, then release it.
 
         Pass a `ticket` from `enqueue` to use a place taken earlier; without
@@ -106,7 +111,7 @@ class JobQueue:
         there is kept with the job's timing (a server's own seconds, say).
         """
         if ticket is None:
-            ticket = self.enqueue(kind, label, run)
+            ticket = self.enqueue(kind, label, run, gpu)
         while not self._start(ticket):
             time.sleep(_POLL_S)
         notes: dict = {}
@@ -168,7 +173,8 @@ def _order(ticket: dict) -> tuple:
 
 
 def _same_lane(a: dict, b: dict) -> bool:
-    return LANE[a["kind"]] == LANE[b["kind"]]
+    """One job at a time per lane and per GPU: jobs on another machine's GPU do not fight this one's."""
+    return LANE[a["kind"]] == LANE[b["kind"]] and a.get("gpu", "") == b.get("gpu", "")
 
 
 def _drop_dead(state: dict) -> None:

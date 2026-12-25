@@ -7,6 +7,7 @@ measured, so it can be checked by hand: rendering is `views.render_views`, refer
 
 import warnings
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 
@@ -295,7 +296,9 @@ def score_runs(runs: list, into, scene: str = "boxes.usda") -> dict:
         for view, by_reference in scores.items():
             for reference, score in by_reference.items():
                 manifest = _manifest(run)
-                rows.append({"run": run.name, "capture": capture.name, "venue": venue, "input": shot.name if shot else None,
+                # The folder as scored, not only its name: an arm's runs may be copies outside runs/ named as the
+                # baseline's, and a comparison that looked them up by name in runs/ read the baseline for both arms.
+                rows.append({"run": run.name, "run_dir": str(run), "capture": capture.name, "venue": venue, "input": shot.name if shot else None,
                              "source": manifest.get("dataset", OUR_SCANS), "condition": manifest.get("condition"), "view": view, "reference": reference,
                              **score.__dict__, **found_cells.get(view, {}).get(reference, {})})
     with open(into / "views.jsonl", "w") as out:
@@ -369,14 +372,20 @@ def _paired(before: list[dict], after: list[dict], condition: bool = True) -> li
 
 
 def compare_rows(before: list[dict], after: list[dict], seed: int, one_sided: bool = False,
-                 resamples: int = BOOTSTRAP_RESAMPLES) -> dict:
+                 resamples: int = BOOTSTRAP_RESAMPLES, conditions_differ: bool = False) -> dict:
     """Pair two arms' `views.jsonl` rows and compare them per source, reference and headline (`HEADLINES`), keyed
     `<source>/<reference>.<headline>`.
 
     Refuses arms that do not pair (`_paired`). Venues with no score in either arm are counted, not compared.
+    The rows pair within one condition unless `conditions_differ`: an arm built under another condition (dense+assoc
+    against dense) is then paired by venue, input, view and reference alone, as the spec asks, and each arm's
+    conditions are reported. Without it a condition mismatch is refused, so arms are not crossed by accident.
     """
-    keyed = _paired(before, after)
+    keyed = _paired(before, after, condition=not conditions_differ)
     result: dict = {"rows": len(keyed[0]), "seed": seed, "one_sided": one_sided}
+    if conditions_differ:
+        result["conditions"] = {"before": sorted({r["condition"] for r in before}),
+                                "after": sorted({r["condition"] for r in after})}
     for source, reference in sorted({(k[5], k[4]) for k in keyed[0]}):
         for field in HEADLINES:
             arms = []
@@ -398,7 +407,8 @@ def compare_rows(before: list[dict], after: list[dict], seed: int, one_sided: bo
     return result
 
 
-def compare_scores(before, after, seed: int, one_sided: bool = False, drop: list[str] = ()) -> dict:
+def compare_scores(before, after, seed: int, one_sided: bool = False, drop: list[str] = (),
+                   conditions_differ: bool = False) -> dict:
     """`compare_rows` on two `e2e-score` folders' `views.jsonl`.
 
     `drop` names inputs ("<venue>:<input>") left out of both arms before pairing, so the arms still match: a figure
@@ -414,24 +424,50 @@ def compare_scores(before, after, seed: int, one_sided: bool = False, drop: list
             if missing:
                 raise ValueError(f"{name} has no rows for {missing}: name inputs as <venue>:<input>, as views.jsonl does")
         rows = [[r for r in arm if f"{r['venue']}:{r['input']}" not in drop] for arm in rows]
-    result = {"before": str(before), "after": str(after), **compare_rows(*rows, seed, one_sided)}
+    result = {"before": str(before), "after": str(after),
+              **compare_rows(*rows, seed, one_sided, conditions_differ=conditions_differ)}
     result.update(_form(rows, one_sided))
     result.update(_objects(rows, seed, one_sided))
     return {**result, "dropped": drop} if drop else result
 
 
-def _dense_arms(rows: list[list[dict]]) -> list[dict[str, str]]:
-    """Each arm's per-venue (dense) runs, venue -> run, from its rows; empty for arms of one-photo runs."""
-    return [{r["venue"]: r["run"] for r in arm if r.get("input") is None and r.get("source") == "arkitscenes"}
-            for arm in rows]
+class RunsUnknown(ValueError):
+    """An arm's per-venue runs cannot be found as they were scored, so nothing is read from them."""
+
+
+def _dense_arms(rows: list[list[dict]]) -> list[dict[str, Path]]:
+    """Each arm's per-venue (dense) runs, venue -> the run folder it was scored from; empty for arms of one-photo runs.
+
+    Raises RunsUnknown for rows scored before they named their folder (never guessed from runs/: an arm of copies
+    keeps the baseline's run names), and for a folder that is not here."""
+    arms = []
+    for arm in rows:
+        dense = [r for r in arm if r.get("input") is None and r.get("source") == "arkitscenes"]
+        if any("run_dir" not in r for r in dense):
+            raise RunsUnknown("its rows were scored before they named their run folder; score it again with e2e-score")
+        by_venue = {r["venue"]: Path(r["run_dir"]) for r in dense}
+        for venue, run in by_venue.items():
+            if not run.is_dir():
+                raise RunsUnknown(f"{run} (venue {venue}) is not on this machine")
+        arms.append(by_venue)
+    return arms
+
+
+def _runs_part(rows: list[list[dict]], part) -> dict:
+    """`part(arms)` on both arms' per-venue runs, or a note of why they could not be read: the depth comparison stands
+    without them, so a score folder that cannot name its runs costs only these lines."""
+    try:
+        arms = _dense_arms(rows)
+    except RunsUnknown as error:
+        return {"runs_unread": str(error)}
+    return part(arms) if arms[0] and arms[1] else {}
 
 
 def _objects(rows: list[list[dict]], seed: int, one_sided: bool) -> dict:
     """The object measure (`scoring.objects`) on both arms' per-venue runs, reported beside the depth scores."""
     from aomma.scoring import objects
 
-    arms = _dense_arms(rows)
-    return objects.compare_runs(*arms, seed, one_sided) if arms[0] and arms[1] else {}
+    return _runs_part(rows, lambda arms: objects.compare_runs(*arms, seed, one_sided))
 
 
 def _form(rows: list[list[dict]], one_sided: bool) -> dict:
@@ -440,10 +476,7 @@ def _form(rows: list[list[dict]], one_sided: bool) -> dict:
     venue's several inputs and builds no twin, so arms of those have none."""
     from aomma.scoring import form
 
-    arms = _dense_arms(rows)
-    if not arms[0] or not arms[1]:
-        return {}
-    return form.compare_runs(*arms, named=not one_sided)
+    return _runs_part(rows, lambda arms: form.compare_runs(*arms, named=not one_sided))
 
 
 def read_rows(folder) -> list[dict]:
@@ -523,8 +556,12 @@ def describe_comparison(result: dict) -> str:
         lines.append(f"without {len(result['dropped'])} inputs, left out of both arms: {', '.join(result['dropped'])}")
     from aomma.scoring import form, objects
 
+    if conditions := result.get("conditions"):
+        lines.append(f"conditions: {', '.join(conditions['before'])} -> {', '.join(conditions['after'])}")
+    if result.get("runs_unread"):
+        lines.append(f"twin form and objects not compared: {result['runs_unread']}")
     for key, entry in result.items():
-        if not isinstance(entry, dict) or key in ("form", "objects"):
+        if not isinstance(entry, dict) or key in ("form", "objects", "conditions"):
             continue
         if "venues" not in entry:
             lines.append(f"{key}: no venue scored")

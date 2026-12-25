@@ -47,14 +47,33 @@ CONDITIONS = {
     "depth": ("depth", "pose"),
     "shots": ("shots", "depth", "pose"),
     "dense": ("shots", "depth", "pose", "keyframes"),
+    # `dense`, and more frames of the same walk for the instance stage to match masks across views (`association`,
+    # `data.keyframes.association`): never fused, never shown to the VLM, never in the seen set or the score. Whether
+    # a phone app should record the whole walk depends on what these frames are worth.
+    "dense+assoc": ("shots", "depth", "pose", "keyframes", "association"),
     # Chapter 2's input ladder: `photo`, `depth`, then the fused mesh, then everything the scan holds.
     "depth+mesh": ("depth", "pose", "mesh"),
     "scan": ("shots", "depth", "pose", "keyframes", "mesh"),
+    # The whole walk but a reserve chosen to cost the run little (`data.walk`): the inputs and every frame near no
+    # reference, all fused. Its references and given frames come from the walk's own draw, not the shot roles'.
+    "walk": ("shots", "depth", "pose", "keyframes"),
 }
 
 # Conditions whose run is the whole venue, given every frame the condition allows, rather than one shot: a venue gets
 # one run, its manifest names no shot, and its world is the scan's turned +z up (`VENUE_RUN_TO_SCAN`).
-PER_VENUE = ("dense", "scan")
+PER_VENUE = ("dense", "dense+assoc", "scan", "walk")
+# Per-venue conditions whose seen set (`specs/score.md`) is the input shots and the given keyframes: what was fused.
+# Association frames give no measurement of their own, so `dense+assoc` is scored as `dense` is.
+SEEN_AS_DENSE = ("dense", "dense+assoc", "walk")
+# Which draw of references and given frames a condition reads: "drawn", the shot roles and 20 drawn keyframes
+# (`data.keyframes`), or "walk" (`data.walk`). A capture opened for a run carries its protocol, so every scorer that
+# asks it for its references or its given frames gets the run's own.
+PROTOCOLS = {"walk": "walk"}
+
+
+def protocol_of(condition: str | None) -> str:
+    """The draw a condition's runs are given and scored by (`PROTOCOLS`); "drawn" unless it says otherwise."""
+    return PROTOCOLS.get(condition or "", "drawn")
 
 # The contract version from which a scan's poses are in ARKit's final world map. Before it shots sat several
 # centimetres apart (Living3 006: 6.2 cm), enough to score right runs wrong at held-back views.
@@ -80,7 +99,7 @@ class View:
     """
 
     name: str
-    kind: str  # "shot" or "keyframe"
+    kind: str  # "shot", "keyframe", or "stream" (a frame of a scan's dense stream)
     role: str | None  # a shot's "input" or "reference"; None for a keyframe
     label: str
     camera_to_world: np.ndarray
@@ -139,6 +158,8 @@ class Capture:
 
     name: str
     source: str  # "aommacapture" or "arkitscenes"
+    # Which draw its roles and given frames come from (`PROTOCOLS`); set by `open_capture`.
+    protocol: str = "drawn"
 
     @property
     def shots(self) -> list[View]:
@@ -147,6 +168,11 @@ class Capture:
     @property
     def keyframes(self) -> list[View]:
         raise NotImplementedError
+
+    @property
+    def stream(self) -> list[View]:
+        """The frames of a dense stream (one of our scans from contract 0.12); none for other sources."""
+        return []
 
     @property
     def surface(self) -> Mesh:
@@ -231,11 +257,15 @@ class Scan(Capture):
 
     source = "aommacapture"
 
-    def __init__(self, folder: Path, refs: Path = REFS):
+    def __init__(self, folder: Path, refs: Path = REFS, stream_cache: Path | None = None):
+        from aomma.data.stream import CACHE
+
         self.folder = Path(folder)
         self.name = self.folder.name
         # Where the roles we chose for its "auto" shots are (`scanroles`), beside the scan's references.
         self.refs = Path(refs)
+        # Where its stream's video is unpacked into frames (`data.stream.unpack`).
+        self.stream_cache = Path(stream_cache) if stream_cache is not None else CACHE
 
     @cached_property
     def capture(self) -> dict:
@@ -254,12 +284,49 @@ class Scan(Capture):
         chosen = json.loads(path.read_text())["shots"] if path.exists() else {}
         entries = [e | {"role": chosen[e["name"]]["role"], "appRole": AUTO}
                    if e.get("role") == AUTO and e["name"] in chosen else e for e in entries]
+        if self.protocol == "walk":
+            # Under the walk its draw says which shots are references; the rest are given, or used for neither.
+            from aomma.data import walk
+
+            entry = walk.entry_of(self.name, walk.path_for(self, self.refs))
+            if entry is None:
+                raise SystemExit(f"{self.name}: its walk is not drawn yet (`aomma walk-draw --scan`)")
+            role = {n: "input" for n in entry["inputs"]} | {n: "given" for n in entry["given"]} \
+                | {n: "reference" for n in entry["references"]}
+            entries = [e | {"role": role.get(e["name"], "unused"), "shotRole": e.get("role")} for e in entries]
+            # A stream frame the draw held back is a reference shot, so the scorers find it among the shots; its photo
+            # and depth stay the stream's (`photo`, `depth`).
+            held = set(entry["references"])
+            streamed = [self._view(v.info | {"role": "reference"}, "shot", v.image.parent)
+                        for v in self.stream if v.name in held]
+            return [self._view(s, "shot", self.folder / "shots") for s in entries] + streamed
         return [self._view(s, "shot", self.folder / "shots") for s in entries]
 
     @cached_property
     def keyframes(self) -> list[View]:  # type: ignore[override]
         path = self.folder / "frames" / "frames.json"
         return [self._view(f, "keyframe", path.parent) for f in json.loads(path.read_text())] if path.exists() else []
+
+    @cached_property
+    def stream_meta(self) -> dict:
+        """`stream/stream.json` (contract 0.12), or empty for a scan without a stream."""
+        path = self.folder / "stream" / "stream.json"
+        return json.loads(path.read_text()) if path.exists() else {}
+
+    @cached_property
+    def stream(self) -> list[View]:
+        """The dense stream's frames (contract 0.12), kind "stream", in the order taken; empty for a scan without one.
+        Named `stream-<nnnnnn>`, apart from the keyframes. Each photo is the frame unpacked from the video
+        (`data.stream.unpack`, made once); depth and confidence are the frame's PNGs (`depth`)."""
+        from aomma.data.stream import folder_of, frame_name
+
+        frames = folder_of(self.name, self.stream_cache)
+        views = []
+        for entry in self.stream_meta.get("frames", []):
+            name = frame_name(entry)
+            view = self._view(entry | {"name": name, "streamName": entry["name"]}, "stream", frames)
+            views.append(view)
+        return views
 
     @cached_property
     def room(self) -> dict:
@@ -274,7 +341,10 @@ class Scan(Capture):
 
     def photo(self, view: View) -> Image.Image:
         """The view's colour image, as the app wrote it: its intrinsics and pose are the image's own, so it needs no
-        turning (an ARKitScenes venue's does)."""
+        turning (an ARKitScenes venue's does). A stream frame's is the frame unpacked from the video, upright and in
+        sRGB as the keyframes' are; refused until the scan's stream is unpacked."""
+        if "streamName" in view.info and not view.image.exists():
+            raise SystemExit(f"{self.name}: its stream is not unpacked yet (`aomma stream-unpack {self.folder}`)")
         return Image.open(view.image).convert("RGB")
 
     @cached_property
@@ -333,6 +403,14 @@ class Scan(Capture):
         if view.depth_size is None:
             raise ValueError(f"{self.name} {view.kind} {view.name} has no depth")
         width, height = view.depth_size
+        if "streamName" in view.info:  # a stream frame, or one held back as a reference shot under the walk
+            # The stream's maps are PNGs, upright: depth in units of `depthScale` (millimetres), 0 where none.
+            stem = self.folder / "stream" / view.info["streamName"]
+            depth = np.asarray(Image.open(f"{stem}.depth.png"), np.float32) * self.stream_meta["depthScale"]
+            conf = np.asarray(Image.open(f"{stem}.conf.png"), np.uint8)
+            if depth.shape != (height, width) or conf.shape != (height, width):
+                raise ValueError(f"{self.name} {view.name}: maps of {depth.shape}, its entry says {height}x{width}")
+            return depth, conf
         stem = view.image.with_suffix("")
         depth = np.fromfile(f"{stem}.depth", "<f4").reshape(height, width)
         conf = np.fromfile(f"{stem}.conf", "u1").reshape(height, width)
@@ -352,6 +430,8 @@ class Contents:
     mesh_faces: int
     mesh_classified: bool
     mesh_coverage: bool
+    # Frames of the dense stream with depth (contract 0.12); 0 for a source or scan without one.
+    stream_with_depth: int = 0
 
     @property
     def missing(self) -> list[str]:
@@ -377,15 +457,25 @@ def _version(text: str) -> tuple[int, ...]:
     return tuple(int(part) for part in text.split("."))
 
 
-def open_capture(folder: Path) -> Capture:
+def open_capture(folder: Path, protocol: str = "drawn") -> Capture:
     """The capture in `folder`, whichever source made it: an ARKitScenes video (it has a `lowres_wide.traj`) or an
-    AommACapture scan."""
+    AommACapture scan, with its roles and given frames from `protocol`'s draw (`PROTOCOLS`)."""
     folder = Path(folder)
     if (folder / "lowres_wide.traj").exists():
         from aomma.data.arkitscenes import open_recording
 
-        return open_recording(folder)
-    return Scan(folder)
+        return open_recording(folder, protocol=protocol)
+    if protocol not in ("drawn", "walk"):
+        raise ValueError(f"unknown protocol {protocol!r}")
+    scan = Scan(folder)
+    scan.protocol = protocol
+    return scan
+
+
+def open_run_capture(run_dir: Path) -> Capture:
+    """The capture a run was made from, opened under the run's condition's protocol (`protocol_of`)."""
+    manifest = _manifest(run_dir)
+    return open_capture(Path(manifest["scan"]), protocol_of(manifest.get("condition")))
 
 
 def contents(scan: Capture) -> Contents:
@@ -399,7 +489,7 @@ def contents(scan: Capture) -> Contents:
         return recording_contents(scan)
 
     version = scan_manifest(scan.folder)["contractVersion"]
-    views = scan.shots + scan.keyframes
+    views = scan.shots + scan.keyframes + scan.stream
     final = _version(version) >= FINAL_POSES_FROM and all(v.info.get("poseSource") == "anchor" for v in views)
     try:
         surface = scan.surface
@@ -412,6 +502,7 @@ def contents(scan: Capture) -> Contents:
         reference_shots=sum(1 for s in scan.shots if s.role == "reference"),
         final_poses=final, mesh_faces=len(surface.faces),
         mesh_classified=surface.classification is not None, mesh_coverage=surface.coverage is not None,
+        stream_with_depth=sum(1 for v in scan.stream if v.depth_size),
     )
 
 
@@ -562,29 +653,52 @@ def _checked_scan(scan: Path, refs: Path) -> tuple[Scan, dict]:
     return whole, check
 
 
-def _import_venue(whole: Scan, check: dict, runs: Path, refs: Path, condition: str) -> Path:
-    """One run for the whole scan under a per-venue condition. Its keyframes are drawn once and frozen
-    (`keyframes.assign`). An input shot that failed the scan check or whose pose failed gate 0 is left out of the run
-    and named in its `left_out.json`; a run left with no frame is refused. Gate 0 judges shots only
-    (`posecheck.check_poses`), so no keyframe has a verdict to leave it out by; the draw already keeps out keyframes
-    showing the board."""
-    from aomma.data.keyframes import assign, given
+def venue_views(whole: Scan, check: dict, refs: Path, condition: str) -> tuple[list[View], LeftOut]:
+    """The views a per-venue run of the scan is given (its input shots, then its drawn keyframes, or under `walk` the
+    walk's given frames), and those left out, each with why: a shot that failed the scan check (`check`) or whose pose
+    failed gate 0. The import makes its run from these, and `aomma sam-cache --scan` asks SAM of the same frames, so
+    that the frames whose masks are read are picked from one list. The draw must be made first."""
+    from aomma.data.keyframes import given
     from aomma.data.scancheck import pose_failures
 
-    assign(whole, refs=refs)
+    if condition == "walk":
+        from aomma.data import walk
+
+        given_views = walk.given(whole, walk.path_for(whole, refs))
+    else:
+        given_views = given(whole, refs)
     pose_off = pose_failures(whole.name, refs)
     left = LeftOut()
-    kept = 0
-    for kind, views in (("input", [s for s in whole.shots if s.role == "input"]), ("keyframe", given(whole, refs))):
+    kept = []
+    for kind, views in (("input", [s for s in whole.shots if s.role == "input"]), ("keyframe", given_views)):
         for view in views:
-            shot_check = check["shots"].get(view.name) if kind == "input" else None
+            # A shot is checked whatever it is given as: under the walk, shots are given beside the keyframes.
+            shot_check = check["shots"].get(view.name) if view.kind == "shot" else None
             if shot_check is not None and not shot_check["ok"]:
                 left.views.append(LeftOutView(view.name, kind, "scan check: " + "; ".join(shot_check["problems"])))
-            elif kind == "input" and view.name in pose_off:
+            elif view.kind == "shot" and view.name in pose_off:
                 left.views.append(LeftOutView(view.name, kind, f"pose failed gate 0: {pose_off[view.name]}"))
             else:
-                kept += 1
-    if not kept:
+                kept.append(view)
+    return kept, left
+
+
+def _import_venue(whole: Scan, check: dict, runs: Path, refs: Path, condition: str) -> Path:
+    """One run for the whole scan under a per-venue condition. Its keyframes are drawn once and frozen
+    (`keyframes.assign`), or under `walk` its walk (`walk.assign_scan`). A shot given to the run (an input, or under
+    the walk any shot it gives) that failed the scan check or whose pose failed gate 0 is left out and named in its
+    `left_out.json`; a run left with no frame is refused. Gate 0 judges shots only (`posecheck.check_poses`), so no
+    keyframe has a verdict to leave it out by; the draw already keeps out keyframes showing the board."""
+    from aomma.data.keyframes import assign
+
+    if condition == "walk":
+        from aomma.data import walk
+
+        walk.assign_scan(whole, refs=refs)
+    else:
+        assign(whole, refs=refs)
+    given, left = venue_views(whole, check, refs, condition)
+    if not given:
         raise SystemExit(f"{whole.name}: every frame is left out ({len(left.views)}): no {condition} run")
     run_dir = start_venue_run(whole, runs, condition, whole.name, "aommacapture")
     left.write(run_dir)
@@ -714,6 +828,9 @@ def inputs(run_dir: Path) -> dict:
     `shots`, `keyframes`: `frames`, a `GivenFrame` per input shot of the scan and, with `keyframes`, per keyframe drawn
     for it (`data.keyframes`, frozen; refused if none is drawn yet). The per-shot keys above come only from a run
     made from one shot.
+    `association`: `association`, a `GivenFrame` (kind "association") per frame of the capture's association draw
+    (`data.keyframes.association`, frozen; refused if none is drawn yet), for matching masks across views only. They
+    are never in `frames`, which every stage that fuses, asks the VLM or scores reads.
     """
     manifest = _manifest(run_dir)
     condition = manifest.get("condition", "photo")
@@ -722,10 +839,10 @@ def inputs(run_dir: Path) -> dict:
     allowed = CONDITIONS[condition]
     if not allowed:
         return {}
-    missing = set(allowed) - {"depth", "pose", "mesh", "gravity", "shots", "keyframes"}
+    missing = set(allowed) - {"depth", "pose", "mesh", "gravity", "shots", "keyframes", "association"}
     if missing:
         raise SystemExit(f"{run_dir}: condition {condition!r} needs {', '.join(sorted(missing))}, which is not built yet")
-    scan = open_capture(Path(manifest["scan"]))
+    scan = open_capture(Path(manifest["scan"]), protocol_of(condition))
     if set(allowed) & set(NEEDS_CONTENTS):
         held = contents(scan)
         if not held.ok:
@@ -744,6 +861,12 @@ def inputs(run_dir: Path) -> dict:
         out = left.names("keyframe")
         found["frames"] = found.get("frames", []) + _given(scan, [k for k in given(scan) if k.name not in out],
                                                            "keyframe")
+    if "association" in allowed:
+        from aomma.data.keyframes import association
+
+        # A keyframe the import left out (its pose failed a gate) is left out here too.
+        out = left.names("keyframe") | left.names("association")
+        found["association"] = _given(scan, [k for k in association(scan) if k.name not in out], "association")
     if "mesh" in allowed:
         found["mesh"] = scan.surface
     if "shot" not in manifest:
