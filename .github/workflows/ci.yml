@@ -1,6 +1,7 @@
-# The tests and the linter on every push to the public repo. On macOS because that is where the project is developed
-# and the suite is known to pass; the tests need no model servers, Blender or data (those that need the private
-# lab/ folder skip themselves).
+# The tests and the linter on every push to the public repo. On Linux, though the project runs on Macs: the tests need
+# no model servers, Blender, GPU or data (those that need the private lab/ folder skip themselves), Linux runners are
+# rarely short where GitHub's Apple-silicon ones have queued past its 15-minute limit, and every publish already
+# runs the suite on a Mac before it goes out.
 name: tests
 
 on:
@@ -12,7 +13,7 @@ jobs:
   test:
     # The private development repo carries this file too; its pushes are not checked here.
     if: github.repository == 'addisonbath/AommA'
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6

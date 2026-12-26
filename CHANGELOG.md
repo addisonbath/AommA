@@ -3,6 +3,11 @@
 Each entry is one publish of this repository: a curated snapshot of the private development repository
 (`tools/publish.py`), so each is one commit here.
 
+## The tests on Linux (26 December 2026)
+
+- The public repo's tests and lint run on Ubuntu in place of macOS, whose GitHub runners were short; the suite needs
+  no Mac. One test's scratch git repo now carries its own identity, which Linux requires; the code is unchanged.
+
 ## Two tests made safe on a slow machine (26 December 2026)
 
 - The stage timer's test and the two-server masks test depended on timing and failed on GitHub's runner; the code is

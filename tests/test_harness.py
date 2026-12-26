@@ -37,6 +37,10 @@ def project(tmp_path, monkeypatch):
                                  dev_baseline_folders={"depth": "d", "photo": "p"},
                                  val_baseline_folders={"depth": "vd", "photo": "vp"}, loop_start=True), names=set())
     _git(tmp_path, "init", "-q", "-b", "dev")
+    # The harness's own merge commits with the repo's identity. A Mac makes one up from its hostname; Linux with no
+    # domain, as on CI's runners, refuses to.
+    _git(tmp_path, "config", "user.name", "t")
+    _git(tmp_path, "config", "user.email", "t@t")
     _git(tmp_path, "add", ".")
     _git(tmp_path, "commit", "-q", "-m", "start")
     # The throwaway project holds no splits file; nothing here names a venue.
