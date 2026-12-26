@@ -12,11 +12,13 @@ def test_a_stage_called_inside_another_is_taken_out_of_its_time(tmp_path: Path):
     with ST.timed(tmp_path, "outer"):
         time.sleep(0.05)
         with ST.timed(tmp_path, "inner"):
-            time.sleep(0.10)
+            time.sleep(0.30)
     inner, outer = ST.read(tmp_path)  # the inner stage ends first
     assert (inner.stage, outer.stage) == ("inner", "outer")
-    assert 0.09 <= inner.wall_s < 0.2
-    assert 0.04 <= outer.wall_s < 0.09  # 0.15 s in all, less the inner 0.10
+    assert 0.29 <= inner.wall_s < 1.0
+    # 0.35 s in all, less the inner 0.30. The bound leaves 0.2 s for sleeps that overrun (a shared CI runner overran
+    # by 0.06 s) and still fails if the inner stage is not taken out, which would leave at least 0.35 s.
+    assert 0.04 <= outer.wall_s < 0.25
     assert inner.outcome == outer.outcome == "done"
 
 

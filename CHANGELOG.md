@@ -3,6 +3,11 @@
 Each entry is one publish of this repository: a curated snapshot of the private development repository
 (`tools/publish.py`), so each is one commit here.
 
+## Two tests made safe on a slow machine (26 December 2026)
+
+- The stage timer's test and the two-server masks test depended on timing and failed on GitHub's runner; the code is
+  unchanged.
+
 ## Chapter 2: the pipeline rebuilt from its inputs up, stage by stage (December 2026)
 
 - The walk (`data/walk.py`): a run is given every photo frame of its venue's walk but 6 references, chosen where the

@@ -96,10 +96,14 @@ def test_when_every_server_fails_the_items_left_are_reported():
 
 
 class FakeServer:
-    """Answers the point node with a disc around each point, as a server's masks; `shift` moves them a pixel."""
+    """Answers the point node with a disc around each point, as a server's masks; `shift` moves them a pixel. With
+    `fail_after` it fails every job after that many and sets `failed`; with `wait_for` it answers nothing until that
+    is set (10 s at most, so a fault cannot hang the suite)."""
 
-    def __init__(self, url, shift=0, versions=None, fails=False, size=LS.CANARY_SIZE, fail_after=None):
+    def __init__(self, url, shift=0, versions=None, fails=False, size=LS.CANARY_SIZE, fail_after=None,
+                 failed: threading.Event | None = None, wait_for: threading.Event | None = None):
         self.url, self.shift, self.fails, self.size, self.fail_after = url, shift, fails, size, fail_after
+        self.failed, self.wait_for = failed, wait_for
         self.jobs = 0
         self._versions = versions or {"comfyui": "0.44.1", "torch": "2.15.0"}
         self.pictures: list[bytes] = []
@@ -113,8 +117,12 @@ class FakeServer:
         return self._versions
 
     def run(self, workflow, label=""):
+        if self.wait_for is not None:
+            self.wait_for.wait(10)
         self.jobs += 1
         if self.fail_after is not None and self.jobs > self.fail_after:
+            if self.failed is not None:
+                self.failed.set()
             raise httpx.ReadTimeout("went to sleep")
         width, height = self.size
         y, x = np.mgrid[0:height, 0:width]
@@ -177,7 +185,11 @@ def test_frames_built_on_two_servers_equal_those_built_on_one_and_name_their_ser
         return MK.build(folder, frames, np.zeros((0, 3)), servers)
 
     one = run(tmp_path / "one", FakeServer("main", size=size))
-    two = run(tmp_path / "two", [FakeServer("main", size=size), FakeServer("mac", size=size, fail_after=3)])
+    # The main server waits until mac has failed: left to the threads, on a slow machine main can take every frame
+    # before mac's thread takes one, and then no frame moves.
+    mac_failed = threading.Event()
+    two = run(tmp_path / "two", [FakeServer("main", size=size, wait_for=mac_failed),
+                                 FakeServer("mac", size=size, fail_after=3, failed=mac_failed)])
     for f in frames:
         a, b = (MK.FrameMasks.read(tmp_path / r / "frames" / f.name) for r in ("one", "two"))
         assert np.array_equal(a.masks, b.masks) and np.array_equal(a.points, b.points)
